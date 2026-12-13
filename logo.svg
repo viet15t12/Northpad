@@ -1,68 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Northpad Logo">
-  <defs>
-    <linearGradient id="np-bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#131D35"/>
-      <stop offset="100%" stop-color="#0F172A"/>
-    </linearGradient>
-    <linearGradient id="np-cyan" x1="0.1" y1="0.1" x2="0.9" y2="0.95">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="55%" stop-color="#1FB2F5"/>
-      <stop offset="100%" stop-color="#0284C7"/>
-    </linearGradient>
-    <linearGradient id="np-blue" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#0EA5E9"/>
-      <stop offset="100%" stop-color="#0284C7"/>
-    </linearGradient>
-  </defs>
-
-  <!-- App Icon Squircle Background (#0F172A) -->
-  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#np-bg)"/>
-  <rect x="18" y="18" width="476" height="476" rx="110" fill="none" stroke="#38BDF8" stroke-opacity="0.12" stroke-width="2"/>
-
-  <!-- Pad / Notebook Spine & Bottom Frame (#0284C7) -->
-  <path
-    d="M 140 132
-       C 118 132, 108 144, 108 168
-       L 108 352
-       C 108 386, 126 404, 160 404
-       L 286 404
-       L 286 378
-       L 164 378
-       C 144 378, 134 368, 134 348
-       L 134 172
-       C 134 162, 140 156, 150 156
-       Z"
-    fill="url(#np-blue)"
-  />
-
-  <!-- Inner Left Bar of Letter N (#0284C7) -->
-  <rect x="152" y="156" width="52" height="200" rx="4" fill="#0284C7"/>
-
-  <!-- Unified Geometric Diagonal + Right Stem of Letter N with Star Cradle -->
-  <path
-    d="M 134 132
-       L 204 132
-       L 296 266
-       L 296 212
-       C 308 238, 320 250, 329 250
-       C 338 250, 350 238, 362 212
-       L 362 356
-       C 362 380, 348 394, 324 394
-       L 284 394
-       L 160 212
-       C 142 186, 134 170, 134 152
-       Z"
-    fill="url(#np-cyan)"
-  />
-
-  <!-- 4-Point North Star (Compass Point, #F8FAFC) -->
-  <path
-    d="M 332 82
-       C 336 130, 350 144, 398 148
-       C 350 152, 336 166, 332 214
-       C 328 166, 314 152, 266 148
-       C 314 144, 328 130, 332 82
-       Z"
-    fill="#F8FAFC"
-  />
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Northpad app icon">
+  <title>Northpad app icon</title>
+  <rect width="512" height="512" rx="116" fill="#0F172A"/>
+  <g transform="translate(109.5 92.7) scale(0.315)">
+    <defs>
+      <linearGradient id="fr" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#0B90D9"/>
+        <stop offset="1" stop-color="#0284C7"/>
+      </linearGradient>
+      <linearGradient id="rb" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#3FBEF9"/>
+        <stop offset="1" stop-color="#38BDF8"/>
+      </linearGradient>
+    </defs>
+    <path fill="url(#fr)" d="M105 247H150V335H108Q93 335 93 350V922Q93 937 108 937H588V995H105A70 70 0 0 1 35 925V317A70 70 0 0 1 105 247Z"/>
+    <path fill="#0587CB" d="M142 300H308V870H142Z"/>
+    <path fill="url(#rb)" d="M105 247H308L590 620V372L690 582L793 372V885Q793 935 743 935H590L140 337Q85 302 35 296V317A70 70 0 0 1 105 247Z"/>
+    <path fill="#F8FAFC" d="M690 42L748 190L895 245L748 300L690 452L637 300L487 245L637 190Z"/>
+  </g>
 </svg>

@@ -1,6 +1,9 @@
 <div align="center">
-  <img src="./logo.svg" alt="Northpad Logo" width="112" height="112" />
-  <h1>Northpad</h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/northpad-wordmark-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/northpad-wordmark.svg" />
+    <img src="./docs/assets/northpad-wordmark.svg" alt="Northpad" width="380" />
+  </picture>
   <p>
     <strong>Không gian đọc sách, xử lý PDF &amp; quản lý công việc trong ngày — 100% Offline-first</strong>
     <br />
