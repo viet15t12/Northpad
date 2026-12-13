@@ -105,6 +105,8 @@ pub fn run() {
             commands::checklist::cl_set_settings,
             commands::checklist::cl_get_pending_rollover,
             commands::checklist::cl_resolve_rollover,
+            commands::checklist::cl_set_reminder,
+            commands::checklist::cl_snooze,
         ])
         .run(tauri::generate_context!())
         .expect("error while running E-Sách Tauri application");

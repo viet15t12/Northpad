@@ -12,7 +12,15 @@ import {
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { ChecklistTask, DataTabKind, DraggedTaskInfo, UpdateTaskInput } from "../types";
+import { ReminderPicker } from "./ReminderPicker";
+import type {
+  ChecklistTask,
+  DataTabKind,
+  DraggedTaskInfo,
+  SetReminderInput,
+  SnoozeInput,
+  UpdateTaskInput,
+} from "../types";
 
 interface TaskItemProps {
   task: ChecklistTask;
@@ -26,6 +34,8 @@ interface TaskItemProps {
   onDropReorder?: (e: React.DragEvent, targetTask: ChecklistTask) => void;
   onToggleDone?: (task: ChecklistTask) => void;
   onUpdateTask: (input: UpdateTaskInput) => void;
+  onSetReminder?: (input: SetReminderInput) => Promise<boolean>;
+  onSnooze?: (input: SnoozeInput) => Promise<boolean>;
   onMove: (id: number, target: DataTabKind) => void;
   onDelete: (id: number) => void;
 }
@@ -47,6 +57,8 @@ export function TaskItem({
   onDropReorder,
   onToggleDone,
   onUpdateTask,
+  onSetReminder,
+  onSnooze,
   onMove,
   onDelete,
 }: TaskItemProps) {
@@ -144,25 +156,42 @@ export function TaskItem({
         )}
 
         {task.remind_time && (
-          <span
+          <button
+            type="button"
+            onClick={() => {
+              setDraftNote(task.note);
+              setDraftHint(task.hint_date ?? "");
+              setExpanded((v) => !v);
+            }}
             title={
               isBacklog
                 ? "Giờ nhắc tạm vô hiệu khi ở Kho chứa"
-                : !task.fire_at && !task.reminder_fired_at && !isDone
-                  ? "Giờ nhắc đã qua"
-                  : `Nhắc lúc ${task.remind_time}`
+                : task.reminder_fired_at
+                  ? `Đã nhắc lúc ${task.remind_time}`
+                  : !task.fire_at && !isDone
+                    ? "Giờ nhắc đã qua — nhấp để sửa"
+                    : `Nhắc lúc ${task.remind_time}${task.remind_lead_min > 0 ? ` (trước ${task.remind_lead_min}p)` : ""}`
             }
             className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium ${
-              isDone || isBacklog
-                ? "bg-muted text-muted-foreground opacity-65"
-                : !task.fire_at && !task.reminder_fired_at
+              isDone || isBacklog || task.reminder_fired_at
+                ? "bg-muted text-muted-foreground opacity-75"
+                : !task.fire_at
                   ? "bg-destructive/15 text-destructive"
                   : "bg-amber-500/15 text-amber-700 dark:text-amber-300"
             }`}
           >
             <AlarmClock className="h-3 w-3" />
-            {task.remind_time}
-          </span>
+            <span>{task.remind_time}</span>
+            {task.remind_lead_min > 0 && !isBacklog && !isDone && !task.reminder_fired_at && (
+              <span className="text-[10px] opacity-80">-{task.remind_lead_min}p</span>
+            )}
+            {!isBacklog && !isDone && task.reminder_fired_at && (
+              <span className="text-[10px]">· đã nhắc</span>
+            )}
+            {!isBacklog && !isDone && !task.fire_at && !task.reminder_fired_at && (
+              <span className="text-[10px]">· đã qua</span>
+            )}
+          </button>
         )}
 
         <div className="min-w-0 flex-1">
@@ -229,6 +258,7 @@ export function TaskItem({
         {task.snooze_count > 0 && !isDone && !isBacklog && (
           <span className="shrink-0 text-xs text-muted-foreground">
             · hoãn {task.snooze_count} lần
+            {task.snoozed_until ? ` (→ ${task.snoozed_until.slice(11, 16)})` : ""}
           </span>
         )}
 
@@ -312,7 +342,10 @@ export function TaskItem({
       </div>
 
       {expanded && (
-        <div className="mt-2.5 space-y-2 border-t pt-2.5 pl-1 text-xs">
+        <div className="mt-2.5 space-y-2.5 border-t pt-2.5 pl-1 text-xs">
+          {!isBacklog && !isDone && onSetReminder && (
+            <ReminderPicker task={task} onSetReminder={onSetReminder} onSnooze={onSnooze} />
+          )}
           <div className="space-y-1">
             <label className="text-muted-foreground">Ghi chú</label>
             <textarea

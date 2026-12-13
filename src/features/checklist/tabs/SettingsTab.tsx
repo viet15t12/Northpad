@@ -128,8 +128,140 @@ export function SettingsTab({ onSettingsChanged }: SettingsTabProps) {
         {errorMsg && <div className="text-xs text-destructive">{errorMsg}</div>}
       </section>
 
+      <section className="space-y-4 rounded-lg border bg-card p-4">
+        <div className="text-sm font-medium">Nhắc hẹn giờ & rà soát cuối ngày</div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+            <span>Nhắc trước mặc định</span>
+            <select
+              value={settings.default_lead_min}
+              disabled={saving}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setSaving(true);
+                void checklistApi
+                  .setSettings({ default_lead_min: v })
+                  .then((u) => {
+                    setSettings(u);
+                    setSavedMsg("Đã lưu cài đặt nhắc hẹn giờ.");
+                  })
+                  .catch((err) => setErrorMsg(parseChecklistError(err).message))
+                  .finally(() => setSaving(false));
+              }}
+              className="rounded-md border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary"
+            >
+              {[0, 5, 10, 15, 30, 60].map((m) => (
+                <option key={m} value={m}>
+                  {m === 0 ? "Đúng giờ (0 phút)" : `Trước ${m} phút`}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+            <span>Giờ &ldquo;Tối nay&rdquo; khi hoãn</span>
+            <input
+              type="time"
+              value={settings.evening_snooze_time}
+              disabled={saving}
+              onChange={(e) => {
+                const v = e.target.value;
+                setSettings({ ...settings, evening_snooze_time: v });
+              }}
+              onBlur={() => {
+                setSaving(true);
+                void checklistApi
+                  .setSettings({ evening_snooze_time: settings.evening_snooze_time })
+                  .then((u) => {
+                    setSettings(u);
+                    setSavedMsg("Đã lưu giờ Tối nay.");
+                  })
+                  .catch((err) => setErrorMsg(parseChecklistError(err).message))
+                  .finally(() => setSaving(false));
+              }}
+              className="rounded-md border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+            <span>Cửa sổ nhắc bù khi lỡ (giờ)</span>
+            <input
+              type="number"
+              min={1}
+              max={72}
+              value={settings.missed_window_hours}
+              disabled={saving}
+              onChange={(e) => {
+                const v = Number.parseInt(e.target.value, 10);
+                if (!Number.isNaN(v)) setSettings({ ...settings, missed_window_hours: v });
+              }}
+              onBlur={() => {
+                setSaving(true);
+                void checklistApi
+                  .setSettings({ missed_window_hours: settings.missed_window_hours })
+                  .then((u) => {
+                    setSettings(u);
+                    setSavedMsg("Đã lưu cửa sổ nhắc bù.");
+                  })
+                  .catch((err) => setErrorMsg(parseChecklistError(err).message))
+                  .finally(() => setSaving(false));
+              }}
+              className="rounded-md border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+            <span>Nhắc rà soát cuối ngày (để trống = tắt)</span>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="time"
+                value={settings.review_remind_time}
+                disabled={saving}
+                onChange={(e) =>
+                  setSettings({ ...settings, review_remind_time: e.target.value })
+                }
+                onBlur={() => {
+                  setSaving(true);
+                  void checklistApi
+                    .setSettings({ review_remind_time: settings.review_remind_time })
+                    .then((u) => {
+                      setSettings(u);
+                      setSavedMsg("Đã lưu giờ nhắc rà soát.");
+                    })
+                    .catch((err) => setErrorMsg(parseChecklistError(err).message))
+                    .finally(() => setSaving(false));
+                }}
+                className="flex-1 rounded-md border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary"
+              />
+              {settings.review_remind_time && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => {
+                    setSaving(true);
+                    void checklistApi
+                      .setSettings({ review_remind_time: "" })
+                      .then((u) => {
+                        setSettings(u);
+                        setSavedMsg("Đã tắt nhắc rà soát cuối ngày.");
+                      })
+                      .finally(() => setSaving(false));
+                  }}
+                >
+                  Tắt
+                </Button>
+              )}
+            </div>
+          </label>
+        </div>
+      </section>
+
       <div className="rounded-lg border border-dashed p-4 text-xs text-muted-foreground">
-        Các tuỳ chọn nhắc hẹn giờ, chạy ngầm và nhắc rà soát cuối ngày sẽ được bổ sung ở M5–M7.
+        Tuỳ chọn chạy ngầm (sidecar, tự khởi động cùng hệ điều hành, trạng thái RAM) sẽ bổ sung ở
+        M6.
       </div>
     </div>
   );

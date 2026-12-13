@@ -65,3 +65,4 @@ export function useToday(onDayChanged?: (newDate: string) => void): string {
 
   return today;
 }
+

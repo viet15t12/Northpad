@@ -7,6 +7,8 @@ import {
   type ChecklistSummary,
   type ChecklistTask,
   type DataTabKind,
+  type SetReminderInput,
+  type SnoozeInput,
   type TabData,
   type UpdateTaskInput,
 } from "../types";
@@ -152,6 +154,38 @@ export function useChecklistTab(
     [load, onMutate],
   );
 
+  const setReminder = useCallback(
+    async (input: SetReminderInput): Promise<boolean> => {
+      try {
+        setError(null);
+        await checklistApi.setReminder(input);
+        await load();
+        onMutate?.();
+        return true;
+      } catch (err) {
+        setError(parseChecklistError(err));
+        return false;
+      }
+    },
+    [load, onMutate],
+  );
+
+  const snoozeTask = useCallback(
+    async (input: SnoozeInput): Promise<boolean> => {
+      try {
+        setError(null);
+        await checklistApi.snooze(input);
+        await load();
+        onMutate?.();
+        return true;
+      } catch (err) {
+        setError(parseChecklistError(err));
+        return false;
+      }
+    },
+    [load, onMutate],
+  );
+
   const deleteTask = useCallback(
     async (id: number) => {
       setData((prev) =>
@@ -186,6 +220,8 @@ export function useChecklistTab(
     updateTask,
     updateTitle,
     moveTask,
+    setReminder,
+    snoozeTask,
     deleteTask,
   };
 }

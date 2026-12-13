@@ -102,6 +102,18 @@ export interface RolloverDecision {
   action: RolloverAction;
 }
 
+export interface SetReminderInput {
+  id: number;
+  remind_time: string | null;
+  remind_lead_min?: number | null;
+}
+
+export interface SnoozeInput {
+  id: number;
+  minutes?: number | null;
+  until?: string | null;
+}
+
 export interface ChecklistErrorPayload {
   code:
     | "LimitReached"

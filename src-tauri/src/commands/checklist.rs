@@ -1,10 +1,11 @@
 use checklist_core::db::{
     add_task, delete_task, get_all_settings, get_pending_rollover, get_summary, get_tab, move_task,
-    now_local, resolve_rollover, set_done, update_settings, update_task,
+    now_local, resolve_rollover, set_done, set_reminder, snooze_task_flexible, update_settings,
+    update_task,
 };
 use checklist_core::models::{
-    AddTaskInput, ChecklistSettings, ChecklistSummary, MoveTaskInput, RolloverDecision, TabData,
-    TabKind, Task, UpdateSettingsInput, UpdateTaskInput,
+    AddTaskInput, ChecklistSettings, ChecklistSummary, MoveTaskInput, RolloverDecision,
+    SetReminderInput, SnoozeInput, TabData, TabKind, Task, UpdateSettingsInput, UpdateTaskInput,
 };
 use checklist_core::{ChecklistError, ChecklistResult};
 use tauri::State;
@@ -109,5 +110,21 @@ pub fn cl_resolve_rollover(
         .lock_conn_pub()
         .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
     resolve_rollover(&mut conn, &decisions, now_local())
+}
+
+#[tauri::command]
+pub fn cl_set_reminder(db: State<'_, Database>, input: SetReminderInput) -> ChecklistResult<Task> {
+    let mut conn = db
+        .lock_conn_pub()
+        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+    set_reminder(&mut conn, input, now_local())
+}
+
+#[tauri::command]
+pub fn cl_snooze(db: State<'_, Database>, input: SnoozeInput) -> ChecklistResult<Task> {
+    let mut conn = db
+        .lock_conn_pub()
+        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+    snooze_task_flexible(&mut conn, input, now_local())
 }
 

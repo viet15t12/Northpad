@@ -8,6 +8,8 @@ import type {
   DataTabKind,
   MoveTaskInput,
   RolloverDecision,
+  SetReminderInput,
+  SnoozeInput,
   TabData,
   UpdateSettingsInput,
   UpdateTaskInput,
@@ -106,6 +108,14 @@ export const checklistApi = {
 
   async resolveRollover(decisions: RolloverDecision[]): Promise<number> {
     return invoke<number>("cl_resolve_rollover", { decisions });
+  },
+
+  async setReminder(input: SetReminderInput): Promise<ChecklistTask> {
+    return invoke<ChecklistTask>("cl_set_reminder", { input });
+  },
+
+  async snooze(input: SnoozeInput): Promise<ChecklistTask> {
+    return invoke<ChecklistTask>("cl_snooze", { input });
   },
 };
 

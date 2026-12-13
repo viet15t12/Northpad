@@ -119,3 +119,18 @@ pub struct RolloverDecision {
     pub action: RolloverAction,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct SetReminderInput {
+    pub id: i64,
+    pub remind_time: Option<String>,
+    pub remind_lead_min: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SnoozeInput {
+    pub id: i64,
+    pub minutes: Option<i64>,
+    /// Either `"evening"` (uses `evening_snooze_time` setting) or `'YYYY-MM-DD HH:MM'` local.
+    pub until: Option<String>,
+}
+

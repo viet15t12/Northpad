@@ -5,7 +5,8 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::{
     AddTaskInput, ChecklistSettings, ChecklistSummary, DayCount, MoveTaskInput, RolloverAction,
-    RolloverDecision, TabData, TabKind, Task, UpdateSettingsInput, UpdateTaskInput,
+    RolloverDecision, SetReminderInput, SnoozeInput, TabData, TabKind, Task, UpdateSettingsInput,
+    UpdateTaskInput,
 };
 use crate::{compute_fire_at, format_dt, ChecklistError, ChecklistResult};
 
@@ -1134,6 +1135,159 @@ pub fn resolve_rollover(
     Ok(applied)
 }
 
+/// Set, update, or clear (`remind_time = None`) a task's reminder.
+/// Rejects past `fire_at` with `ReminderInPast` for scheduled tasks (Today/Tomorrow).
+pub fn set_reminder(
+    conn: &mut Connection,
+    input: SetReminderInput,
+    now: NaiveDateTime,
+) -> ChecklistResult<Task> {
+    let existing = get_task(conn, input.id)?;
+    if existing.status == "dropped" {
+        return Err(ChecklistError::NotFound);
+    }
+
+    let remind_time = input
+        .remind_time
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let lead_min = match input.remind_lead_min {
+        Some(m) if (0..=1440).contains(&m) => m,
+        Some(m) => {
+            return Err(ChecklistError::InvalidInput(format!(
+                "remind_lead_min không hợp lệ: {m}"
+            )))
+        }
+        None => existing.remind_lead_min,
+    };
+
+    let fire_at = match (&existing.plan_date, &remind_time) {
+        (Some(pd), Some(rt)) => {
+            let dt = compute_fire_at(pd, rt, lead_min)?;
+            if dt <= now {
+                return Err(ChecklistError::ReminderInPast);
+            }
+            Some(format_dt(dt))
+        }
+        (None, Some(rt)) => {
+            crate::parse_remind_time(rt)?;
+            None
+        }
+        _ => None,
+    };
+
+    let tx = conn.transaction()?;
+    tx.execute(
+        "UPDATE checklist_tasks
+         SET remind_time = ?1,
+             remind_lead_min = ?2,
+             fire_at = ?3,
+             snoozed_until = NULL,
+             reminder_fired_at = NULL,
+             snooze_count = 0,
+             updated_at = datetime('now','localtime')
+         WHERE id = ?4",
+        params![remind_time, lead_min, fire_at, input.id],
+    )?;
+    tx.commit()?;
+    get_task(conn, input.id)
+}
+
+/// Flexible snooze supporting `minutes` (e.g. 10, 60) or `until` (`"evening"` or `'YYYY-MM-DD HH:MM'`).
+/// Enforces max 5 snoozes per task and resets `reminder_fired_at = NULL`.
+pub fn snooze_task_flexible(
+    conn: &mut Connection,
+    input: SnoozeInput,
+    now: NaiveDateTime,
+) -> ChecklistResult<Task> {
+    let target_dt = if let Some(mins) = input.minutes {
+        if !(1..=1440).contains(&mins) {
+            return Err(ChecklistError::InvalidInput(
+                "Số phút hoãn phải từ 1 đến 1440".into(),
+            ));
+        }
+        now + Duration::minutes(mins)
+    } else if let Some(ref until_raw) = input.until {
+        let trimmed = until_raw.trim();
+        if trimmed.eq_ignore_ascii_case("evening") {
+            let evening_str =
+                get_setting(conn, "evening_snooze_time")?.unwrap_or_else(|| "19:00".to_string());
+            let evening_time = crate::parse_remind_time(&evening_str)?;
+            let today_evening = NaiveDateTime::new(now.date(), evening_time);
+            if today_evening > now {
+                today_evening
+            } else {
+                NaiveDateTime::new(now.date() + Duration::days(1), evening_time)
+            }
+        } else {
+            let parsed = crate::parse_dt(trimmed)?;
+            if parsed <= now {
+                return Err(ChecklistError::ReminderInPast);
+            }
+            parsed
+        }
+    } else {
+        now + Duration::minutes(10)
+    };
+
+    let tx = conn.transaction()?;
+    let snooze_count: i64 = tx
+        .query_row(
+            "SELECT snooze_count FROM checklist_tasks WHERE id = ?1 AND status = 'todo'",
+            [input.id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or(ChecklistError::NotFound)?;
+    if snooze_count >= 5 {
+        return Err(ChecklistError::SnoozeLimit);
+    }
+
+    let until_str = format_dt(target_dt);
+    tx.execute(
+        "UPDATE checklist_tasks
+         SET snoozed_until = ?1,
+             fire_at = COALESCE(fire_at, ?1),
+             reminder_fired_at = NULL,
+             snooze_count = snooze_count + 1,
+             updated_at = datetime('now','localtime')
+         WHERE id = ?2",
+        params![until_str, input.id],
+    )?;
+    tx.commit()?;
+    get_task(conn, input.id)
+}
+
+/// Recompute `fire_at` for all active pending reminders (called on scheduler startup per spec 5).
+pub fn recompute_all_fire_at(conn: &mut Connection) -> ChecklistResult<usize> {
+    let rows: Vec<(i64, String, String, i64)> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, plan_date, remind_time, remind_lead_min
+             FROM checklist_tasks
+             WHERE status = 'todo' AND plan_date IS NOT NULL AND remind_time IS NOT NULL
+               AND reminder_fired_at IS NULL",
+        )?;
+        let iter = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        iter.collect::<Result<Vec<_>, _>>()?
+    };
+
+    let tx = conn.transaction()?;
+    let mut updated = 0usize;
+    for (id, pd, rt, lead) in rows {
+        if let Ok(dt) = compute_fire_at(&pd, &rt, lead) {
+            let fire_str = format_dt(dt);
+            tx.execute(
+                "UPDATE checklist_tasks SET fire_at = ?1 WHERE id = ?2",
+                params![fire_str, id],
+            )?;
+            updated += 1;
+        }
+    }
+    tx.commit()?;
+    Ok(updated)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1645,6 +1799,83 @@ mod tests {
         assert_eq!(t2.plan_date.as_deref(), Some("2026-12-15"));
         assert_eq!(t2.rollover_count, 1);
         assert_eq!(t2.fire_at.as_deref(), Some("2026-12-15 18:00"));
+    }
+
+    #[test]
+    fn set_reminder_and_flexible_evening_snooze() {
+        let mut conn = mem_conn();
+        set_setting(&conn, "evening_snooze_time", "19:00").unwrap();
+        let now = parse_dt("2026-12-14 14:00").unwrap();
+
+        let t = add_task(
+            &mut conn,
+            AddTaskInput {
+                title: "Gọi khách hàng".into(),
+                target: TabKind::Today,
+                note: "".into(),
+                hint_date: None,
+                remind_time: None,
+                remind_lead_min: None,
+            },
+            now,
+        )
+        .unwrap();
+
+        // Past reminder rejected
+        let past_err = set_reminder(
+            &mut conn,
+            SetReminderInput {
+                id: t.id,
+                remind_time: Some("13:00".into()),
+                remind_lead_min: Some(0),
+            },
+            now,
+        )
+        .unwrap_err();
+        assert!(matches!(past_err, ChecklistError::ReminderInPast));
+
+        // Valid reminder with 15 min lead
+        let updated = set_reminder(
+            &mut conn,
+            SetReminderInput {
+                id: t.id,
+                remind_time: Some("15:00".into()),
+                remind_lead_min: Some(15),
+            },
+            now,
+        )
+        .unwrap();
+        assert_eq!(updated.fire_at.as_deref(), Some("2026-12-14 14:45"));
+
+        // Snooze to evening -> 19:00 today, resets reminder_fired_at
+        mark_fired(&mut conn, &[t.id], parse_dt("2026-12-14 14:45").unwrap()).unwrap();
+        let snoozed = snooze_task_flexible(
+            &mut conn,
+            SnoozeInput {
+                id: t.id,
+                minutes: None,
+                until: Some("evening".into()),
+            },
+            parse_dt("2026-12-14 14:45").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(snoozed.snoozed_until.as_deref(), Some("2026-12-14 19:00"));
+        assert!(snoozed.reminder_fired_at.is_none());
+        assert_eq!(snoozed.snooze_count, 1);
+
+        // Clear reminder
+        let cleared = set_reminder(
+            &mut conn,
+            SetReminderInput {
+                id: t.id,
+                remind_time: None,
+                remind_lead_min: Some(0),
+            },
+            now,
+        )
+        .unwrap();
+        assert!(cleared.remind_time.is_none());
+        assert!(cleared.fire_at.is_none());
     }
 }
 

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use checklist_core::current_rss_kb;
-use checklist_core::db::{mark_done, now_local, open_low_ram, snooze_task};
+use checklist_core::db::{mark_done, now_local, open_low_ram, recompute_all_fire_at, snooze_task};
 use checklist_core::notify::{linux, send_notification, NotifyAction, NotifyPayload};
 use checklist_core::scheduler::{
     compute_sleep_duration, is_clock_jump, process_missed_catchup, process_tick, SchedulerAction,
@@ -105,7 +105,8 @@ async fn run_daemon(args: &[String]) -> i32 {
     let shutdown = Arc::new(Notify::new());
     let (events_tx, _) = broadcast::channel::<String>(16);
 
-    // Catch up missed reminders on startup
+    // Recompute fire_at on startup (in case timezone/clock changed) and catch up missed reminders
+    let _ = recompute_all_fire_at(&mut conn);
     if let Ok(Some(action)) = process_missed_catchup(&mut conn, now_local()) {
         handle_scheduler_action(&mut conn, action, &events_tx).await;
     }

@@ -39,6 +39,8 @@ export function TomorrowTab({
     toggleDone,
     updateTask,
     moveTask,
+    setReminder,
+    snoozeTask,
     deleteTask,
   } = useChecklistTab("tomorrow", onMutate);
   const [dropBeforeId, setDropBeforeId] = useState<number | "end" | null>(null);
@@ -112,6 +114,8 @@ export function TomorrowTab({
                 }}
                 onToggleDone={(t) => void toggleDone(t)}
                 onUpdateTask={(input) => void updateTask(input)}
+                onSetReminder={setReminder}
+                onSnooze={snoozeTask}
                 onMove={(id, target) => void moveTask(id, target)}
                 onDelete={(id) => void deleteTask(id)}
               />
@@ -150,12 +154,12 @@ export function TomorrowTab({
       </div>
 
       <TaskInput
-        placeholder="Thêm việc cho Ngày mai…"
+        placeholder="Thêm việc cho Ngày mai… (gõ @09:00 để hẹn giờ)"
         target="tomorrow"
         error={error}
         onClearError={clearError}
-        onSubmit={async (title, overrideTarget) => {
-          const created = await addTask({ title }, overrideTarget);
+        onSubmit={async (payload, overrideTarget) => {
+          const created = await addTask(payload, overrideTarget);
           return created !== null;
         }}
       />
