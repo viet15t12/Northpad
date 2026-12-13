@@ -4,8 +4,8 @@ use chrono::{Duration, Local, NaiveDate, NaiveDateTime};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::{
-    AddTaskInput, ChecklistSummary, DayCount, MoveTaskInput, TabData, TabKind, Task,
-    UpdateTaskInput,
+    AddTaskInput, ChecklistSettings, ChecklistSummary, DayCount, MoveTaskInput, TabData, TabKind,
+    Task, UpdateSettingsInput, UpdateTaskInput,
 };
 use crate::{compute_fire_at, format_dt, ChecklistError, ChecklistResult};
 
@@ -311,6 +311,99 @@ pub fn get_default_lead_min(conn: &Connection) -> ChecklistResult<i64> {
         .unwrap_or(0)
         .clamp(0, 1440);
     Ok(val)
+}
+
+pub fn get_all_settings(conn: &Connection) -> ChecklistResult<ChecklistSettings> {
+    let daily_limit = get_daily_limit(conn)?;
+    let default_lead_min = get_default_lead_min(conn)?;
+    let missed_window_hours = get_setting(conn, "missed_window_hours")?
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(6)
+        .clamp(1, 72);
+    let evening_snooze_time =
+        get_setting(conn, "evening_snooze_time")?.unwrap_or_else(|| "19:00".to_string());
+    let review_remind_time = get_setting(conn, "review_remind_time")?.unwrap_or_default();
+    let on_close = get_setting(conn, "on_close")?.unwrap_or_else(|| "tray".to_string());
+    let autostart = get_setting(conn, "autostart")?.as_deref() == Some("1");
+
+    Ok(ChecklistSettings {
+        daily_limit,
+        default_lead_min,
+        missed_window_hours,
+        evening_snooze_time,
+        review_remind_time,
+        on_close,
+        autostart,
+    })
+}
+
+pub fn update_settings(
+    conn: &mut Connection,
+    input: UpdateSettingsInput,
+) -> ChecklistResult<ChecklistSettings> {
+    if let Some(lim) = input.daily_limit {
+        if !(0..=30).contains(&lim) {
+            return Err(ChecklistError::InvalidInput(
+                "Giới hạn ngày phải là 0 (tắt) hoặc từ 1 đến 30".into(),
+            ));
+        }
+    }
+    if let Some(lead) = input.default_lead_min {
+        if !(0..=1440).contains(&lead) {
+            return Err(ChecklistError::InvalidInput(
+                "Nhắc trước mặc định phải từ 0 đến 1440 phút".into(),
+            ));
+        }
+    }
+    if let Some(win) = input.missed_window_hours {
+        if !(1..=72).contains(&win) {
+            return Err(ChecklistError::InvalidInput(
+                "Cửa sổ nhắc bù phải từ 1 đến 72 giờ".into(),
+            ));
+        }
+    }
+    if let Some(ref evening) = input.evening_snooze_time {
+        crate::parse_remind_time(evening.trim())?;
+    }
+    if let Some(ref review) = input.review_remind_time {
+        let trimmed = review.trim();
+        if !trimmed.is_empty() {
+            crate::parse_remind_time(trimmed)?;
+        }
+    }
+    if let Some(ref on_close) = input.on_close {
+        if !matches!(on_close.as_str(), "tray" | "quit") {
+            return Err(ChecklistError::InvalidInput(
+                "on_close phải là 'tray' hoặc 'quit'".into(),
+            ));
+        }
+    }
+
+    let tx = conn.transaction()?;
+    if let Some(lim) = input.daily_limit {
+        set_setting(&tx, "daily_limit", &lim.to_string())?;
+    }
+    if let Some(lead) = input.default_lead_min {
+        set_setting(&tx, "default_lead_min", &lead.to_string())?;
+    }
+    if let Some(win) = input.missed_window_hours {
+        set_setting(&tx, "missed_window_hours", &win.to_string())?;
+    }
+    if let Some(ref evening) = input.evening_snooze_time {
+        set_setting(&tx, "evening_snooze_time", evening.trim())?;
+    }
+    if let Some(ref review) = input.review_remind_time {
+        set_setting(&tx, "review_remind_time", review.trim())?;
+    }
+    if let Some(ref on_close) = input.on_close {
+        set_setting(&tx, "on_close", on_close)?;
+    }
+    if let Some(auto) = input.autostart {
+        set_setting(&tx, "autostart", if auto { "1" } else { "0" })?;
+    }
+    tx.commit()?;
+
+    get_all_settings(conn)
 }
 
 pub fn get_task(conn: &Connection, id: i64) -> ChecklistResult<Task> {
@@ -806,10 +899,9 @@ pub fn move_task(
         } else {
             (next_position_in_bucket(&tx, target_plan_date.as_deref())?, false)
         }
-    } else if changing_bucket {
-        (next_position_in_bucket(&tx, target_plan_date.as_deref())?, false)
     } else {
-        (existing.position, false)
+        // Place at the end of the target bucket (both cross-bucket moves and same-bucket drag-to-end)
+        (next_position_in_bucket(&tx, target_plan_date.as_deref())?, false)
     };
 
     let next_fired_at: Option<String> = if reset_fired {
@@ -1202,6 +1294,130 @@ mod tests {
             get_tab(&conn, TabKind::Backlog, now.date(), None, None, Some("Rust")).unwrap();
         assert_eq!(filtered.total, 1);
         assert_eq!(filtered.tasks[0].id, normal.id);
+    }
+
+    #[test]
+    fn reorder_within_same_bucket_and_update_daily_limit() {
+        let mut conn = mem_conn();
+        let now = parse_dt("2026-12-14 09:00").unwrap();
+
+        let a = add_task(
+            &mut conn,
+            AddTaskInput {
+                title: "A".into(),
+                target: TabKind::Today,
+                note: "".into(),
+                hint_date: None,
+                remind_time: None,
+                remind_lead_min: None,
+            },
+            now,
+        )
+        .unwrap();
+        let b = add_task(
+            &mut conn,
+            AddTaskInput {
+                title: "B".into(),
+                target: TabKind::Today,
+                note: "".into(),
+                hint_date: None,
+                remind_time: None,
+                remind_lead_min: None,
+            },
+            now,
+        )
+        .unwrap();
+        let c = add_task(
+            &mut conn,
+            AddTaskInput {
+                title: "C".into(),
+                target: TabKind::Today,
+                note: "".into(),
+                hint_date: None,
+                remind_time: None,
+                remind_lead_min: None,
+            },
+            now,
+        )
+        .unwrap();
+
+        // Move C before A -> order should be C, A, B
+        move_task(
+            &mut conn,
+            MoveTaskInput {
+                id: c.id,
+                target: TabKind::Today,
+                before_id: Some(a.id),
+            },
+            now,
+        )
+        .unwrap();
+        let tab = get_tab(&conn, TabKind::Today, now.date(), None, None, None).unwrap();
+        let ids: Vec<i64> = tab.tasks.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![c.id, a.id, b.id]);
+
+        // Move C to end (before_id: None) -> order should be A, B, C
+        move_task(
+            &mut conn,
+            MoveTaskInput {
+                id: c.id,
+                target: TabKind::Today,
+                before_id: None,
+            },
+            now,
+        )
+        .unwrap();
+        let tab2 = get_tab(&conn, TabKind::Today, now.date(), None, None, None).unwrap();
+        let ids2: Vec<i64> = tab2.tasks.iter().map(|t| t.id).collect();
+        assert_eq!(ids2, vec![a.id, b.id, c.id]);
+
+        // Lower daily_limit below existing count (2 < 3): does not delete anything, blocks new add
+        let settings = update_settings(
+            &mut conn,
+            UpdateSettingsInput {
+                daily_limit: Some(2),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(settings.daily_limit, 2);
+        let err = add_task(
+            &mut conn,
+            AddTaskInput {
+                title: "D".into(),
+                target: TabKind::Today,
+                note: "".into(),
+                hint_date: None,
+                remind_time: None,
+                remind_lead_min: None,
+            },
+            now,
+        )
+        .unwrap_err();
+        assert!(matches!(err, ChecklistError::LimitReached { limit: 2, .. }));
+
+        // Disable limit (0) -> allows adding D
+        update_settings(
+            &mut conn,
+            UpdateSettingsInput {
+                daily_limit: Some(0),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(add_task(
+            &mut conn,
+            AddTaskInput {
+                title: "D".into(),
+                target: TabKind::Today,
+                note: "".into(),
+                hint_date: None,
+                remind_time: None,
+                remind_lead_min: None,
+            },
+            now,
+        )
+        .is_ok());
     }
 }
 

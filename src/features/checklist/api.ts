@@ -2,11 +2,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "@/lib/api";
 import type {
   AddTaskInput,
+  ChecklistSettings,
   ChecklistSummary,
   ChecklistTask,
   DataTabKind,
   MoveTaskInput,
   TabData,
+  UpdateSettingsInput,
   UpdateTaskInput,
 } from "./types";
 
@@ -75,6 +77,25 @@ export const checklistApi = {
 
   async moveTask(input: MoveTaskInput): Promise<ChecklistTask> {
     return invoke<ChecklistTask>("cl_move_task", { input });
+  },
+
+  async getSettings(): Promise<ChecklistSettings> {
+    if (!isTauriRuntime()) {
+      return {
+        daily_limit: 7,
+        default_lead_min: 0,
+        missed_window_hours: 6,
+        evening_snooze_time: "19:00",
+        review_remind_time: "",
+        on_close: "tray",
+        autostart: false,
+      };
+    }
+    return invoke<ChecklistSettings>("cl_get_settings");
+  },
+
+  async setSettings(input: UpdateSettingsInput): Promise<ChecklistSettings> {
+    return invoke<ChecklistSettings>("cl_set_settings", { input });
   },
 };
 

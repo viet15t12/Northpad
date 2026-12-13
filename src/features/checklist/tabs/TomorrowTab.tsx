@@ -1,10 +1,15 @@
+import { useState } from "react";
 import { PickFromBacklog } from "../components/PickFromBacklog";
 import { TaskInput } from "../components/TaskInput";
 import { TaskItem } from "../components/TaskItem";
 import { useChecklistTab } from "../hooks/useChecklist";
+import type { ChecklistTask, DraggedTaskInfo } from "../types";
 
 interface TomorrowTabProps {
   tomorrowDate?: string;
+  draggingTask: DraggedTaskInfo | null;
+  onDragStartTask: (info: DraggedTaskInfo) => void;
+  onDragEndTask: () => void;
   onMutate: () => void;
 }
 
@@ -17,7 +22,13 @@ function formatViDate(isoDate: string | null): string {
   return `${cap}, ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}`;
 }
 
-export function TomorrowTab({ tomorrowDate, onMutate }: TomorrowTabProps) {
+export function TomorrowTab({
+  tomorrowDate,
+  draggingTask,
+  onDragStartTask,
+  onDragEndTask,
+  onMutate,
+}: TomorrowTabProps) {
   const {
     data,
     loading,
@@ -30,8 +41,20 @@ export function TomorrowTab({ tomorrowDate, onMutate }: TomorrowTabProps) {
     moveTask,
     deleteTask,
   } = useChecklistTab("tomorrow", onMutate);
+  const [dropBeforeId, setDropBeforeId] = useState<number | "end" | null>(null);
 
   const tasks = data?.tasks ?? [];
+  const hasUntimedTodo = tasks.some((t) => t.status === "todo" && !t.remind_time);
+
+  const canReorderOnto = (target: ChecklistTask) =>
+    Boolean(
+      draggingTask &&
+        draggingTask.from === "tomorrow" &&
+        !draggingTask.timed &&
+        draggingTask.id !== target.id &&
+        target.status === "todo" &&
+        !target.remind_time,
+    );
 
   return (
     <div className="flex h-full flex-col gap-4">
@@ -58,17 +81,71 @@ export function TomorrowTab({ tomorrowDate, onMutate }: TomorrowTabProps) {
             Ngày mai đang trống. Chuẩn bị trước vài việc hoặc nhặt từ Kho chứa.
           </div>
         ) : (
-          tasks.map((task) => (
-            <TaskItem
-              key={task.id}
-              task={task}
-              bucket="tomorrow"
-              onToggleDone={(t) => void toggleDone(t)}
-              onUpdateTask={(input) => void updateTask(input)}
-              onMove={(id, target) => void moveTask(id, target)}
-              onDelete={(id) => void deleteTask(id)}
-            />
-          ))
+          <>
+            {tasks.map((task) => (
+              <TaskItem
+                key={task.id}
+                task={task}
+                bucket="tomorrow"
+                isDropBefore={dropBeforeId === task.id}
+                onDragStartTask={onDragStartTask}
+                onDragEndTask={() => {
+                  setDropBeforeId(null);
+                  onDragEndTask();
+                }}
+                onDragOverReorder={(e, target) => {
+                  if (!canReorderOnto(target)) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  if (dropBeforeId !== target.id) setDropBeforeId(target.id);
+                }}
+                onDragLeaveReorder={() => {
+                  if (dropBeforeId === task.id) setDropBeforeId(null);
+                }}
+                onDropReorder={(e, target) => {
+                  if (!canReorderOnto(target) || !draggingTask) return;
+                  e.preventDefault();
+                  const id = draggingTask.id;
+                  setDropBeforeId(null);
+                  onDragEndTask();
+                  void moveTask(id, "tomorrow", target.id);
+                }}
+                onToggleDone={(t) => void toggleDone(t)}
+                onUpdateTask={(input) => void updateTask(input)}
+                onMove={(id, target) => void moveTask(id, target)}
+                onDelete={(id) => void deleteTask(id)}
+              />
+            ))}
+            {draggingTask &&
+              draggingTask.from === "tomorrow" &&
+              !draggingTask.timed &&
+              hasUntimedTodo && (
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    if (dropBeforeId !== "end") setDropBeforeId("end");
+                  }}
+                  onDragLeave={() => {
+                    if (dropBeforeId === "end") setDropBeforeId(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const id = draggingTask.id;
+                    setDropBeforeId(null);
+                    onDragEndTask();
+                    void moveTask(id, "tomorrow", null);
+                  }}
+                  className={`rounded-md border border-dashed py-2 text-center text-xs transition-colors ${
+                    dropBeforeId === "end"
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "border-muted-foreground/30 text-muted-foreground"
+                  }`}
+                >
+                  Thả vào đây để đưa xuống cuối nhóm
+                </div>
+              )}
+          </>
         )}
       </div>
 

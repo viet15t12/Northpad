@@ -3,20 +3,31 @@ import { Calendar, ChevronLeft, ChevronRight, Plus, Search } from "lucide-react"
 import { Button } from "@/components/ui/button";
 import { TaskItem } from "../components/TaskItem";
 import { useChecklistTab } from "../hooks/useChecklist";
+import type { ChecklistTask, DraggedTaskInfo } from "../types";
 
 interface BacklogTabProps {
   tomorrowDate?: string;
+  draggingTask: DraggedTaskInfo | null;
+  onDragStartTask: (info: DraggedTaskInfo) => void;
+  onDragEndTask: () => void;
   onMutate: () => void;
 }
 
 const PAGE_SIZE = 50;
 
-export function BacklogTab({ tomorrowDate, onMutate }: BacklogTabProps) {
+export function BacklogTab({
+  tomorrowDate,
+  draggingTask,
+  onDragStartTask,
+  onDragEndTask,
+  onMutate,
+}: BacklogTabProps) {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(0);
   const [title, setTitle] = useState("");
   const [hintDate, setHintDate] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [dropBeforeId, setDropBeforeId] = useState<number | "end" | null>(null);
 
   const {
     data,
@@ -36,6 +47,9 @@ export function BacklogTab({ tomorrowDate, onMutate }: BacklogTabProps) {
   const tasks = data?.tasks ?? [];
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  const canReorderOnto = (target: ChecklistTask) =>
+    Boolean(draggingTask && draggingTask.from === "backlog" && draggingTask.id !== target.id);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -100,17 +114,68 @@ export function BacklogTab({ tomorrowDate, onMutate }: BacklogTabProps) {
               : "Kho chứa đang trống. Nghĩ ra việc gì cứ ghi nhanh vào đây (Ctrl+Shift+N)."}
           </div>
         ) : (
-          tasks.map((task) => (
-            <TaskItem
-              key={task.id}
-              task={task}
-              bucket="backlog"
-              tomorrowDate={tomorrowDate}
-              onUpdateTask={(input) => void updateTask(input)}
-              onMove={(id, target) => void moveTask(id, target)}
-              onDelete={(id) => void deleteTask(id)}
-            />
-          ))
+          <>
+            {tasks.map((task) => (
+              <TaskItem
+                key={task.id}
+                task={task}
+                bucket="backlog"
+                tomorrowDate={tomorrowDate}
+                isDropBefore={dropBeforeId === task.id}
+                onDragStartTask={onDragStartTask}
+                onDragEndTask={() => {
+                  setDropBeforeId(null);
+                  onDragEndTask();
+                }}
+                onDragOverReorder={(e, target) => {
+                  if (!canReorderOnto(target)) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  if (dropBeforeId !== target.id) setDropBeforeId(target.id);
+                }}
+                onDragLeaveReorder={() => {
+                  if (dropBeforeId === task.id) setDropBeforeId(null);
+                }}
+                onDropReorder={(e, target) => {
+                  if (!canReorderOnto(target) || !draggingTask) return;
+                  e.preventDefault();
+                  const id = draggingTask.id;
+                  setDropBeforeId(null);
+                  onDragEndTask();
+                  void moveTask(id, "backlog", target.id);
+                }}
+                onUpdateTask={(input) => void updateTask(input)}
+                onMove={(id, target) => void moveTask(id, target)}
+                onDelete={(id) => void deleteTask(id)}
+              />
+            ))}
+            {draggingTask && draggingTask.from === "backlog" && (
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = "move";
+                  if (dropBeforeId !== "end") setDropBeforeId("end");
+                }}
+                onDragLeave={() => {
+                  if (dropBeforeId === "end") setDropBeforeId(null);
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const id = draggingTask.id;
+                  setDropBeforeId(null);
+                  onDragEndTask();
+                  void moveTask(id, "backlog", null);
+                }}
+                className={`rounded-md border border-dashed py-2 text-center text-xs transition-colors ${
+                  dropBeforeId === "end"
+                    ? "border-primary bg-primary/10 text-primary"
+                    : "border-muted-foreground/30 text-muted-foreground"
+                }`}
+              >
+                Thả vào đây để đưa xuống cuối Kho chứa
+              </div>
+            )}
+          </>
         )}
       </div>
 

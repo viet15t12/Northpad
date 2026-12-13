@@ -6,16 +6,23 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  GripVertical,
   Inbox,
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { ChecklistTask, DataTabKind, UpdateTaskInput } from "../types";
+import type { ChecklistTask, DataTabKind, DraggedTaskInfo, UpdateTaskInput } from "../types";
 
 interface TaskItemProps {
   task: ChecklistTask;
   bucket: DataTabKind;
   tomorrowDate?: string;
+  isDropBefore?: boolean;
+  onDragStartTask?: (info: DraggedTaskInfo) => void;
+  onDragEndTask?: () => void;
+  onDragOverReorder?: (e: React.DragEvent, targetTask: ChecklistTask) => void;
+  onDragLeaveReorder?: () => void;
+  onDropReorder?: (e: React.DragEvent, targetTask: ChecklistTask) => void;
   onToggleDone?: (task: ChecklistTask) => void;
   onUpdateTask: (input: UpdateTaskInput) => void;
   onMove: (id: number, target: DataTabKind) => void;
@@ -31,6 +38,12 @@ export function TaskItem({
   task,
   bucket,
   tomorrowDate,
+  isDropBefore = false,
+  onDragStartTask,
+  onDragEndTask,
+  onDragOverReorder,
+  onDragLeaveReorder,
+  onDropReorder,
   onToggleDone,
   onUpdateTask,
   onMove,
@@ -44,6 +57,8 @@ export function TaskItem({
 
   const isDone = task.status === "done";
   const isBacklog = bucket === "backlog";
+  const isTimed = !isBacklog && Boolean(task.remind_time);
+  const canDrag = !isDone && !editing && Boolean(onDragStartTask);
   const isHintDue =
     isBacklog &&
     Boolean(task.hint_date) &&
@@ -71,7 +86,26 @@ export function TaskItem({
 
   return (
     <div
+      draggable={canDrag}
+      onDragStart={(e) => {
+        if (!canDrag) return;
+        const info: DraggedTaskInfo = {
+          id: task.id,
+          title: task.title,
+          from: bucket,
+          timed: isTimed,
+        };
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", String(task.id));
+        onDragStartTask?.(info);
+      }}
+      onDragEnd={() => onDragEndTask?.()}
+      onDragOver={(e) => onDragOverReorder?.(e, task)}
+      onDragLeave={() => onDragLeaveReorder?.()}
+      onDrop={(e) => onDropReorder?.(e, task)}
       className={`group rounded-lg border px-3 py-2.5 transition-colors ${
+        isDropBefore ? "border-t-2 border-t-primary" : ""
+      } ${
         isDone
           ? "border-transparent bg-muted/40 text-muted-foreground"
           : isHintDue
@@ -79,7 +113,20 @@ export function TaskItem({
             : "border-border bg-card hover:border-primary/40"
       }`}
     >
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-center gap-2">
+        {canDrag && (
+          <span
+            title={
+              isTimed
+                ? "Kéo lên tiêu đề tab để chuyển vùng"
+                : "Kéo để sắp xếp thứ tự hoặc thả lên tiêu đề tab"
+            }
+            className="cursor-grab text-muted-foreground/40 transition-colors group-hover:text-muted-foreground active:cursor-grabbing"
+          >
+            <GripVertical className="h-4 w-4" />
+          </span>
+        )}
+
         {!isBacklog && onToggleDone && (
           <button
             type="button"

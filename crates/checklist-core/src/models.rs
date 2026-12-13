@@ -82,3 +82,25 @@ pub struct MoveTaskInput {
     pub before_id: Option<i64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChecklistSettings {
+    pub daily_limit: i64,
+    pub default_lead_min: i64,
+    pub missed_window_hours: i64,
+    pub evening_snooze_time: String,
+    pub review_remind_time: String,
+    pub on_close: String,
+    pub autostart: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct UpdateSettingsInput {
+    pub daily_limit: Option<i64>,
+    pub default_lead_min: Option<i64>,
+    pub missed_window_hours: Option<i64>,
+    pub evening_snooze_time: Option<String>,
+    pub review_remind_time: Option<String>,
+    pub on_close: Option<String>,
+    pub autostart: Option<bool>,
+}
+

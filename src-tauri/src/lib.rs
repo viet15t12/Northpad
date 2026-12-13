@@ -101,6 +101,8 @@ pub fn run() {
             commands::checklist::cl_set_done,
             commands::checklist::cl_delete_task,
             commands::checklist::cl_move_task,
+            commands::checklist::cl_get_settings,
+            commands::checklist::cl_set_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running E-Sách Tauri application");

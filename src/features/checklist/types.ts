@@ -68,6 +68,33 @@ export interface MoveTaskInput {
   before_id?: number | null;
 }
 
+export interface ChecklistSettings {
+  daily_limit: number;
+  default_lead_min: number;
+  missed_window_hours: number;
+  evening_snooze_time: string;
+  review_remind_time: string;
+  on_close: "tray" | "quit";
+  autostart: boolean;
+}
+
+export interface UpdateSettingsInput {
+  daily_limit?: number;
+  default_lead_min?: number;
+  missed_window_hours?: number;
+  evening_snooze_time?: string;
+  review_remind_time?: string;
+  on_close?: "tray" | "quit";
+  autostart?: boolean;
+}
+
+export interface DraggedTaskInfo {
+  id: number;
+  title: string;
+  from: DataTabKind;
+  timed: boolean;
+}
+
 export interface ChecklistErrorPayload {
   code:
     | "LimitReached"

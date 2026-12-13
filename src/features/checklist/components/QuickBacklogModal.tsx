@@ -109,3 +109,4 @@ export function QuickBacklogModal({ open, onClose, onCreated }: QuickBacklogModa
     </div>
   );
 }
+

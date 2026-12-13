@@ -1,8 +1,10 @@
 use checklist_core::db::{
-    add_task, delete_task, get_summary, get_tab, move_task, now_local, set_done, update_task,
+    add_task, delete_task, get_all_settings, get_summary, get_tab, move_task, now_local, set_done,
+    update_settings, update_task,
 };
 use checklist_core::models::{
-    AddTaskInput, ChecklistSummary, MoveTaskInput, TabData, TabKind, Task, UpdateTaskInput,
+    AddTaskInput, ChecklistSettings, ChecklistSummary, MoveTaskInput, TabData, TabKind, Task,
+    UpdateSettingsInput, UpdateTaskInput,
 };
 use checklist_core::{ChecklistError, ChecklistResult};
 use tauri::State;
@@ -69,5 +71,24 @@ pub fn cl_move_task(db: State<'_, Database>, input: MoveTaskInput) -> ChecklistR
         .lock_conn_pub()
         .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
     move_task(&mut conn, input, now_local())
+}
+
+#[tauri::command]
+pub fn cl_get_settings(db: State<'_, Database>) -> ChecklistResult<ChecklistSettings> {
+    let conn = db
+        .lock_conn_pub()
+        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+    get_all_settings(&conn)
+}
+
+#[tauri::command]
+pub fn cl_set_settings(
+    db: State<'_, Database>,
+    input: UpdateSettingsInput,
+) -> ChecklistResult<ChecklistSettings> {
+    let mut conn = db
+        .lock_conn_pub()
+        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+    update_settings(&mut conn, input)
 }
 
