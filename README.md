@@ -1,37 +1,35 @@
 <div align="center">
-  <img src="./logo.svg" alt="E-Sách Logo" width="104" height="104" />
-  <h1>E-Sách</h1>
+  <img src="./logo.svg" alt="Northpad Logo" width="112" height="112" />
+  <h1>Northpad</h1>
   <p>
-    <strong>Ứng dụng đọc, quản lý &amp; ghi chép học tập đa nền tảng cho cả sách EPUB và tài liệu PDF</strong>
+    <strong>Không gian đọc sách, xử lý PDF &amp; quản lý công việc trong ngày — 100% Offline-first</strong>
     <br />
-    Nhẹ · Nhanh · 100% Offline-first · Kiến trúc tách biệt EPUB &amp; PDF
+    Nhẹ · Nhanh · Riêng tư tuyệt đối · Sidecar nhắc việc chỉ ~5 MB RAM
   </p>
 
   <p>
-    <a href="https://github.com/viet15t12/e-sach/releases/latest">
-      <img src="https://img.shields.io/github/v/release/viet15t12/e-sach?style=flat-square&color=f97316" alt="Latest Release" />
+    <a href="https://github.com/viet15t12/Northpad/releases/latest">
+      <img src="https://img.shields.io/github/v/release/viet15t12/Northpad?style=flat-square&color=0284C7" alt="Latest Release" />
     </a>
-    <a href="https://github.com/viet15t12/e-sach/actions/workflows/release.yml">
-      <img src="https://img.shields.io/github/actions/workflow/status/viet15t12/e-sach/release.yml?style=flat-square&label=build" alt="Release Build" />
+    <a href="https://github.com/viet15t12/Northpad/actions/workflows/release.yml">
+      <img src="https://img.shields.io/github/actions/workflow/status/viet15t12/Northpad/release.yml?style=flat-square&label=build" alt="Release Build" />
     </a>
-    <img src="https://img.shields.io/badge/Tauri-2.0-24C8D8?style=flat-square&logo=tauri&logoColor=white" alt="Tauri 2" />
-    <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React 19" />
-    <img src="https://img.shields.io/badge/PDF-Range_206_%2B_lopdf-DC2626?style=flat-square" alt="PDF Engine" />
-    <img src="https://img.shields.io/badge/SQLite-Offline--first-003B57?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite" />
+    <img src="https://img.shields.io/badge/Tauri-2.0-0F172A?style=flat-square&logo=tauri&logoColor=38BDF8" alt="Tauri 2" />
+    <img src="https://img.shields.io/badge/React-19-0F172A?style=flat-square&logo=react&logoColor=38BDF8" alt="React 19" />
+    <img src="https://img.shields.io/badge/Rust-Workspace-0F172A?style=flat-square&logo=rust&logoColor=F8FAFC" alt="Rust Workspace" />
+    <img src="https://img.shields.io/badge/SQLite-WAL_Offline--first-0284C7?style=flat-square&logo=sqlite&logoColor=white" alt="SQLite WAL" />
   </p>
 
   <p>
     <a href="#tong-quan">Tổng quan</a> ·
-    <a href="#phan-he-sach-epub">Phân hệ EPUB</a> ·
-    <a href="#phan-he-tai-lieu-pdf">Phân hệ PDF</a> ·
-    <a href="#kien-truc-he-thong">Kiến trúc</a> ·
-    <a href="#tai-ve--cai-dat">Tải về</a> ·
+    <a href="#phan-he-epub">Sách EPUB</a> ·
+    <a href="#phan-he-pdf">Tài liệu PDF</a> ·
+    <a href="#phan-he-checklist">Checklist &amp; Nhắc việc</a> ·
+    <a href="#kien-truc">Kiến trúc</a> ·
+    <a href="#tai-ve">Tải về</a> ·
     <a href="#phim-tat">Phím tắt</a> ·
-    <a href="#phat-trien-cuc-bo">Phát triển</a>
+    <a href="#phat-trien">Phát triển</a>
   </p>
-
-  <br />
-  <img src="./docs/assets/hero-banner.jpg" alt="Tổng quan ứng dụng E-Sách EPUB & PDF" width="100%" />
 </div>
 
 ---
@@ -39,178 +37,132 @@
 <a id="tong-quan"></a>
 ## Tổng quan
 
-**E-Sách** là ứng dụng desktop mã nguồn mở (Linux / Windows / macOS) được thiết kế chuyên biệt cho sinh viên, kỹ sư và người tự học thường xuyên làm việc với **sách kỹ thuật EPUB** và **tài liệu, giáo trình, bản vẽ PDF dung lượng lớn (50–300 MB)**.
+**Northpad** là ứng dụng desktop mã nguồn mở (Linux / Windows / macOS) dành cho sinh viên, kỹ sư và người tự học — kết hợp **3 phân hệ độc lập** trong một giao diện gọn gàng có thanh điều hướng thu gọn (`Ctrl+B`):
 
-Thay vì ép chung EPUB và PDF vào một khuôn mẫu, **E-Sách** tách biệt hoàn toàn hai phân hệ ngay từ lớp cơ sở dữ liệu, giao thức truyền tải file đến giao diện làm việc — giúp mỗi định dạng đạt hiệu năng và trải nghiệm đọc tối ưu nhất:
-
-| Tiêu chí | Phân hệ Sách EPUB | Phân hệ Tài liệu PDF (v1.1.0) |
+| Phân hệ | Mục tiêu | Công nghệ lõi |
 |---|---|---|
-| **Tổ chức thư viện** | Cây danh mục nhiều cấp (1 sách thuộc nhiều danh mục) | Cây thư mục ảo kiểu File Explorer + kéo thả 2 chiều |
-| **Động cơ hiển thị** | `foliate-js` (EPUB CFI, phân trang 1–2 cột, cuộn liên tục) | `pdfjs-dist` (Web Worker + Virtualization + LRU Canvas Pool) |
-| **Truyền tải file** | IPC đọc file gọn nhẹ | Custom Protocol `esach-pdf://` hỗ trợ **HTTP Range (`206`)** |
-| **Đọc song song** | Đọc tập trung + Image Lightbox phóng to sơ đồ | **Mở nhiều tab PDF song song** giữ nguyên vị trí neo cuộn |
-| **Ghi chép & Đánh dấu** | 6 màu highlight, 3 kiểu, ghi chú Markdown, Tag, xuất `.md/.html/.json` | Chú thích không phá huỷ (Highlight, Gạch, Note, Text Box, Vẽ tay, Hình khối, Chữ ký), Tẩy nét, Undo/Redo |
-| **Chỉnh sửa & Sao lưu** | Sao lưu `.zip` (LWW) | Quản lý trang (`lopdf`), Ghép PDF đa định dạng (`PDF/PNG/JPG/WebP/TXT/MD`), Flatten Export tiếng Việt, Sao lưu `.json` (LWW) |
+| **Sách EPUB & Ghi chú** | Đọc sách kỹ thuật, highlight 6 màu, ghi chú Markdown xuyên sách | `foliate-js`, EPUB CFI, Image Lightbox, xuất `.md/.html/.json` |
+| **Tài liệu PDF** | Quản lý & đọc PDF dung lượng lớn (50–300 MB), chú thích & sửa trang | `pdfjs-dist`, HTTP Range `206`, `lopdf`, `pdf-lib` Flatten Export |
+| **Checklist & Nhắc việc** | Lên việc chỉ cho **Hôm nay & Ngày mai**, chống ôm đồm, nhắc đúng giờ | Cargo crate `checklist-core`, sidecar Rust `checklist-reminderd` (~5 MB RSS), D-Bus `zbus` |
 
-> **Quyền riêng tư & Offline-first:** 100% dữ liệu lưu cục bộ trên máy bằng SQLite, không yêu cầu tài khoản, không kết nối mạng, không thu thập telemetry.
+> **Offline-first & Quyền riêng tư:** 100% dữ liệu nằm cục bộ trên máy trong SQLite (WAL), không tài khoản, không cloud bắt buộc, không telemetry. Chế độ chạy ngầm nhắc việc **không dùng mạng** và **không giữ WebView**.
 
 ---
 
-<a id="phan-he-sach-epub"></a>
-## Phân hệ Sách EPUB
+<a id="phan-he-epub"></a>
+## 1. Phân hệ Sách EPUB & Ghi chú Markdown
 
-### Thư viện thông minh & Không gian Ghi chú Markdown
-
-<p align="center">
-  <img src="./docs/assets/epub-library-showcase.jpg" alt="Thư viện EPUB và Không gian Ghi chú Markdown" width="100%" />
-</p>
-
-- **Nhập sách linh hoạt**: chọn file `.epub` lẻ, chọn cả thư mục hoặc **kéo thả** trực tiếp vào cửa sổ; tự động trích metadata, ảnh bìa và chống trùng lặp bằng **SHA-256**.
-- **Phân loại đa cấp**: tạo cây danh mục không giới hạn độ sâu; gán một cuốn sách vào nhiều danh mục cùng lúc; lọc theo trạng thái (`Chưa đọc` / `Đang đọc` / `Đã đọc`) và mục *Tiếp tục đọc*.
-- **Ghi chú xuyên sách**: tổng hợp toàn bộ highlight, bookmark và ghi chú Markdown theo Tag hoặc theo sách; xuất nhanh ra **Markdown (`.md`)**, **HTML (`.html`)** hoặc **JSON (`.json`)**.
-- **Sao lưu & Khôi phục `.zip`**: xuất gói sao lưu (tuỳ chọn kèm file `.epub`) và gộp thông minh trên máy khác theo `updated_at` (Last-Writer-Wins).
-
-### Trình đọc EPUB tối ưu cho sách kỹ thuật
-
-<p align="center">
-  <img src="./docs/assets/epub-reader-showcase.jpg" alt="Trình đọc EPUB 2 cột, Highlight nhiều màu và Image Lightbox" width="100%" />
-</p>
-
-- **Hiển thị chuẩn xác bằng `foliate-js`**: hỗ trợ **1 trang**, **2 trang song song** và **cuộn liên tục**; tuỳ chỉnh font (Serif / Sans / Mono / Hệ thống), cỡ chữ, giãn dòng, căn lề và độ rộng vùng đọc tới `100%`.
-- **Tách riêng giao diện app và trang sách**: khung ứng dụng Sáng / Tối / Theo hệ thống độc lập với nền trang đọc (**Sáng / Sepia / Tối**).
-- **Highlight 6 màu tuỳ chỉnh nhãn**: 3 kiểu đánh dấu (nền màu, gạch chân, gạch lượn sóng), neo bền vững bằng **EPUB CFI**.
-- **Image Lightbox**: bấm vào hình minh hoạ, sơ đồ hoặc SVG trong sách để phóng to nổi ở giữa màn hình (zoom tới `400%`, kéo di chuyển, tải ảnh, chuyển nhanh các hình trong chương) mà không làm nhảy trang.
-- **Điều hướng mượt**: tìm kiếm toàn văn (`Ctrl+F`), lịch sử nhảy trang (`Alt+←`/`Alt+→`), lật trang bằng lăn chuột hoặc **2 nút hông chuột (Back/Forward)**, kèm **menu chuột phải** riêng.
+- **Nhập sách & chống trùng lặp**: thêm file `.epub` lẻ, cả thư mục hoặc kéo thả trực tiếp; tự trích metadata, ảnh bìa và chống trùng lặp bằng **SHA-256**.
+- **Cây danh mục đa cấp**: gán một cuốn sách vào nhiều danh mục, lọc theo trạng thái (`Chưa đọc` / `Đang đọc` / `Đã đọc`) và thẻ *Tiếp tục đọc*.
+- **Trình đọc cho sách kỹ thuật (`foliate-js`)**: 1 cột / 2 cột song song / cuộn liên tục; tuỳ chỉnh font (Serif / Sans / Mono / Hệ thống), cỡ chữ, giãn dòng, nền đọc riêng (**Sáng / Sepia / Tối**).
+- **Highlight & Image Lightbox**: 6 màu tuỳ chỉnh nhãn, 3 kiểu đánh dấu neo bằng EPUB CFI; phóng to hình/sơ đồ/SVG tới `400%` ngay giữa màn hình không làm nhảy trang.
+- **Không gian Ghi chú & Sao lưu `.zip`**: tổng hợp toàn bộ highlight/ghi chú theo Tag hoặc sách, xuất `.md`/`.html`/`.json`, sao lưu `.zip` gộp thông minh theo `updated_at` (Last-Writer-Wins).
 
 ---
 
-<a id="phan-he-tai-lieu-pdf"></a>
-## Phân hệ Tài liệu PDF
+<a id="phan-he-pdf"></a>
+## 2. Phân hệ Tài liệu PDF
 
-<p align="center">
-  <img src="./docs/assets/pdf-features-showcase.jpg" alt="Ba trụ cột của phân hệ PDF: Thư mục ảo, Chú thích & Chỉnh sửa trang" width="100%" />
-</p>
-
-### 1. Cây thư mục ảo kiểu File Explorer
-- Tổ chức tài liệu theo **cây thư mục ảo đa cấp** (tạo, lồng, đổi tên, xoá, kéo thả file & thư mục con, breadcrumb điều hướng, menu chuột phải đầy đủ) cùng 4 mục đặc biệt: *Tất cả tài liệu*, *Mở gần đây*, *Yêu thích*, *Chưa phân loại*.
-- **Kéo thả trực tiếp từ hệ điều hành** cả file `.pdf` lẻ lẫn thư mục nhiều cấp (quét đệ quy), chống trùng lặp bằng **SHA-256**.
-- **2 chế độ lưu trữ**: **Kho nội bộ (`vault`, mặc định)** an toàn không gãy link, hoặc **Tham chiếu (`link`)** tiết kiệm dung lượng kèm cảnh báo & nút **Định vị lại file** nếu file gốc bị di chuyển.
-- Hiển thị chế độ **Lưới** (biểu tượng SVG nhẹ, mở tức thì) và **Danh sách**, lọc & sắp xếp tức thì.
-
-### 2. Trình đọc tốc độ cao & Mở nhiều tab song song
-- **Mở nhiều file PDF song song theo tab**: chuyển đổi tức thì giữa *Thư viện PDF* và nhiều tài liệu đang mở (`Ctrl+Tab`, `Ctrl+W`, chuột giữa để đóng) mà vẫn **giữ chính xác vị trí neo cuộn, zoom và góc xoay**.
-- **Hiển thị linh hoạt**: Cuộn liên tục 1 trang, 2 trang song song, Từng trang đơn; Zoom `25%–400%` (`Ctrl + lăn chuột`), *Vừa ngang*, *Vừa khung trang*, xoay góc nhìn tạm thời `90°`, mở được PDF đặt mật khẩu chuẩn.
-- **Sidebar & Tìm kiếm**: Mục lục (Outline/TOC) dạng cây, Thumbnail trang lazy-load, Panel Ghi chú lọc theo loại & màu, tìm kiếm toàn văn `Ctrl+F` chạy nền không đơ UI và 3 chế độ màu bảo vệ mắt (**Sáng / Sepia / Tối**).
-
-### 3. Chú thích không phá huỷ, Tẩy nét & Undo/Redo
-- Lưu toàn bộ chú thích trong SQLite theo **toạ độ chuẩn hoá `0..1`** (luôn khớp ở mọi mức zoom, không làm đổi hash file gốc):
-  - **Highlight / Gạch chân / Gạch ngang** (6 màu + ghi chú Markdown).
-  - **Ghi chú dính (Sticky Note)**, **Text Box** (nền trắng hoặc trong suốt).
-  - **Vẽ tay (Freehand Ink)** tối ưu điểm bằng thuật toán **Ramer–Douglas–Peucker**, **Hình khối** (Khung, Mũi tên, Đường thẳng).
-  - **Chữ ký tay / Ảnh**: ký trực tiếp trên canvas PNG trong suốt hoặc chọn ảnh PNG/JPG, kéo di chuyển tự do.
-- **Tẩy nét thông minh**: bấm hoặc rê chuột để xoá nhanh Highlight, Gạch chân, Gạch ngang, đường vẽ tay và hình khối; hỗ trợ **Hoàn tác / Làm lại (`Ctrl+Z` / `Ctrl+Y`)** tới 50 thao tác gần nhất, **Bookmark trang** và **menu chuột phải** riêng.
-
-### 4. Edit PDF cơ bản, Ghép đa định dạng & Sao lưu độc lập
-- **Quản lý & Sửa trang (`lopdf` phía Rust)**: xoay 90°/180°/270°, xoá trang, kéo thả sắp xếp thứ tự, **chèn trang trắng A4**, **tách PDF theo khoảng trang** (`1-5, 8, 12-15`), lưu bản mới hoặc lưu đè an toàn (tự động ánh xạ lại số trang của chú thích & bookmark).
-- **Ghép PDF đa định dạng**:
-  - **Ghép theo thứ tự file**: hỗ trợ ghép liền mạch **PDF, PNG, JPG/JPEG, WebP, TXT, Markdown (`.md`)** (tự dàn trang A4 chuẩn Unicode tiếng Việt).
-  - **Ghép theo từng trang**: bung từng trang từ các file đã chọn để kéo thả sắp xếp, xoay, **xoá trang** và **chèn thêm 1 trang trắng** ở bất kỳ vị trí nào.
-- **Xuất PDF kèm chú thích (Flatten Export)**: lazy-load `pdf-lib` + `@pdf-lib/fontkit` với font TrueType hỗ trợ đầy đủ tiếng Việt Unicode nhúng sẵn.
-- **Sao lưu / Khôi phục JSON độc lập**: xuất và gộp thư mục ảo, tiến độ, chú thích & bookmark theo `hash` (Last-Writer-Wins).
+- **Cây thư mục ảo kiểu File Explorer**: lồng thư mục nhiều cấp, kéo thả 2 chiều, breadcrumb, 2 chế độ lưu (**Kho nội bộ `vault`** hoặc **Tham chiếu `link`** có định vị lại file).
+- **Mở nhiều tab PDF song song**: giữ chính xác vị trí neo cuộn, zoom (`25%–400%`) và góc xoay khi chuyển tab (`Ctrl+Tab`, `Ctrl+W`, chuột giữa để đóng); truyền tải bằng giao thức riêng `esach-pdf://` hỗ trợ **HTTP Range (`206`)**.
+- **Chú thích không phá huỷ (toạ độ chuẩn hoá `0..1`)**: Highlight, Gạch chân, Gạch ngang, Sticky Note, Text Box, Vẽ tay tối ưu Ramer–Douglas–Peucker, Hình khối, Chữ ký tay/ảnh, Tẩy nét, **Undo/Redo (`Ctrl+Z` / `Ctrl+Y`)** 50 bước.
+- **Chỉnh sửa & Ghép PDF (`lopdf` + `pdf-lib`)**: xoay/xoá/sắp xếp trang, chèn trang trắng A4, tách theo khoảng trang (`1-5, 8, 12-15`), ghép đa định dạng (**PDF, PNG, JPG, WebP, TXT, Markdown**) và Flatten Export hỗ trợ đầy đủ tiếng Việt Unicode.
 
 ---
 
-<a id="kien-truc-he-thong"></a>
+<a id="phan-he-checklist"></a>
+## 3. Phân hệ Checklist & Nhắc hẹn giờ
+
+Thiết kế theo triết lý **tầm nhìn ngắn, chống ôm đồm, không tự dồn đống**:
+
+- **4 tab tập trung (chỉ mount tab đang mở)**: **Hôm nay**, **Ngày mai**, **Kho chứa (Backlog)** và **Lịch sử**. Qua nửa đêm, *Ngày mai* tự trở thành *Hôm nay* mà không cần job chuyển dữ liệu.
+- **Giới hạn số việc mỗi ngày (`daily_limit`)**: mặc định 7 việc/ngày (chọn nhanh `5 / 7 / Tuỳ chỉnh 1–30 / Tắt` trong trang **Cài đặt**). Đạt trần sẽ gợi ý *Đẩy sang Ngày mai* hoặc *Để vào Kho chứa*.
+- **Kho chứa & Nhặt việc**: ghi nhanh từ bất kỳ tab nào bằng `Ctrl+Shift+N`, gắn `hint_date` (nổi bật việc *Nên nhặt*), hộp *+ Nhặt việc từ Kho chứa* ngay trong tab Ngày mai, tìm kiếm và phân trang 50 mục.
+- **Kéo-thả mượt không thư viện nặng**: kéo việc thả thẳng lên tiêu đề tab để chuyển vùng; kéo-thả sắp xếp thứ tự trong nhóm không giờ.
+- **Rollover cuối ngày (atomic)**: việc chưa xong không tự trôi sang hôm sau — mở hộp thoại để bạn quyết định từng việc (*Hôm nay / Ngày mai / Kho chứa / Bỏ*), kèm gợi ý nhẹ khi việc đã lùi `≥ 3` lần.
+- **Hẹn giờ nhắc & Sidecar chạy ngầm ~5 MB RAM**:
+  - Gõ `@14:30` hoặc `@14h30` ở cuối tiêu đề để đặt giờ nhắc ngay khi thêm; chọn nhắc trước (`0–60 phút`), hoãn (`+10 phút / +1 giờ / Tối nay`, tối đa 5 lần), nhắc bù gộp nhóm khi lỡ sau lúc máy ngủ, và nhắc rà soát cuối ngày.
+  - Tiến trình sidecar Rust thuần `checklist-reminderd` (**không GTK, không WebKit**, 1 thread `tokio`, ~**4.7–5.0 MB RSS** thực đo trên Fedora Linux) phát thông báo gốc qua D-Bus (`zbus`) với nút hành động **Xong / Hoãn 10 phút** trên Linux.
+  - Đóng cửa sổ chỉ giữ sidecar khi còn nhắc chờ (hoặc bật nhắc rà soát); nếu không có gì cần nhắc sẽ thoát hẳn. Hỗ trợ tự khởi động Linux XDG `.desktop` trỏ thẳng vào sidecar.
+- **Hoàn tác (Undo) 5 giây** cho xoá & chuyển vùng, kèm **menu chuột phải riêng** và bộ phím tắt đầy đủ.
+
+---
+
+<a id="kien-truc"></a>
 ## Kiến trúc hệ thống
 
-<p align="center">
-  <img src="./docs/assets/pdf-architecture.jpg" alt="Kiến trúc streaming PDF Range 206 của E-Sách" width="100%" />
-</p>
-
-### Vì sao E-Sách mở PDF 100–300 MB trong tích tắc?
-1. **HTTP Range Streaming (`esach-pdf://`)**: Rust dùng `File::seek` chỉ đọc đúng chunk `64 KB` cần thiết (bảng `xref` + trang đang xem) trả về `206 Partial Content` thay vì nạp cả file vào RAM.
-2. **Web Worker tách biệt**: `pdf.worker.min.mjs` giải mã PDF hoàn toàn ngoài luồng UI chính.
-3. **Viewport Virtualization + LRU Canvas Pool**: chỉ giữ tối đa 9 canvas quanh vùng nhìn thấy và giải phóng `canvas.width = 0` ngay khi cuộn xa.
-4. **Lazy-load nặng**: `pdf-lib` + `fontkit` được tách thành chunk riêng, chỉ nạp khi bấm *Xuất PDF* hoặc *Ghép PDF*.
-5. **Ghi file nguyên tử (Atomic Write)**: mọi thao tác ghi/sửa/import PDF đều ghi ra `.tmp` rồi `rename` để chống hỏng file khi mất điện.
-
-### Ngăn xếp công nghệ
-
-| Lớp | Công nghệ |
-|---|---|
-| **Desktop Shell** | Tauri 2 (Rust), Custom URI Protocol `esach-pdf://` |
-| **Frontend** | React 19, TypeScript, Vite, Tailwind CSS v4, Radix UI, `lucide-react` |
-| **State Management** | Zustand (`useAppStore` độc lập với `usePdfStore`) |
-| **EPUB Engine** | `foliate-js` (`<foliate-view>`, `Overlayer`, EPUB CFI) |
-| **PDF Engine** | `pdfjs-dist` (Worker + TextLayer), `lopdf` (Rust native), `pdf-lib` + `@pdf-lib/fontkit` |
-| **Cơ sở dữ liệu** | SQLite (`rusqlite` bundled, WAL mode, tách biệt bảng EPUB & `pdf_*`) |
-| **CI/CD** | GitHub Actions đóng gói tự động `.rpm`, `.deb`, `.exe` |
+```text
+Northpad (Cargo Workspace)
+├── src/                         # React 19 + TypeScript + Tailwind CSS v4 + Zustand
+│   └── features/
+│       ├── library/ & reader/   # Phân hệ Sách EPUB (foliate-js)
+│       ├── notes/               # Không gian Ghi chú Markdown & Tag
+│       ├── pdf/                 # Phân hệ Tài liệu PDF (pdfjs-dist + pdf-lib)
+│       ├── checklist/           # Phân hệ Checklist multitab
+│       └── settings/            # Trang Cài đặt thống nhất (Giao diện, Checklist/Sidecar, Sao lưu)
+├── src-tauri/                   # App chủ Tauri 2 (SQLite WAL + busy_timeout=5000, lopdf, IPC bridge)
+├── crates/checklist-core/       # Thư viện dùng chung: schema, nghiệp vụ Checklist, scheduler, D-Bus zbus
+└── crates/checklist-reminderd/  # Binary sidecar thuần Rust (~2.5 MB, ~5 MB RSS, Unix socket IPC 0600)
+```
 
 ---
 
-<a id="tai-ve--cai-dat"></a>
+<a id="tai-ve"></a>
 ## Tải về & Cài đặt
 
-Tải bản phát hành mới nhất tại **[GitHub Releases](https://github.com/viet15t12/e-sach/releases/latest)**:
+Tải bộ cài mới nhất tại [**Releases**](https://github.com/viet15t12/Northpad/releases/latest):
 
-| Nền tảng | Định dạng | Lệnh / Hướng dẫn cài đặt |
+| Nền tảng | Định dạng | Lệnh cài đặt nhanh |
 |---|---|---|
-| **Linux (Fedora / RHEL / openSUSE)** | `.rpm` | `sudo dnf install ./E-Sach-*.rpm` |
-| **Linux (Ubuntu / Debian)** | `.deb` | `sudo apt install ./E-Sach_*.deb` |
-| **Windows (10 / 11)** | `.exe` (NSIS) | Chạy trực tiếp file cài đặt |
+| **Fedora / RHEL / openSUSE** | `.rpm` | `sudo dnf install ./Northpad-*.rpm` |
+| **Ubuntu / Debian / Mint** | `.deb` | `sudo apt install ./Northpad_*.deb` |
+| **Windows 10 / 11 (x64)** | `.exe` (NSIS) | Chạy trình cài đặt `Northpad_*_x64-setup.exe` |
 
 ---
 
 <a id="phim-tat"></a>
 ## Phím tắt
 
-| Phím / Thao tác | Phân hệ EPUB | Phân hệ PDF |
+| Khu vực | Phím tắt | Chức năng |
 |---|---|---|
-| `←` / `→`, `PageUp` / `PageDown`, `Space` | Lật trang trước / sau | Lật trang (chế độ trang đơn) |
-| `Ctrl + Lăn chuột` hoặc `Ctrl +` / `-` / `0` | Tăng / giảm cỡ chữ | Zoom `25%–400%` / đặt lại `100%` |
-| `Ctrl + F` | Tìm kiếm toàn văn trong sách | Tìm kiếm toàn văn chạy nền |
-| `Alt + ←` / `Alt + →` | Lịch sử nhảy trang | Lịch sử nhảy trang |
-| `Ctrl + Tab` / `Ctrl + W` | — | Chuyển tab PDF / Đóng tab hiện tại |
-| `Ctrl + Z` / `Ctrl + Y` | — | Hoàn tác / Làm lại chú thích PDF |
-| `T` / `N` / `B` / `H` / `F` | Mục lục / Ghi chú / Bookmark / Highlight / Tập trung | — |
-| `Chuột phải` | Menu nhanh EPUB (Sao chép, Highlight, Bookmark, Mục lục…) | Menu nhanh PDF (Xoá/sửa chú thích, Thêm ghi chú, Text Box, Bookmark, Fit…) |
+| **Toàn ứng dụng** | `Ctrl+B` | Thu gọn / mở rộng thanh điều hướng trái |
+| **Checklist** | `Ctrl+1` … `Ctrl+4` / `Ctrl+Tab` | Chuyển nhanh tab Hôm nay / Ngày mai / Kho chứa / Lịch sử |
+| **Checklist** | `N` / `Ctrl+Shift+N` | Focus ô thêm việc / Ghi nhanh vào Kho chứa từ mọi tab |
+| **Checklist** | `↑` `↓` · `Space` · `T` · `Delete` | Chọn việc · Đánh dấu xong · Đặt giờ nhắc · Xoá (có Undo 5s) |
+| **Checklist** | `Alt+→` / `Alt+←` | Chuyển việc đang chọn giữa Hôm nay ↔ Ngày mai ↔ Kho chứa |
+| **Đọc EPUB / PDF** | `Ctrl+F` · `Ctrl+Z` / `Ctrl+Y` | Tìm kiếm toàn văn · Hoàn tác / Làm lại chú thích PDF |
+| **Đọc PDF** | `Ctrl+Tab` · `Ctrl+W` · `Ctrl + Lăn chuột` | Chuyển tab PDF · Đóng tab · Phóng to / thu nhỏ |
 
 ---
 
-<a id="phat-trien-cuc-bo"></a>
+<a id="phat-trien"></a>
 ## Phát triển cục bộ
 
 ### Yêu cầu môi trường
-- **Node.js** `>= 20` và **npm**
-- **Rust** toolchain (`rustc`, `cargo`)
-- **Linux**: cài thêm thư viện hệ thống cho Tauri 2 (`webkit2gtk-4.1`, `gtk3`, `librsvg`, `libappindicator`).
+- **Node.js** `>= 20`, **Rust** `stable` (`cargo`)
+- **Linux (Fedora / Ubuntu)**: `webkit2gtk-4.1`, `gtk3`, `dbus-1`
 
-### Chạy, kiểm thử & đóng gói
+### Chạy & Kiểm thử
+
 ```bash
-# 1. Cài đặt dependencies frontend
-npm install
+# Cài đặt thư viện frontend
+npm ci
 
-# 2. Chạy chế độ phát triển (Tauri + Vite HMR)
+# Chạy ứng dụng ở chế độ phát triển
 npm run tauri dev
 
-# 3. Kiểm tra TypeScript & build production frontend
+# Kiểm tra TypeScript & build frontend
 npm run typecheck && npm run build
 
-# 4. Chạy toàn bộ 33 unit test Rust (EPUB, SQLite, Range 206, lopdf, Backup LWW)
-cargo test --manifest-path src-tauri/Cargo.toml
+# Chạy toàn bộ unit test Rust (bao gồm checklist-core & sidecar)
+cargo test --workspace
 
-# 5. Đóng gói bản phát hành desktop
-npm run tauri build
+# Build binary sidecar release tối ưu RAM/kích thước
+cargo build --release -p checklist-reminderd
 ```
 
 ---
 
-## Lộ trình phát triển
-
-- [x] **v1.0 — Phân hệ EPUB**: Thư viện, cây danh mục nhiều cấp, trình đọc `foliate-js`, Highlight 6 màu & Ghi chú Markdown, Tìm kiếm toàn văn, Image Lightbox, Sao lưu `.zip` LWW.
-- [x] **v1.1 — Phân hệ PDF độc lập (P0 → P4)**:
-  - `esach-pdf://` Range 206 streaming, cây thư mục ảo File Explorer, kéo thả OS & nội bộ, chế độ Kho/Liên kết.
-  - Trình đọc `pdfjs-dist` đa tab giữ vị trí neo, Outline, `Ctrl+F`, 3 chế độ bảo vệ mắt.
-  - Chú thích không phá huỷ, Tẩy nét, Undo/Redo (`Ctrl+Z`/`Ctrl+Y`), Bookmark, Menu chuột phải đồng bộ EPUB & PDF.
-  - Quản lý trang (`lopdf`), Ghép PDF đa định dạng (theo file & theo trang + chèn trang trắng), Flatten Export tiếng Việt & Sao lưu JSON độc lập.
-- [ ] **v1.2+**: Đồng bộ đám mây (Google Drive `appDataFolder`), OCR cho tài liệu PDF scan.
+<div align="center">
+  <sub><strong>Northpad</strong> — Xây dựng bằng Tauri 2, React 19, Rust &amp; SQLite.</sub>
+</div>
