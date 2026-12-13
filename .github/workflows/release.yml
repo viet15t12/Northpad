@@ -28,8 +28,6 @@ jobs:
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
-        with:
-          workspaces: "./src-tauri -> target"
 
       - name: Install Linux dependencies (WebKitGTK & rpmbuild)
         run: |
@@ -45,7 +43,7 @@ jobs:
         run: npm ci
 
       - name: Run Rust unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --workspace
 
       - name: Build .deb and .rpm bundles
         run: npm run tauri build -- --bundles deb,rpm
@@ -54,9 +52,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: linux-packages
+          if-no-files-found: error
           path: |
-            src-tauri/target/release/bundle/deb/*.deb
-            src-tauri/target/release/bundle/rpm/*.rpm
+            target/release/bundle/deb/*.deb
+            target/release/bundle/rpm/*.rpm
 
   build-windows:
     name: Build Windows (.exe)
@@ -76,8 +75,6 @@ jobs:
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
-        with:
-          workspaces: "./src-tauri -> target"
 
       - name: Install frontend dependencies
         run: npm ci
@@ -89,8 +86,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-installer
+          if-no-files-found: error
           path: |
-            src-tauri/target/release/bundle/nsis/*.exe
+            target/release/bundle/nsis/*.exe
 
   publish-release:
     name: Publish GitHub Release
