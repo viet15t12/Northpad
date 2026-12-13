@@ -14,6 +14,7 @@ use tauri::State;
 
 use crate::checklist_sidecar::{ChecklistSidecar, DaemonStatus};
 use crate::db::Database;
+use crate::{ChecklistLaunchIntent, LaunchIntentState};
 
 fn notify_sidecar(db: &Database, sidecar: &Arc<ChecklistSidecar>) {
     let has_work = db
@@ -139,12 +140,18 @@ pub fn cl_set_settings(
     sidecar: State<'_, Arc<ChecklistSidecar>>,
     input: UpdateSettingsInput,
 ) -> ChecklistResult<ChecklistSettings> {
+    let autostart_change = input.autostart;
     let updated = {
         let mut conn = db
             .lock_conn_pub()
             .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
         update_settings(&mut conn, input)?
     };
+    if let Some(enabled) = autostart_change {
+        sidecar
+            .set_autostart(enabled)
+            .map_err(ChecklistError::InvalidInput)?;
+    }
     notify_sidecar(&db, &sidecar);
     Ok(updated)
 }
@@ -216,4 +223,11 @@ pub fn cl_pause_reminders(
     minutes: i64,
 ) -> DaemonStatus {
     sidecar.pause(minutes)
+}
+
+#[tauri::command]
+pub fn cl_take_launch_intent(
+    state: State<'_, LaunchIntentState>,
+) -> Option<ChecklistLaunchIntent> {
+    state.0.lock().ok().and_then(|mut guard| guard.take())
 }

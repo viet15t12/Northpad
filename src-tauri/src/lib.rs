@@ -7,12 +7,36 @@ pub mod error;
 pub mod pdf;
 pub mod sync;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use tauri::Manager;
+use tauri::{Manager, WindowEvent};
 
 use crate::checklist_sidecar::ChecklistSidecar;
 use crate::db::Database;
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct ChecklistLaunchIntent {
+    pub open_checklist: bool,
+    pub task_id: Option<i64>,
+}
+
+pub struct LaunchIntentState(pub Mutex<Option<ChecklistLaunchIntent>>);
+
+fn parse_launch_intent() -> Option<ChecklistLaunchIntent> {
+    let args: Vec<String> = std::env::args().collect();
+    let open = args.iter().any(|a| a == "--open-checklist");
+    if !open {
+        return None;
+    }
+    let task_id = args
+        .windows(2)
+        .find(|w| w[0] == "--task")
+        .and_then(|w| w[1].parse::<i64>().ok());
+    Some(ChecklistLaunchIntent {
+        open_checklist: true,
+        task_id,
+    })
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -40,6 +64,7 @@ pub fn run() {
             }
             sidecar.clone().start_event_bridge(app.handle().clone());
             app.manage(sidecar);
+            app.manage(LaunchIntentState(Mutex::new(parse_launch_intent())));
 
             let pdf_state = pdf::PdfState::init(&db_path, &app_data_dir)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
@@ -47,6 +72,36 @@ pub fn run() {
             pdf::vault::cleanup_tmp(&pdf_state.thumbs_dir);
             app.manage(pdf_state);
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { .. } = event {
+                let app = window.app_handle();
+                if let (Some(db), Some(sidecar)) = (
+                    app.try_state::<Database>(),
+                    app.try_state::<Arc<ChecklistSidecar>>(),
+                ) {
+                    let (on_close, has_work) = db
+                        .lock_conn_pub()
+                        .ok()
+                        .map(|conn| {
+                            let mode = checklist_core::db::get_setting(&conn, "on_close")
+                                .ok()
+                                .flatten()
+                                .unwrap_or_else(|| "tray".to_string());
+                            let work = checklist_core::db::has_pending_background_work(&conn)
+                                .unwrap_or(false);
+                            (mode, work)
+                        })
+                        .unwrap_or_else(|| ("tray".to_string(), false));
+
+                    // Spec 6.4: only keep sidecar running when on_close='tray' AND there is pending work
+                    if on_close == "tray" && has_work {
+                        sidecar.wake_or_spawn(true);
+                    } else {
+                        sidecar.quit();
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_app_info,
@@ -125,6 +180,7 @@ pub fn run() {
             commands::checklist::cl_snooze,
             commands::checklist::cl_get_daemon_status,
             commands::checklist::cl_pause_reminders,
+            commands::checklist::cl_take_launch_intent,
         ])
         .run(tauri::generate_context!())
         .expect("error while running E-Sách Tauri application");

@@ -114,6 +114,33 @@ impl ChecklistSidecar {
         let _ = self.send_ipc(r#"{"cmd":"quit"}"#);
     }
 
+    /// Enable or disable OS autostart pointing directly to `checklist-reminderd` (spec 6.6).
+    #[cfg(target_os = "linux")]
+    pub fn set_autostart(&self, enabled: bool) -> Result<(), String> {
+        let autostart_dir = linux_autostart_dir()
+            .ok_or_else(|| "Không xác định được thư mục ~/.config/autostart".to_string())?;
+        if enabled {
+            let bin = self
+                .sidecar_bin
+                .as_deref()
+                .ok_or_else(|| "Không tìm thấy binary checklist-reminderd".to_string())?;
+            write_autostart_desktop_file(
+                &autostart_dir,
+                bin,
+                &self.db_path,
+                &self.sock_path,
+                self.host_bin.as_deref(),
+            )
+        } else {
+            remove_autostart_desktop_file(&autostart_dir)
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn set_autostart(&self, _enabled: bool) -> Result<(), String> {
+        Ok(())
+    }
+
     pub fn spawn_detached(&self) -> bool {
         let Some(ref bin) = self.sidecar_bin else {
             return false;
@@ -233,4 +260,88 @@ fn locate_sidecar_binary(host_exe: Option<&Path>) -> Option<PathBuf> {
     }
 
     None
+}
+
+#[cfg(target_os = "linux")]
+const AUTOSTART_FILENAME: &str = "e-sach-checklist-reminderd.desktop";
+
+#[cfg(target_os = "linux")]
+fn linux_autostart_dir() -> Option<PathBuf> {
+    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+        if !xdg.trim().is_empty() {
+            return Some(PathBuf::from(xdg).join("autostart"));
+        }
+    }
+    std::env::var("HOME")
+        .ok()
+        .map(|h| PathBuf::from(h).join(".config").join("autostart"))
+}
+
+#[cfg(target_os = "linux")]
+pub fn write_autostart_desktop_file(
+    autostart_dir: &Path,
+    sidecar_bin: &Path,
+    db_path: &Path,
+    sock_path: &Path,
+    host_bin: Option<&Path>,
+) -> Result<(), String> {
+    std::fs::create_dir_all(autostart_dir).map_err(|e| e.to_string())?;
+    let mut exec = format!(
+        "\"{}\" daemon --db \"{}\" --sock \"{}\"",
+        sidecar_bin.display(),
+        db_path.display(),
+        sock_path.display()
+    );
+    if let Some(host) = host_bin {
+        exec.push_str(&format!(" --app-bin \"{}\"", host.display()));
+    }
+    let content = format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Name=E-Sách Checklist Reminder\n\
+         Comment=Low-RAM background reminder daemon for E-Sách Checklist\n\
+         Exec={exec}\n\
+         Terminal=false\n\
+         X-GNOME-Autostart-enabled=true\n"
+    );
+    let path = autostart_dir.join(AUTOSTART_FILENAME);
+    std::fs::write(&path, content).map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "linux")]
+pub fn remove_autostart_desktop_file(autostart_dir: &Path) -> Result<(), String> {
+    let path = autostart_dir.join(AUTOSTART_FILENAME);
+    if path.exists() {
+        std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn autostart_desktop_file_write_and_remove() {
+        let dir = std::env::temp_dir().join(format!("esach-autostart-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        write_autostart_desktop_file(
+            &dir,
+            Path::new("/usr/bin/checklist-reminderd"),
+            Path::new("/tmp/esach.sqlite"),
+            Path::new("/tmp/checklist.sock"),
+            Some(Path::new("/usr/bin/e-sach")),
+        )
+        .unwrap();
+
+        let file = dir.join(AUTOSTART_FILENAME);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("Exec=\"/usr/bin/checklist-reminderd\" daemon --db \"/tmp/esach.sqlite\" --sock \"/tmp/checklist.sock\" --app-bin \"/usr/bin/e-sach\""));
+        assert!(text.contains("X-GNOME-Autostart-enabled=true"));
+
+        remove_autostart_desktop_file(&dir).unwrap();
+        assert!(!file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
