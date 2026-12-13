@@ -1,8 +1,10 @@
+import { PickFromBacklog } from "../components/PickFromBacklog";
 import { TaskInput } from "../components/TaskInput";
 import { TaskItem } from "../components/TaskItem";
 import { useChecklistTab } from "../hooks/useChecklist";
 
 interface TomorrowTabProps {
+  tomorrowDate?: string;
   onMutate: () => void;
 }
 
@@ -15,9 +17,19 @@ function formatViDate(isoDate: string | null): string {
   return `${cap}, ${String(d).padStart(2, "0")}/${String(m).padStart(2, "0")}`;
 }
 
-export function TomorrowTab({ onMutate }: TomorrowTabProps) {
-  const { data, loading, error, clearError, addTask, toggleDone, updateTitle, deleteTask } =
-    useChecklistTab("tomorrow", onMutate);
+export function TomorrowTab({ tomorrowDate, onMutate }: TomorrowTabProps) {
+  const {
+    data,
+    loading,
+    error,
+    clearError,
+    reload,
+    addTask,
+    toggleDone,
+    updateTask,
+    moveTask,
+    deleteTask,
+  } = useChecklistTab("tomorrow", onMutate);
 
   const tasks = data?.tasks ?? [];
 
@@ -29,20 +41,31 @@ export function TomorrowTab({ onMutate }: TomorrowTabProps) {
         </h2>
       </div>
 
+      <PickFromBacklog
+        target="tomorrow"
+        tomorrowDate={tomorrowDate}
+        onPicked={() => {
+          void reload();
+          onMutate();
+        }}
+      />
+
       <div className="flex-1 space-y-2 overflow-y-auto pr-1">
         {loading && !data ? (
           <div className="py-12 text-center text-sm text-muted-foreground">Đang tải…</div>
         ) : tasks.length === 0 ? (
           <div className="rounded-lg border border-dashed py-12 text-center text-sm text-muted-foreground">
-            Ngày mai đang trống. Chuẩn bị trước vài việc quan trọng nếu cần.
+            Ngày mai đang trống. Chuẩn bị trước vài việc hoặc nhặt từ Kho chứa.
           </div>
         ) : (
           tasks.map((task) => (
             <TaskItem
               key={task.id}
               task={task}
+              bucket="tomorrow"
               onToggleDone={(t) => void toggleDone(t)}
-              onUpdateTitle={(id, title) => void updateTitle(id, title)}
+              onUpdateTask={(input) => void updateTask(input)}
+              onMove={(id, target) => void moveTask(id, target)}
               onDelete={(id) => void deleteTask(id)}
             />
           ))
@@ -62,4 +85,3 @@ export function TomorrowTab({ onMutate }: TomorrowTabProps) {
     </div>
   );
 }
-

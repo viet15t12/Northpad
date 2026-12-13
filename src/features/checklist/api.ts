@@ -5,6 +5,7 @@ import type {
   ChecklistSummary,
   ChecklistTask,
   DataTabKind,
+  MoveTaskInput,
   TabData,
   UpdateTaskInput,
 } from "./types";
@@ -35,7 +36,10 @@ export const checklistApi = {
     return invoke<ChecklistSummary>("cl_get_summary");
   },
 
-  async getTab(tab: DataTabKind, offset?: number, limit?: number): Promise<TabData> {
+  async getTab(
+    tab: DataTabKind,
+    opts?: { offset?: number; limit?: number; search?: string },
+  ): Promise<TabData> {
     if (!isTauriRuntime()) {
       return {
         tab,
@@ -45,7 +49,12 @@ export const checklistApi = {
         total: 0,
       };
     }
-    return invoke<TabData>("cl_get_tab", { tab, offset, limit });
+    return invoke<TabData>("cl_get_tab", {
+      tab,
+      offset: opts?.offset,
+      limit: opts?.limit,
+      search: opts?.search,
+    });
   },
 
   async addTask(input: AddTaskInput): Promise<ChecklistTask> {
@@ -62,6 +71,10 @@ export const checklistApi = {
 
   async deleteTask(id: number): Promise<void> {
     return invoke<void>("cl_delete_task", { id });
+  },
+
+  async moveTask(input: MoveTaskInput): Promise<ChecklistTask> {
+    return invoke<ChecklistTask>("cl_move_task", { input });
   },
 };
 

@@ -18,8 +18,17 @@ function formatViDate(isoDate: string | null): string {
 }
 
 export function TodayTab({ pendingReminders, onMutate }: TodayTabProps) {
-  const { data, loading, error, clearError, addTask, toggleDone, updateTitle, deleteTask } =
-    useChecklistTab("today", onMutate);
+  const {
+    data,
+    loading,
+    error,
+    clearError,
+    addTask,
+    toggleDone,
+    updateTask,
+    moveTask,
+    deleteTask,
+  } = useChecklistTab("today", onMutate);
 
   const tasks = data?.tasks ?? [];
   const overdue = data?.overdue ?? [];
@@ -60,8 +69,10 @@ export function TodayTab({ pendingReminders, onMutate }: TodayTabProps) {
             <TaskItem
               key={task.id}
               task={task}
+              bucket="today"
               onToggleDone={(t) => void toggleDone(t)}
-              onUpdateTitle={(id, title) => void updateTitle(id, title)}
+              onUpdateTask={(input) => void updateTask(input)}
+              onMove={(id, target) => void moveTask(id, target)}
               onDelete={(id) => void deleteTask(id)}
             />
           ))
@@ -81,4 +92,3 @@ export function TodayTab({ pendingReminders, onMutate }: TodayTabProps) {
     </div>
   );
 }
-

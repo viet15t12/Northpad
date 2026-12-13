@@ -4,7 +4,8 @@ use chrono::{Duration, Local, NaiveDate, NaiveDateTime};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::{
-    AddTaskInput, ChecklistSummary, DayCount, TabData, TabKind, Task, UpdateTaskInput,
+    AddTaskInput, ChecklistSummary, DayCount, MoveTaskInput, TabData, TabKind, Task,
+    UpdateTaskInput,
 };
 use crate::{compute_fire_at, format_dt, ChecklistError, ChecklistResult};
 
@@ -387,6 +388,7 @@ pub fn get_tab(
     today: NaiveDate,
     offset: Option<i64>,
     limit: Option<i64>,
+    search: Option<&str>,
 ) -> ChecklistResult<TabData> {
     let today_str = format_date(today);
     let tomorrow_str = format_date(today + Duration::days(1));
@@ -422,25 +424,56 @@ pub fn get_tab(
         TabKind::Backlog => {
             let lim = limit.unwrap_or(50).clamp(1, 500);
             let off = offset.unwrap_or(0).max(0);
-            let total: i64 = conn.query_row(
-                "SELECT COUNT(1) FROM checklist_tasks WHERE plan_date IS NULL AND status = 'todo'",
-                [],
-                |r| r.get(0),
-            )?;
-            let sql = format!(
-                "SELECT {TASK_COLS}
-                 FROM checklist_tasks
-                 WHERE plan_date IS NULL AND status = 'todo'
-                 ORDER BY position ASC, id ASC
-                 LIMIT ?1 OFFSET ?2"
-            );
-            let mut stmt = conn.prepare(&sql)?;
-            let rows = stmt.query_map(params![lim, off], map_task_row)?;
-            let mut items = Vec::new();
-            for r in rows {
-                items.push(r?);
+            let q = search.map(str::trim).filter(|s| !s.is_empty());
+            if let Some(q_str) = q {
+                let pattern = format!("%{q_str}%");
+                let total: i64 = conn.query_row(
+                    "SELECT COUNT(1) FROM checklist_tasks
+                     WHERE plan_date IS NULL AND status = 'todo'
+                       AND (title LIKE ?1 OR note LIKE ?1)",
+                    [&pattern],
+                    |r| r.get(0),
+                )?;
+                let sql = format!(
+                    "SELECT {TASK_COLS}
+                     FROM checklist_tasks
+                     WHERE plan_date IS NULL AND status = 'todo'
+                       AND (title LIKE ?1 OR note LIKE ?1)
+                     ORDER BY
+                       CASE WHEN hint_date IS NOT NULL AND hint_date <= ?2 THEN 0 ELSE 1 END ASC,
+                       position ASC, id ASC
+                     LIMIT ?3 OFFSET ?4"
+                );
+                let mut stmt = conn.prepare(&sql)?;
+                let rows = stmt.query_map(params![pattern, tomorrow_str, lim, off], map_task_row)?;
+                let mut items = Vec::new();
+                for r in rows {
+                    items.push(r?);
+                }
+                (None, items, total)
+            } else {
+                let total: i64 = conn.query_row(
+                    "SELECT COUNT(1) FROM checklist_tasks WHERE plan_date IS NULL AND status = 'todo'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                let sql = format!(
+                    "SELECT {TASK_COLS}
+                     FROM checklist_tasks
+                     WHERE plan_date IS NULL AND status = 'todo'
+                     ORDER BY
+                       CASE WHEN hint_date IS NOT NULL AND hint_date <= ?1 THEN 0 ELSE 1 END ASC,
+                       position ASC, id ASC
+                     LIMIT ?2 OFFSET ?3"
+                );
+                let mut stmt = conn.prepare(&sql)?;
+                let rows = stmt.query_map(params![tomorrow_str, lim, off], map_task_row)?;
+                let mut items = Vec::new();
+                for r in rows {
+                    items.push(r?);
+                }
+                (None, items, total)
             }
-            (None, items, total)
         }
     };
 
@@ -657,6 +690,206 @@ pub fn delete_task(conn: &mut Connection, id: i64) -> ChecklistResult<()> {
     Ok(())
 }
 
+/// Move a task to another bucket (`today` / `tomorrow` / `backlog`) and/or reorder before `before_id`.
+/// Enforces `daily_limit` when entering a different day, recalculates `fire_at`, and normalizes
+/// `position` if midpoint spacing drops below `1e-6`.
+pub fn move_task(
+    conn: &mut Connection,
+    input: MoveTaskInput,
+    now: NaiveDateTime,
+) -> ChecklistResult<Task> {
+    let existing = get_task(conn, input.id)?;
+    if existing.status == "dropped" {
+        return Err(ChecklistError::NotFound);
+    }
+
+    let today = now.date();
+    let target_plan_date = match input.target {
+        TabKind::Today => Some(format_date(today)),
+        TabKind::Tomorrow => Some(format_date(today + Duration::days(1))),
+        TabKind::Backlog => None,
+    };
+
+    let changing_bucket = existing.plan_date != target_plan_date;
+
+    // Recalculate fire_at according to spec 3.7 #6 & #7
+    let (new_fire_at, reset_fired) = match (&target_plan_date, &existing.remind_time) {
+        (Some(pd), Some(rt)) => {
+            if let Ok(dt) = compute_fire_at(pd, rt, existing.remind_lead_min) {
+                if dt > now && existing.status == "todo" {
+                    (Some(format_dt(dt)), true)
+                } else {
+                    // Past reminder after moving: do not fire, keep remind_time so UI shows "giờ nhắc đã qua"
+                    (None, false)
+                }
+            } else {
+                (None, false)
+            }
+        }
+        // Moving to Backlog: keep remind_time dormant, fire_at = NULL
+        (None, _) => (None, false),
+        (_, None) => (None, false),
+    };
+
+    let tx = conn.transaction()?;
+
+    // Enforce daily_limit if moving into a different day
+    if changing_bucket {
+        if let Some(ref pd) = target_plan_date {
+            let limit = get_daily_limit(&tx)?;
+            if limit > 0 {
+                let current: i64 = tx.query_row(
+                    "SELECT COUNT(1) FROM checklist_tasks
+                     WHERE plan_date = ?1 AND status IN ('todo', 'done')",
+                    [pd],
+                    |r| r.get(0),
+                )?;
+                if current >= limit {
+                    return Err(ChecklistError::LimitReached {
+                        day: pd.clone(),
+                        limit,
+                    });
+                }
+            }
+        }
+    }
+
+    // Compute new position
+    let (new_pos, needs_normalize) = if let Some(before_id) = input.before_id {
+        let before_pos: Option<f64> = match &target_plan_date {
+            Some(pd) => tx
+                .query_row(
+                    "SELECT position FROM checklist_tasks
+                     WHERE id = ?1 AND plan_date = ?2 AND status = 'todo'",
+                    params![before_id, pd],
+                    |r| r.get(0),
+                )
+                .optional()?,
+            None => tx
+                .query_row(
+                    "SELECT position FROM checklist_tasks
+                     WHERE id = ?1 AND plan_date IS NULL AND status = 'todo'",
+                    params![before_id],
+                    |r| r.get(0),
+                )
+                .optional()?,
+        };
+
+        if let Some(bp) = before_pos {
+            let prev_pos: Option<f64> = match &target_plan_date {
+                Some(pd) => tx
+                    .query_row(
+                        "SELECT MAX(position) FROM checklist_tasks
+                         WHERE plan_date = ?1 AND status = 'todo' AND id != ?2 AND position < ?3",
+                        params![pd, input.id, bp],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .flatten(),
+                None => tx
+                    .query_row(
+                        "SELECT MAX(position) FROM checklist_tasks
+                         WHERE plan_date IS NULL AND status = 'todo' AND id != ?1 AND position < ?2",
+                        params![input.id, bp],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .flatten(),
+            };
+            match prev_pos {
+                Some(pp) => {
+                    let mid = (pp + bp) / 2.0;
+                    (mid, (bp - pp).abs() < 1e-6)
+                }
+                None => (bp - 1.0, false),
+            }
+        } else {
+            (next_position_in_bucket(&tx, target_plan_date.as_deref())?, false)
+        }
+    } else if changing_bucket {
+        (next_position_in_bucket(&tx, target_plan_date.as_deref())?, false)
+    } else {
+        (existing.position, false)
+    };
+
+    let next_fired_at: Option<String> = if reset_fired {
+        None
+    } else {
+        existing.reminder_fired_at.clone()
+    };
+
+    tx.execute(
+        "UPDATE checklist_tasks
+         SET plan_date = ?1,
+             position = ?2,
+             fire_at = ?3,
+             snoozed_until = NULL,
+             reminder_fired_at = ?4,
+             updated_at = datetime('now','localtime')
+         WHERE id = ?5",
+        params![
+            target_plan_date,
+            new_pos,
+            new_fire_at,
+            next_fired_at,
+            input.id
+        ],
+    )?;
+
+    if needs_normalize {
+        normalize_positions(&tx, target_plan_date.as_deref())?;
+    }
+
+    tx.commit()?;
+    get_task(conn, input.id)
+}
+
+fn next_position_in_bucket(conn: &Connection, plan_date: Option<&str>) -> ChecklistResult<f64> {
+    let pos: f64 = match plan_date {
+        Some(pd) => conn.query_row(
+            "SELECT COALESCE(MAX(position), 0) + 1.0 FROM checklist_tasks WHERE plan_date = ?1",
+            [pd],
+            |r| r.get(0),
+        )?,
+        None => conn.query_row(
+            "SELECT COALESCE(MAX(position), 0) + 1.0 FROM checklist_tasks WHERE plan_date IS NULL",
+            [],
+            |r| r.get(0),
+        )?,
+    };
+    Ok(pos)
+}
+
+fn normalize_positions(conn: &Connection, plan_date: Option<&str>) -> ChecklistResult<()> {
+    let ids: Vec<i64> = match plan_date {
+        Some(pd) => {
+            let mut stmt = conn.prepare(
+                "SELECT id FROM checklist_tasks
+                 WHERE plan_date = ?1 AND status = 'todo'
+                 ORDER BY position ASC, id ASC",
+            )?;
+            let rows = stmt.query_map([pd], |r| r.get(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        }
+        None => {
+            let mut stmt = conn.prepare(
+                "SELECT id FROM checklist_tasks
+                 WHERE plan_date IS NULL AND status = 'todo'
+                 ORDER BY position ASC, id ASC",
+            )?;
+            let rows = stmt.query_map([], |r| r.get(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        }
+    };
+    for (idx, id) in ids.iter().enumerate() {
+        conn.execute(
+            "UPDATE checklist_tasks SET position = ?1 WHERE id = ?2",
+            params![(idx + 1) as f64, id],
+        )?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -846,9 +1079,129 @@ mod tests {
         .unwrap();
         set_done(&mut conn, done_item.id, true).unwrap();
 
-        let tab = get_tab(&conn, TabKind::Today, now.date(), None, None).unwrap();
+        let tab = get_tab(&conn, TabKind::Today, now.date(), None, None, None).unwrap();
         let ids: Vec<i64> = tab.tasks.iter().map(|t| t.id).collect();
         assert_eq!(ids, vec![early.id, late.id, untimed.id, done_item.id]);
+    }
+
+    #[test]
+    fn move_task_between_backlog_and_today_updates_fire_at_and_respects_limit() {
+        let mut conn = mem_conn();
+        set_setting(&conn, "daily_limit", "1").unwrap();
+        let now = parse_dt("2026-12-14 09:00").unwrap();
+
+        let t = add_task(
+            &mut conn,
+            AddTaskInput {
+                title: "Gọi điện".into(),
+                target: TabKind::Today,
+                note: "".into(),
+                hint_date: None,
+                remind_time: Some("14:30".into()),
+                remind_lead_min: Some(0),
+            },
+            now,
+        )
+        .unwrap();
+        assert_eq!(t.fire_at.as_deref(), Some("2026-12-14 14:30"));
+
+        // Move to Backlog: keeps remind_time dormant, clears fire_at
+        let in_backlog = move_task(
+            &mut conn,
+            MoveTaskInput {
+                id: t.id,
+                target: TabKind::Backlog,
+                before_id: None,
+            },
+            now,
+        )
+        .unwrap();
+        assert!(in_backlog.plan_date.is_none());
+        assert_eq!(in_backlog.remind_time.as_deref(), Some("14:30"));
+        assert!(in_backlog.fire_at.is_none());
+
+        // Move to Tomorrow: reactivates fire_at for tomorrow
+        let in_tomorrow = move_task(
+            &mut conn,
+            MoveTaskInput {
+                id: t.id,
+                target: TabKind::Tomorrow,
+                before_id: None,
+            },
+            now,
+        )
+        .unwrap();
+        assert_eq!(in_tomorrow.plan_date.as_deref(), Some("2026-12-15"));
+        assert_eq!(in_tomorrow.fire_at.as_deref(), Some("2026-12-15 14:30"));
+
+        // Fill Today to limit (1) then moving back to Today must fail with LimitReached
+        add_task(
+            &mut conn,
+            AddTaskInput {
+                title: "Chiếm chỗ".into(),
+                target: TabKind::Today,
+                note: "".into(),
+                hint_date: None,
+                remind_time: None,
+                remind_lead_min: None,
+            },
+            now,
+        )
+        .unwrap();
+
+        let err = move_task(
+            &mut conn,
+            MoveTaskInput {
+                id: t.id,
+                target: TabKind::Today,
+                before_id: None,
+            },
+            now,
+        )
+        .unwrap_err();
+        assert!(matches!(err, ChecklistError::LimitReached { limit: 1, .. }));
+    }
+
+    #[test]
+    fn backlog_search_and_hint_date_prioritization() {
+        let mut conn = mem_conn();
+        let now = parse_dt("2026-12-14 09:00").unwrap();
+
+        let normal = add_task(
+            &mut conn,
+            AddTaskInput {
+                title: "Đọc sách Rust".into(),
+                target: TabKind::Backlog,
+                note: "".into(),
+                hint_date: Some("2026-12-20".into()),
+                remind_time: None,
+                remind_lead_min: None,
+            },
+            now,
+        )
+        .unwrap();
+        let due_hint = add_task(
+            &mut conn,
+            AddTaskInput {
+                title: "Nộp báo cáo".into(),
+                target: TabKind::Backlog,
+                note: "Gửi sếp".into(),
+                hint_date: Some("2026-12-15".into()), // <= tomorrow -> prioritized
+                remind_time: None,
+                remind_lead_min: None,
+            },
+            now,
+        )
+        .unwrap();
+
+        let tab = get_tab(&conn, TabKind::Backlog, now.date(), None, None, None).unwrap();
+        assert_eq!(tab.tasks[0].id, due_hint.id);
+        assert_eq!(tab.tasks[1].id, normal.id);
+
+        let filtered =
+            get_tab(&conn, TabKind::Backlog, now.date(), None, None, Some("Rust")).unwrap();
+        assert_eq!(filtered.total, 1);
+        assert_eq!(filtered.tasks[0].id, normal.id);
     }
 }
 

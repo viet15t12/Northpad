@@ -8,6 +8,7 @@ import {
   type ChecklistTask,
   type DataTabKind,
   type TabData,
+  type UpdateTaskInput,
 } from "../types";
 
 export function useChecklistSummary() {
@@ -29,15 +30,29 @@ export function useChecklistSummary() {
   return { summary, refreshSummary };
 }
 
-export function useChecklistTab(tab: DataTabKind, onMutate?: () => void) {
+interface UseChecklistTabOptions {
+  offset?: number;
+  limit?: number;
+  search?: string;
+}
+
+export function useChecklistTab(
+  tab: DataTabKind,
+  onMutate?: () => void,
+  opts?: UseChecklistTabOptions,
+) {
   const [data, setData] = useState<TabData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<ChecklistErrorPayload | null>(null);
 
+  const offset = opts?.offset;
+  const limit = opts?.limit;
+  const search = opts?.search;
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const next = await checklistApi.getTab(tab);
+      const next = await checklistApi.getTab(tab, { offset, limit, search });
       setData(next);
       setError(null);
     } catch (err) {
@@ -45,14 +60,17 @@ export function useChecklistTab(tab: DataTabKind, onMutate?: () => void) {
     } finally {
       setLoading(false);
     }
-  }, [tab]);
+  }, [tab, offset, limit, search]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   const addTask = useCallback(
-    async (input: Omit<AddTaskInput, "target">, overrideTarget?: DataTabKind): Promise<ChecklistTask | null> => {
+    async (
+      input: Omit<AddTaskInput, "target">,
+      overrideTarget?: DataTabKind,
+    ): Promise<ChecklistTask | null> => {
       try {
         setError(null);
         const created = await checklistApi.addTask({
@@ -95,26 +113,54 @@ export function useChecklistTab(tab: DataTabKind, onMutate?: () => void) {
     [load, onMutate],
   );
 
-  const updateTitle = useCallback(
-    async (id: number, title: string) => {
-      const trimmed = title.trim();
-      if (!trimmed) return;
+  const updateTask = useCallback(
+    async (input: UpdateTaskInput) => {
       try {
         setError(null);
-        await checklistApi.updateTask({ id, title: trimmed });
+        await checklistApi.updateTask(input);
         await load();
+        onMutate?.();
       } catch (err) {
         setError(parseChecklistError(err));
       }
     },
-    [load],
+    [load, onMutate],
+  );
+
+  const updateTitle = useCallback(
+    async (id: number, title: string) => {
+      const trimmed = title.trim();
+      if (!trimmed) return;
+      await updateTask({ id, title: trimmed });
+    },
+    [updateTask],
+  );
+
+  const moveTask = useCallback(
+    async (id: number, target: DataTabKind, beforeId?: number | null): Promise<boolean> => {
+      try {
+        setError(null);
+        await checklistApi.moveTask({ id, target, before_id: beforeId ?? null });
+        await load();
+        onMutate?.();
+        return true;
+      } catch (err) {
+        setError(parseChecklistError(err));
+        return false;
+      }
+    },
+    [load, onMutate],
   );
 
   const deleteTask = useCallback(
     async (id: number) => {
       setData((prev) =>
         prev
-          ? { ...prev, tasks: prev.tasks.filter((t) => t.id !== id), total: Math.max(0, prev.total - 1) }
+          ? {
+              ...prev,
+              tasks: prev.tasks.filter((t) => t.id !== id),
+              total: Math.max(0, prev.total - 1),
+            }
           : prev,
       );
       try {
@@ -137,8 +183,9 @@ export function useChecklistTab(tab: DataTabKind, onMutate?: () => void) {
     reload: load,
     addTask,
     toggleDone,
+    updateTask,
     updateTitle,
+    moveTask,
     deleteTask,
   };
 }
-

@@ -1,8 +1,8 @@
 use checklist_core::db::{
-    add_task, delete_task, get_summary, get_tab, now_local, set_done, update_task,
+    add_task, delete_task, get_summary, get_tab, move_task, now_local, set_done, update_task,
 };
 use checklist_core::models::{
-    AddTaskInput, ChecklistSummary, TabData, TabKind, Task, UpdateTaskInput,
+    AddTaskInput, ChecklistSummary, MoveTaskInput, TabData, TabKind, Task, UpdateTaskInput,
 };
 use checklist_core::{ChecklistError, ChecklistResult};
 use tauri::State;
@@ -23,11 +23,12 @@ pub fn cl_get_tab(
     tab: TabKind,
     offset: Option<i64>,
     limit: Option<i64>,
+    search: Option<String>,
 ) -> ChecklistResult<TabData> {
     let conn = db
         .lock_conn_pub()
         .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
-    get_tab(&conn, tab, now_local().date(), offset, limit)
+    get_tab(&conn, tab, now_local().date(), offset, limit, search.as_deref())
 }
 
 #[tauri::command]
@@ -60,5 +61,13 @@ pub fn cl_delete_task(db: State<'_, Database>, id: i64) -> ChecklistResult<()> {
         .lock_conn_pub()
         .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
     delete_task(&mut conn, id)
+}
+
+#[tauri::command]
+pub fn cl_move_task(db: State<'_, Database>, input: MoveTaskInput) -> ChecklistResult<Task> {
+    let mut conn = db
+        .lock_conn_pub()
+        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+    move_task(&mut conn, input, now_local())
 }
 

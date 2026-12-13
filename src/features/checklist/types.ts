@@ -62,6 +62,12 @@ export interface UpdateTaskInput {
   hint_date?: string | null;
 }
 
+export interface MoveTaskInput {
+  id: number;
+  target: DataTabKind;
+  before_id?: number | null;
+}
+
 export interface ChecklistErrorPayload {
   code:
     | "LimitReached"

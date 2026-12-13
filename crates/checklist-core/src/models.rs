@@ -75,3 +75,10 @@ pub struct UpdateTaskInput {
     pub hint_date: Option<Option<String>>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct MoveTaskInput {
+    pub id: i64,
+    pub target: TabKind,
+    pub before_id: Option<i64>,
+}
+
