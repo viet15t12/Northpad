@@ -34,6 +34,7 @@ function bucketLabel(b: DataTabKind): string {
 interface LimitToast {
   taskId: number;
   taskTitle: string;
+  from: DataTabKind;
   attemptedTarget: DataTabKind;
   limit?: number;
 }
@@ -161,6 +162,7 @@ export function ChecklistPage() {
           setLimitToast({
             taskId: task.id,
             taskTitle: task.title,
+            from,
             attemptedTarget: target,
             limit: parsed.limit,
           });
@@ -398,7 +400,7 @@ export function ChecklistPage() {
             &rdquo;.
           </span>
           <div className="flex items-center gap-1.5">
-            {limitToast.attemptedTarget === "today" && (
+            {limitToast.attemptedTarget === "today" && limitToast.from !== "tomorrow" && (
               <Button
                 type="button"
                 size="sm"
@@ -407,7 +409,7 @@ export function ChecklistPage() {
                 onClick={() =>
                   void moveTaskAndSync(
                     { id: limitToast.taskId, title: limitToast.taskTitle },
-                    "backlog",
+                    limitToast.from,
                     "tomorrow",
                   )
                 }
@@ -415,21 +417,23 @@ export function ChecklistPage() {
                 Đẩy sang Ngày mai
               </Button>
             )}
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              className="h-6 px-2 text-xs"
-              onClick={() =>
-                void moveTaskAndSync(
-                  { id: limitToast.taskId, title: limitToast.taskTitle },
-                  "today",
-                  "backlog",
-                )
-              }
-            >
-              Để vào Kho chứa
-            </Button>
+            {limitToast.from !== "backlog" && (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="h-6 px-2 text-xs"
+                onClick={() =>
+                  void moveTaskAndSync(
+                    { id: limitToast.taskId, title: limitToast.taskTitle },
+                    limitToast.from,
+                    "backlog",
+                  )
+                }
+              >
+                Để vào Kho chứa
+              </Button>
+            )}
             <button
               type="button"
               onClick={() => setLimitToast(null)}

@@ -298,8 +298,8 @@ pub fn write_autostart_desktop_file(
     let content = format!(
         "[Desktop Entry]\n\
          Type=Application\n\
-         Name=E-Sách Checklist Reminder\n\
-         Comment=Low-RAM background reminder daemon for E-Sách Checklist\n\
+         Name=Northpad Checklist Reminder\n\
+         Comment=Low-RAM background reminder daemon for Northpad Checklist\n\
          Exec={exec}\n\
          Terminal=false\n\
          X-GNOME-Autostart-enabled=true\n"

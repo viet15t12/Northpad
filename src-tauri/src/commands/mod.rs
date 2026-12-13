@@ -18,7 +18,7 @@ use crate::error::{AppError, AppResult};
 #[tauri::command]
 pub fn get_app_info(db: State<'_, Database>) -> AppResult<AppInfo> {
     Ok(AppInfo {
-        app_name: "E-Sách".to_string(),
+        app_name: "Northpad".to_string(),
         version: env!("CARGO_PKG_VERSION").to_string(),
         device_id: db.get_device_id()?,
         schema_version: db.get_schema_version()?,

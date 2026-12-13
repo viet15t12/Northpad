@@ -186,5 +186,5 @@ pub fn run() {
             commands::checklist::cl_purge_history,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running E-Sách Tauri application");
+        .expect("error while running Northpad Tauri application");
 }

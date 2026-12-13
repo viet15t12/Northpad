@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "E-Sach",
+  "productName": "Northpad",
   "mainBinaryName": "e-sach",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "identifier": "com.esach.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "E-Sách",
+        "title": "Northpad",
         "width": 1200,
         "height": 800,
         "minWidth": 800,
@@ -34,7 +34,7 @@
     "active": true,
     "targets": ["deb", "rpm", "nsis"],
     "category": "Education",
-    "shortDescription": "Offline-first desktop EPUB & PDF reader with virtual folders, highlights, annotations, and page editing",
+    "shortDescription": "Offline-first desktop workspace for EPUB, PDF reading/editing, notes, and daily checklist",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

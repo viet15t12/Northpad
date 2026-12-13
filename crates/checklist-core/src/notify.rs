@@ -116,7 +116,7 @@ pub mod linux {
 
         let notif_id = proxy
             .notify(
-                "E-Sách Checklist",
+                "Northpad Checklist",
                 0,
                 "alarm-symbolic",
                 &payload.summary,

@@ -865,7 +865,7 @@ pub fn move_task(
     }
 
     // Compute new position
-    let (new_pos, needs_normalize) = if let Some(before_id) = input.before_id {
+    let (new_pos, needs_normalize) = if let Some(before_id) = input.before_id.filter(|&b| b != input.id) {
         let before_pos: Option<f64> = match &target_plan_date {
             Some(pd) => tx
                 .query_row(
@@ -1276,13 +1276,15 @@ pub fn snooze_task_flexible(
 }
 
 /// Recompute `fire_at` for all active pending reminders (called on scheduler startup per spec 5).
+/// Intentionally skips rows with `fire_at IS NULL` (e.g. dormant backlog tasks or past reminders
+/// left disabled after rollover/restore).
 pub fn recompute_all_fire_at(conn: &mut Connection) -> ChecklistResult<usize> {
     let rows: Vec<(i64, String, String, i64)> = {
         let mut stmt = conn.prepare(
             "SELECT id, plan_date, remind_time, remind_lead_min
              FROM checklist_tasks
              WHERE status = 'todo' AND plan_date IS NOT NULL AND remind_time IS NOT NULL
-               AND reminder_fired_at IS NULL",
+               AND fire_at IS NOT NULL AND reminder_fired_at IS NULL",
         )?;
         let iter = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
         iter.collect::<Result<Vec<_>, _>>()?
@@ -2054,6 +2056,10 @@ mod tests {
         let restored = restore_task(&mut conn, t.id, TabKind::Today, afternoon).unwrap();
         assert_eq!(restored.status, "todo");
         assert!(restored.fire_at.is_none());
+
+        // recompute_all_fire_at must NOT resurrect intentionally disabled (fire_at IS NULL) reminders
+        assert_eq!(recompute_all_fire_at(&mut conn).unwrap(), 0);
+        assert!(get_task(&conn, t.id).unwrap().fire_at.is_none());
 
         // Seed an old done record and verify purge_old_history removes only old records
         conn.execute(

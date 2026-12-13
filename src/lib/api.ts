@@ -249,14 +249,14 @@ export const api = {
     const date = new Date().toISOString().slice(0, 10);
     const selected = await saveDialog({
       defaultPath: `esach-backup-${date}.zip`,
-      filters: [{ name: "E-Sách Backup", extensions: ["zip"] }],
+      filters: [{ name: "Northpad Backup", extensions: ["zip"] }],
     });
     return typeof selected === "string" ? selected : null;
   },
   pickBackupOpenPath: async (): Promise<string | null> => {
     const selected = await openDialog({
       multiple: false,
-      filters: [{ name: "E-Sách Backup", extensions: ["zip"] }],
+      filters: [{ name: "Northpad Backup", extensions: ["zip"] }],
     });
     return typeof selected === "string" ? selected : null;
   },

@@ -86,8 +86,8 @@ export default function App() {
       <aside className="flex w-56 shrink-0 flex-col border-r bg-card p-3">
         <div className="mb-6 flex items-center justify-between px-2 pt-1">
           <div className="flex items-center gap-2">
-            <img src="/logo.svg" alt="E-Sách" className="h-7 w-7 rounded-md" />
-            <span className="text-lg font-semibold tracking-tight">E-Sách</span>
+            <img src="/logo.svg" alt="Northpad" className="h-7 w-7 rounded-md" />
+            <span className="text-lg font-semibold tracking-tight">Northpad</span>
           </div>
           <Button
             variant="ghost"
@@ -121,7 +121,7 @@ export default function App() {
         </nav>
 
         <div className="border-t px-2 pt-3 text-xs text-muted-foreground">
-          E-Sách · v1.1.0
+          Northpad · v1.2.0
         </div>
       </aside>
 
