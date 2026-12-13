@@ -1,5 +1,16 @@
-import { useEffect } from "react";
-import { BookMarked, CheckSquare, FileText, Library, Monitor, Moon, Settings, Sun } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  BookMarked,
+  CheckSquare,
+  FileText,
+  Library,
+  Monitor,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Settings,
+  Sun,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChecklistPage } from "@/features/checklist/ChecklistPage";
 import { checklistApi } from "@/features/checklist/api";
@@ -23,6 +34,8 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: typeof Library }[] = [
   { id: "settings", label: "Cài đặt", icon: Settings },
 ];
 
+const SIDEBAR_STORAGE_KEY = "northpad.sidebarCollapsed";
+
 export default function App() {
   const activeSection = useAppStore((s) => s.activeSection);
   const activeBookId = useAppStore((s) => s.activeBookId);
@@ -32,6 +45,25 @@ export default function App() {
   const bootstrap = useAppStore((s) => s.bootstrap);
   const error = useAppStore((s) => s.error);
   const clearError = useAppStore((s) => s.clearError);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? "1" : "0");
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     void bootstrap();
@@ -53,6 +85,15 @@ export default function App() {
         ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "r")
       ) {
         e.preventDefault();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        if (tag !== "input" && tag !== "textarea" && !target?.isContentEditable) {
+          e.preventDefault();
+          toggleSidebar();
+        }
       }
     };
     window.addEventListener("contextmenu", onContextMenu);
@@ -83,45 +124,115 @@ export default function App() {
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
-      <aside className="flex w-56 shrink-0 flex-col border-r bg-card p-3">
-        <div className="mb-6 flex items-center justify-between px-2 pt-1">
-          <div className="flex items-center gap-2">
-            <img src="/logo.svg" alt="Northpad" className="h-7 w-7 rounded-md" />
-            <span className="text-lg font-semibold tracking-tight">Northpad</span>
-          </div>
-          <Button
-            variant="ghost"
-            size="icon"
-            title={`Giao diện: ${theme === "light" ? "Sáng" : theme === "dark" ? "Tối" : "Theo hệ thống"}`}
-            aria-label="Đổi giao diện sáng/tối/hệ thống"
-            onClick={cycleTheme}
-          >
-            {theme === "dark" ? (
-              <Moon className="h-4 w-4" />
-            ) : theme === "light" ? (
-              <Sun className="h-4 w-4" />
-            ) : (
-              <Monitor className="h-4 w-4" />
+      <aside
+        className={`flex shrink-0 flex-col border-r bg-card transition-[width] duration-200 ${
+          sidebarCollapsed ? "w-16 items-center px-2 py-3" : "w-56 p-3"
+        }`}
+      >
+        <div
+          className={`mb-5 flex w-full items-center pt-1 ${
+            sidebarCollapsed ? "justify-center" : "justify-between px-2"
+          }`}
+        >
+          <div className="flex items-center gap-2 overflow-hidden">
+            <img
+              src="/logo.svg"
+              alt="Northpad"
+              title="Northpad"
+              className="h-7 w-7 shrink-0 rounded-md"
+            />
+            {!sidebarCollapsed && (
+              <span className="truncate text-lg font-semibold tracking-tight">Northpad</span>
             )}
-          </Button>
+          </div>
+          {!sidebarCollapsed && (
+            <div className="flex items-center gap-0.5">
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                title={`Giao diện: ${theme === "light" ? "Sáng" : theme === "dark" ? "Tối" : "Theo hệ thống"}`}
+                aria-label="Đổi giao diện sáng/tối/hệ thống"
+                onClick={cycleTheme}
+              >
+                {theme === "dark" ? (
+                  <Moon className="h-4 w-4" />
+                ) : theme === "light" ? (
+                  <Sun className="h-4 w-4" />
+                ) : (
+                  <Monitor className="h-4 w-4" />
+                )}
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                title="Thu gọn thanh điều hướng (Ctrl+B)"
+                aria-label="Thu gọn thanh điều hướng"
+                onClick={toggleSidebar}
+              >
+                <PanelLeftClose className="h-4 w-4" />
+              </Button>
+            </div>
+          )}
         </div>
 
-        <nav className="flex flex-1 flex-col gap-1">
+        <nav className="flex w-full flex-1 flex-col gap-1">
           {NAV_ITEMS.map(({ id, label, icon: Icon }) => (
             <Button
               key={id}
               variant={activeSection === id ? "secondary" : "ghost"}
-              className="justify-start"
+              size={sidebarCollapsed ? "icon" : "default"}
+              title={sidebarCollapsed ? label : undefined}
+              aria-label={label}
+              className={sidebarCollapsed ? "mx-auto h-10 w-10" : "justify-start"}
               onClick={() => setActiveSection(id)}
             >
-              <Icon className="h-4 w-4" />
-              <span>{label}</span>
+              <Icon className="h-4 w-4 shrink-0" />
+              {!sidebarCollapsed && <span className="truncate">{label}</span>}
             </Button>
           ))}
         </nav>
 
-        <div className="border-t px-2 pt-3 text-xs text-muted-foreground">
-          Northpad · v1.2.0
+        <div
+          className={`w-full border-t pt-3 ${
+            sidebarCollapsed
+              ? "flex flex-col items-center gap-1"
+              : "px-2 text-xs text-muted-foreground"
+          }`}
+        >
+          {sidebarCollapsed ? (
+            <>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                title={`Giao diện: ${theme === "light" ? "Sáng" : theme === "dark" ? "Tối" : "Theo hệ thống"}`}
+                aria-label="Đổi giao diện sáng/tối/hệ thống"
+                onClick={cycleTheme}
+              >
+                {theme === "dark" ? (
+                  <Moon className="h-4 w-4" />
+                ) : theme === "light" ? (
+                  <Sun className="h-4 w-4" />
+                ) : (
+                  <Monitor className="h-4 w-4" />
+                )}
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8"
+                title="Mở rộng thanh điều hướng (Ctrl+B)"
+                aria-label="Mở rộng thanh điều hướng"
+                onClick={toggleSidebar}
+              >
+                <PanelLeftOpen className="h-4 w-4" />
+              </Button>
+            </>
+          ) : (
+            "Northpad · v1.2.0"
+          )}
         </div>
       </aside>
 
