@@ -33,6 +33,9 @@
     <a href="#phim-tat">Phím tắt</a> ·
     <a href="#phat-trien">Phát triển</a>
   </p>
+
+  <br />
+  <img src="./docs/assets/hero-banner.jpg" alt="Tổng quan ứng dụng Northpad" width="100%" />
 </div>
 
 ---
@@ -55,16 +58,33 @@
 <a id="phan-he-epub"></a>
 ## 1. Phân hệ Sách EPUB & Ghi chú Markdown
 
+### Thư viện thông minh & Không gian Ghi chú Markdown
+
+<p align="center">
+  <img src="./docs/assets/epub-library-showcase.jpg" alt="Thư viện EPUB và Không gian Ghi chú Markdown" width="100%" />
+</p>
+
 - **Nhập sách & chống trùng lặp**: thêm file `.epub` lẻ, cả thư mục hoặc kéo thả trực tiếp; tự trích metadata, ảnh bìa và chống trùng lặp bằng **SHA-256**.
 - **Cây danh mục đa cấp**: gán một cuốn sách vào nhiều danh mục, lọc theo trạng thái (`Chưa đọc` / `Đang đọc` / `Đã đọc`) và thẻ *Tiếp tục đọc*.
+- **Không gian Ghi chú & Sao lưu `.zip`**: tổng hợp toàn bộ highlight/ghi chú theo Tag hoặc sách, xuất `.md`/`.html`/`.json`, sao lưu `.zip` gộp thông minh theo `updated_at` (Last-Writer-Wins).
+
+### Trình đọc EPUB tối ưu cho sách kỹ thuật
+
+<p align="center">
+  <img src="./docs/assets/epub-reader-showcase.jpg" alt="Trình đọc EPUB 2 cột, Highlight nhiều màu và Image Lightbox" width="100%" />
+</p>
+
 - **Trình đọc cho sách kỹ thuật (`foliate-js`)**: 1 cột / 2 cột song song / cuộn liên tục; tuỳ chỉnh font (Serif / Sans / Mono / Hệ thống), cỡ chữ, giãn dòng, nền đọc riêng (**Sáng / Sepia / Tối**).
 - **Highlight & Image Lightbox**: 6 màu tuỳ chỉnh nhãn, 3 kiểu đánh dấu neo bằng EPUB CFI; phóng to hình/sơ đồ/SVG tới `400%` ngay giữa màn hình không làm nhảy trang.
-- **Không gian Ghi chú & Sao lưu `.zip`**: tổng hợp toàn bộ highlight/ghi chú theo Tag hoặc sách, xuất `.md`/`.html`/`.json`, sao lưu `.zip` gộp thông minh theo `updated_at` (Last-Writer-Wins).
 
 ---
 
 <a id="phan-he-pdf"></a>
 ## 2. Phân hệ Tài liệu PDF
+
+<p align="center">
+  <img src="./docs/assets/pdf-features-showcase.jpg" alt="Ba trụ cột của phân hệ PDF: Thư mục ảo, Chú thích và Chỉnh sửa trang" width="100%" />
+</p>
 
 - **Cây thư mục ảo kiểu File Explorer**: lồng thư mục nhiều cấp, kéo thả 2 chiều, breadcrumb, 2 chế độ lưu (**Kho nội bộ `vault`** hoặc **Tham chiếu `link`** có định vị lại file).
 - **Mở nhiều tab PDF song song**: giữ chính xác vị trí neo cuộn, zoom (`25%–400%`) và góc xoay khi chuyển tab (`Ctrl+Tab`, `Ctrl+W`, chuột giữa để đóng); truyền tải bằng giao thức riêng `esach-pdf://` hỗ trợ **HTTP Range (`206`)**.
@@ -93,6 +113,10 @@ Thiết kế theo triết lý **tầm nhìn ngắn, chống ôm đồm, không t
 
 <a id="kien-truc"></a>
 ## Kiến trúc hệ thống
+
+<p align="center">
+  <img src="./docs/assets/pdf-architecture.jpg" alt="Kiến trúc truyền tải PDF HTTP Range 206 và SQLite Offline-first" width="100%" />
+</p>
 
 ```text
 Northpad (Cargo Workspace)
