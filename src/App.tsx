@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { BookMarked, CheckSquare, FileText, Library, Monitor, Moon, Settings, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ChecklistPage } from "@/features/checklist/ChecklistPage";
+import { checklistApi } from "@/features/checklist/api";
 import { LibraryView } from "@/features/library/LibraryView";
 import { NotesView } from "@/features/notes/NotesView";
 import PdfWorkspace from "@/features/pdf/PdfWorkspace";
@@ -34,7 +35,12 @@ export default function App() {
 
   useEffect(() => {
     void bootstrap();
-  }, [bootstrap]);
+    void checklistApi.takeLaunchIntent().then((intent) => {
+      if (intent?.open_checklist) {
+        setActiveSection("checklist");
+      }
+    });
+  }, [bootstrap, setActiveSection]);
 
   // Ẩn menu chuột phải mặc định của WebKit (Reload / Inspect Element) và chặn phím F5 / Ctrl+R
   useEffect(() => {

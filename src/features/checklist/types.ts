@@ -114,6 +114,20 @@ export interface SnoozeInput {
   until?: string | null;
 }
 
+export interface DaemonStatus {
+  running: boolean;
+  pid: number | null;
+  rss_kb: number | null;
+  next_due: string | null;
+  paused_until: string | null;
+  binary_found: boolean;
+}
+
+export interface ChecklistLaunchIntent {
+  open_checklist: boolean;
+  task_id: number | null;
+}
+
 export interface ChecklistErrorPayload {
   code:
     | "LimitReached"

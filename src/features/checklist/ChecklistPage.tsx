@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { Inbox, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { isTauriRuntime } from "@/lib/api";
 import { checklistApi } from "./api";
 import { QuickBacklogModal } from "./components/QuickBacklogModal";
 import { RolloverDialog } from "./components/RolloverDialog";
@@ -48,6 +50,32 @@ export function ChecklistPage() {
   }, [refreshSummary]);
 
   useToday(handleDayChanged);
+
+  // Lắng nghe sự kiện realtime từ sidecar checklist-reminderd (Xong / Hoãn từ thông báo, đổi ngày)
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    const unlisteners: (() => void)[] = [];
+
+    const setup = async () => {
+      const u1 = await listen("checklist://changed", () => {
+        if (!active) return;
+        setTabVersion((v) => v + 1);
+        void refreshSummary();
+      });
+      const u2 = await listen("checklist://day-changed", () => {
+        if (!active) return;
+        handleDayChanged();
+      });
+      unlisteners.push(u1, u2);
+    };
+    void setup();
+
+    return () => {
+      active = false;
+      for (const u of unlisteners) u();
+    };
+  }, [refreshSummary, handleDayChanged]);
 
   // Tự mở RolloverDialog khi phát hiện việc quá hạn (không hỏi lặp trong cùng phiên sau khi bấm "Để sau")
   useEffect(() => {

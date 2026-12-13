@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
-import { Check } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Activity, Check, PauseCircle, PlayCircle, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { checklistApi } from "../api";
-import { parseChecklistError, type ChecklistSettings } from "../types";
+import { parseChecklistError, type ChecklistSettings, type DaemonStatus } from "../types";
 
 interface SettingsTabProps {
   onSettingsChanged: () => void;
@@ -16,10 +16,20 @@ const PRESETS: { label: string; value: number }[] = [
 
 export function SettingsTab({ onSettingsChanged }: SettingsTabProps) {
   const [settings, setSettings] = useState<ChecklistSettings | null>(null);
+  const [daemon, setDaemon] = useState<DaemonStatus | null>(null);
   const [customVal, setCustomVal] = useState("");
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const refreshDaemon = useCallback(async () => {
+    try {
+      const st = await checklistApi.getDaemonStatus();
+      setDaemon(st);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   useEffect(() => {
     void checklistApi.getSettings().then((s) => {
@@ -28,7 +38,8 @@ export function SettingsTab({ onSettingsChanged }: SettingsTabProps) {
         setCustomVal(String(s.daily_limit));
       }
     });
-  }, []);
+    void refreshDaemon();
+  }, [refreshDaemon]);
 
   const saveDailyLimit = async (limit: number) => {
     setSaving(true);
@@ -259,10 +270,157 @@ export function SettingsTab({ onSettingsChanged }: SettingsTabProps) {
         </div>
       </section>
 
-      <div className="rounded-lg border border-dashed p-4 text-xs text-muted-foreground">
-        Tuỳ chọn chạy ngầm (sidecar, tự khởi động cùng hệ điều hành, trạng thái RAM) sẽ bổ sung ở
-        M6.
-      </div>
+      <section className="space-y-4 rounded-lg border bg-card p-4">
+        <div className="flex items-center justify-between">
+          <div>
+            <div className="text-sm font-medium">Chạy ngầm & khởi động (sidecar)</div>
+            <div className="text-xs text-muted-foreground">
+              Bộ hẹn giờ tách riêng không chứa trình duyệt (~5 MB RAM); tự thoát nếu không còn nhắc
+              chờ.
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 gap-1 text-xs"
+            onClick={() => void refreshDaemon()}
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Làm mới
+          </Button>
+        </div>
+
+        {/* Trạng thái bộ hẹn giờ (spec 8) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs">
+          <div className="inline-flex items-center gap-2">
+            <Activity
+              className={`h-3.5 w-3.5 ${
+                daemon?.running ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"
+              }`}
+            />
+            {daemon?.running ? (
+              <span>
+                <strong>Đang chạy ngầm</strong>
+                {daemon.rss_kb !== null && ` · RAM ~${(daemon.rss_kb / 1024).toFixed(1)} MB`}
+                {daemon.next_due && ` · nhắc kế tiếp ${daemon.next_due}`}
+                {daemon.paused_until && ` · đang tạm tắt tới ${daemon.paused_until}`}
+              </span>
+            ) : (
+              <span className="text-muted-foreground">
+                Đang nghỉ (sẽ tự bật khi có việc hẹn giờ hoặc bật nhắc rà soát)
+              </span>
+            )}
+          </div>
+
+          {daemon?.running && (
+            <div className="flex items-center gap-1.5">
+              {daemon.paused_until ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  className="h-6 gap-1 px-2 text-xs"
+                  onClick={() =>
+                    void checklistApi.pauseReminders(0).then((st) => setDaemon(st))
+                  }
+                >
+                  <PlayCircle className="h-3 w-3" />
+                  Bật lại nhắc
+                </Button>
+              ) : (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="h-6 gap-1 px-2 text-xs"
+                    onClick={() =>
+                      void checklistApi.pauseReminders(30).then((st) => setDaemon(st))
+                    }
+                  >
+                    <PauseCircle className="h-3 w-3" />
+                    Tạm tắt 30p
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 px-2 text-xs"
+                    onClick={() =>
+                      void checklistApi.pauseReminders(60).then((st) => setDaemon(st))
+                    }
+                  >
+                    1 giờ
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
+            <span>Khi đóng cửa sổ</span>
+            <select
+              value={settings.on_close}
+              disabled={saving}
+              onChange={(e) => {
+                const v = e.target.value as "tray" | "quit";
+                setSaving(true);
+                void checklistApi
+                  .setSettings({ on_close: v })
+                  .then((u) => {
+                    setSettings(u);
+                    setSavedMsg(
+                      v === "tray"
+                        ? "Đã bật chạy ngầm khi đóng cửa sổ (nếu còn nhắc chờ)."
+                        : "Đã chuyển sang thoát hẳn khi đóng cửa sổ.",
+                    );
+                  })
+                  .catch((err) => setErrorMsg(parseChecklistError(err).message))
+                  .finally(() => setSaving(false));
+              }}
+              className="rounded-md border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-primary"
+            >
+              <option value="tray">Giữ sidecar chạy ngầm (khi còn nhắc chờ)</option>
+              <option value="quit">Thoát hẳn (dừng cả nhắc hẹn giờ)</option>
+            </select>
+          </label>
+
+          <div className="flex items-center justify-between rounded-md border bg-background px-3 py-2 text-xs">
+            <div>
+              <div className="font-medium text-foreground">Tự khởi động cùng hệ điều hành</div>
+              <div className="text-[11px] text-muted-foreground">
+                Chỉ khởi chạy sidecar ~5 MB, không mở cửa sổ
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.autostart}
+              disabled={saving}
+              onChange={(e) => {
+                const enabled = e.target.checked;
+                setSaving(true);
+                setErrorMsg(null);
+                void checklistApi
+                  .setSettings({ autostart: enabled })
+                  .then((u) => {
+                    setSettings(u);
+                    setSavedMsg(
+                      enabled
+                        ? "Đã bật tự khởi động sidecar cùng hệ điều hành."
+                        : "Đã tắt tự khởi động cùng hệ điều hành.",
+                    );
+                  })
+                  .catch((err) => setErrorMsg(parseChecklistError(err).message))
+                  .finally(() => setSaving(false));
+              }}
+              className="h-4 w-4 accent-primary"
+            />
+          </div>
+        </div>
+      </section>
     </div>
   );
 }

@@ -2,9 +2,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "@/lib/api";
 import type {
   AddTaskInput,
+  ChecklistLaunchIntent,
   ChecklistSettings,
   ChecklistSummary,
   ChecklistTask,
+  DaemonStatus,
   DataTabKind,
   MoveTaskInput,
   RolloverDecision,
@@ -116,6 +118,29 @@ export const checklistApi = {
 
   async snooze(input: SnoozeInput): Promise<ChecklistTask> {
     return invoke<ChecklistTask>("cl_snooze", { input });
+  },
+
+  async getDaemonStatus(): Promise<DaemonStatus> {
+    if (!isTauriRuntime()) {
+      return {
+        running: false,
+        pid: null,
+        rss_kb: null,
+        next_due: null,
+        paused_until: null,
+        binary_found: false,
+      };
+    }
+    return invoke<DaemonStatus>("cl_get_daemon_status");
+  },
+
+  async pauseReminders(minutes: number): Promise<DaemonStatus> {
+    return invoke<DaemonStatus>("cl_pause_reminders", { minutes });
+  },
+
+  async takeLaunchIntent(): Promise<ChecklistLaunchIntent | null> {
+    if (!isTauriRuntime()) return null;
+    return invoke<ChecklistLaunchIntent | null>("cl_take_launch_intent");
   },
 };
 
