@@ -1,26 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
-import { Inbox, Settings } from "lucide-react";
+import { Inbox, RotateCcw, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isTauriRuntime } from "@/lib/api";
+import { useAppStore } from "@/store/useAppStore";
 import { checklistApi } from "./api";
 import { QuickBacklogModal } from "./components/QuickBacklogModal";
 import { RolloverDialog } from "./components/RolloverDialog";
+import { TaskContextMenu, type ContextMenuState } from "./components/TaskContextMenu";
 import { useChecklistSummary } from "./hooks/useChecklist";
+import { useChecklistShortcuts } from "./hooks/useShortcuts";
 import { useToday } from "./hooks/useToday";
 import { BacklogTab } from "./tabs/BacklogTab";
-import { SettingsTab } from "./tabs/SettingsTab";
+import { HistoryTab } from "./tabs/HistoryTab";
 import { TodayTab } from "./tabs/TodayTab";
 import { TomorrowTab } from "./tabs/TomorrowTab";
 import {
   parseChecklistError,
   type ChecklistTab,
+  type ChecklistTask,
   type DataTabKind,
   type DraggedTaskInfo,
 } from "./types";
 
 function formatDayBadge(n: number, limit: number): string {
   return limit > 0 ? `${n}/${limit}` : `${n}`;
+}
+
+function bucketLabel(b: DataTabKind): string {
+  return b === "today" ? "Hôm nay" : b === "tomorrow" ? "Ngày mai" : "Kho chứa";
 }
 
 interface LimitToast {
@@ -30,7 +38,15 @@ interface LimitToast {
   limit?: number;
 }
 
+interface UndoToast {
+  message: string;
+  onUndo: () => Promise<void>;
+}
+
+const BUCKET_ORDER: DataTabKind[] = ["today", "tomorrow", "backlog"];
+
 export function ChecklistPage() {
+  const setActiveSection = useAppStore((s) => s.setActiveSection);
   const [activeTab, setActiveTab] = useState<ChecklistTab>("today");
   const [quickOpen, setQuickOpen] = useState(false);
   const [rolloverOpen, setRolloverOpen] = useState(false);
@@ -39,11 +55,31 @@ export function ChecklistPage() {
   const [draggingTask, setDraggingTask] = useState<DraggedTaskInfo | null>(null);
   const [dropTab, setDropTab] = useState<DataTabKind | null>(null);
   const [limitToast, setLimitToast] = useState<LimitToast | null>(null);
+  const [undoToast, setUndoToast] = useState<UndoToast | null>(null);
+  const undoTimerRef = useRef<number | undefined>(undefined);
+
+  const [visibleTasks, setVisibleTasks] = useState<ChecklistTask[]>([]);
+  const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
+  const [editTrigger, setEditTrigger] = useState<{ id: number; seq: number }>({ id: 0, seq: 0 });
+  const [expandTrigger, setExpandTrigger] = useState<{ id: number; seq: number }>({
+    id: 0,
+    seq: 0,
+  });
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
   const { summary, refreshSummary } = useChecklistSummary();
 
+  const showUndo = useCallback((message: string, onUndo: () => Promise<void>) => {
+    window.clearTimeout(undoTimerRef.current);
+    setUndoToast({ message, onUndo });
+    undoTimerRef.current = window.setTimeout(() => {
+      setUndoToast(null);
+    }, 5000);
+  }, []);
+
+  useEffect(() => () => window.clearTimeout(undoTimerRef.current), []);
+
   const handleDayChanged = useCallback(() => {
-    // Ngày vừa đổi (qua 00:00 hoặc sau khi máy ngủ): cho phép hỏi rollover lại và tải mới tab
     rolloverDismissedRef.current = false;
     setTabVersion((v) => v + 1);
     void refreshSummary();
@@ -51,7 +87,7 @@ export function ChecklistPage() {
 
   useToday(handleDayChanged);
 
-  // Lắng nghe sự kiện realtime từ sidecar checklist-reminderd (Xong / Hoãn từ thông báo, đổi ngày)
+  // Lắng nghe sự kiện realtime từ sidecar checklist-reminderd
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let active = true;
@@ -77,44 +113,123 @@ export function ChecklistPage() {
     };
   }, [refreshSummary, handleDayChanged]);
 
-  // Tự mở RolloverDialog khi phát hiện việc quá hạn (không hỏi lặp trong cùng phiên sau khi bấm "Để sau")
+  // Tự mở RolloverDialog khi phát hiện việc quá hạn (không hỏi lặp trong cùng phiên)
   useEffect(() => {
     if (summary && summary.overdue_count > 0 && !rolloverDismissedRef.current) {
       setRolloverOpen(true);
     }
   }, [summary]);
 
-  // Ctrl+Shift+N: ghi nhanh vào Kho chứa từ mọi tab (mục 3.4 & 4.4)
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "n") {
-        e.preventDefault();
-        setQuickOpen(true);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  const handleMovedWithUndo = useCallback(
+    (task: ChecklistTask, from: DataTabKind, to: DataTabKind) => {
+      showUndo(`Đã chuyển "${task.title}" sang ${bucketLabel(to)}.`, async () => {
+        await checklistApi.moveTask({ id: task.id, target: from });
+        await refreshSummary();
+        setTabVersion((v) => v + 1);
+      });
+    },
+    [showUndo, refreshSummary],
+  );
 
-  const moveDraggedToTab = async (task: DraggedTaskInfo, target: DataTabKind) => {
-    if (task.from === target) return;
-    try {
-      setLimitToast(null);
-      await checklistApi.moveTask({ id: task.id, target });
-      await refreshSummary();
-      setTabVersion((v) => v + 1);
-    } catch (err) {
-      const parsed = parseChecklistError(err);
-      if (parsed.code === "LimitReached") {
-        setLimitToast({
-          taskId: task.id,
-          taskTitle: task.title,
-          attemptedTarget: target,
-          limit: parsed.limit,
+  const handleDeletedWithUndo = useCallback(
+    (task: ChecklistTask, from: DataTabKind) => {
+      showUndo(`Đã xoá "${task.title}".`, async () => {
+        await checklistApi.restoreTask(task.id, from);
+        await refreshSummary();
+        setTabVersion((v) => v + 1);
+      });
+    },
+    [showUndo, refreshSummary],
+  );
+
+  const moveTaskAndSync = useCallback(
+    async (task: { id: number; title: string }, from: DataTabKind, target: DataTabKind) => {
+      if (from === target) return;
+      try {
+        setLimitToast(null);
+        await checklistApi.moveTask({ id: task.id, target });
+        await refreshSummary();
+        setTabVersion((v) => v + 1);
+        showUndo(`Đã chuyển "${task.title}" sang ${bucketLabel(target)}.`, async () => {
+          await checklistApi.moveTask({ id: task.id, target: from });
+          await refreshSummary();
+          setTabVersion((v) => v + 1);
         });
+      } catch (err) {
+        const parsed = parseChecklistError(err);
+        if (parsed.code === "LimitReached") {
+          setLimitToast({
+            taskId: task.id,
+            taskTitle: task.title,
+            attemptedTarget: target,
+            limit: parsed.limit,
+          });
+        }
       }
-    }
-  };
+    },
+    [refreshSummary, showUndo],
+  );
+
+  // Phím tắt mục 4.4
+  useChecklistShortcuts({
+    activeTab,
+    modalOpen: quickOpen || rolloverOpen,
+    onSelectTab: (tab) => {
+      setActiveTab(tab);
+      setSelectedTaskId(null);
+      setVisibleTasks([]);
+    },
+    onOpenQuickBacklog: () => setQuickOpen(true),
+    onFocusAddInput: () => {
+      const el = document.querySelector<HTMLInputElement>('[data-checklist-add-input="true"]');
+      el?.focus();
+    },
+    onArrow: (delta) => {
+      if (visibleTasks.length === 0) return;
+      const idx = visibleTasks.findIndex((t) => t.id === selectedTaskId);
+      const nextIdx =
+        idx === -1
+          ? delta > 0
+            ? 0
+            : visibleTasks.length - 1
+          : (idx + delta + visibleTasks.length) % visibleTasks.length;
+      setSelectedTaskId(visibleTasks[nextIdx].id);
+    },
+    onToggleSelectedDone: () => {
+      if (activeTab !== "today" && activeTab !== "tomorrow") return;
+      const task = visibleTasks.find((t) => t.id === selectedTaskId);
+      if (!task) return;
+      void checklistApi.setDone(task.id, task.status !== "done").then(() => {
+        setTabVersion((v) => v + 1);
+        void refreshSummary();
+      });
+    },
+    onOpenSelectedReminder: () => {
+      if (activeTab !== "today" && activeTab !== "tomorrow") return;
+      if (selectedTaskId !== null) {
+        setExpandTrigger((prev) => ({ id: selectedTaskId, seq: prev.seq + 1 }));
+      }
+    },
+    onMoveSelected: (dir) => {
+      if (activeTab !== "today" && activeTab !== "tomorrow" && activeTab !== "backlog") return;
+      const task = visibleTasks.find((t) => t.id === selectedTaskId);
+      if (!task || task.status === "done") return;
+      const curIdx = BUCKET_ORDER.indexOf(activeTab);
+      const nextIdx = curIdx + dir;
+      if (nextIdx < 0 || nextIdx >= BUCKET_ORDER.length) return;
+      void moveTaskAndSync(task, activeTab, BUCKET_ORDER[nextIdx]);
+    },
+    onDeleteSelected: () => {
+      if (activeTab !== "today" && activeTab !== "tomorrow" && activeTab !== "backlog") return;
+      const task = visibleTasks.find((t) => t.id === selectedTaskId);
+      if (!task) return;
+      void checklistApi.deleteTask(task.id).then(() => {
+        setTabVersion((v) => v + 1);
+        void refreshSummary();
+        handleDeletedWithUndo(task, activeTab);
+      });
+    },
+  });
 
   const tabDropHandlers = (target: DataTabKind) => ({
     onDragOver: (e: React.DragEvent) => {
@@ -132,9 +247,16 @@ export function ChecklistPage() {
       if (!draggingTask || draggingTask.from === target) return;
       const task = draggingTask;
       setDraggingTask(null);
-      void moveDraggedToTab(task, target);
+      void moveTaskAndSync(task, task.from, target);
     },
   });
+
+  const handleContextMenuTask = useCallback(
+    (e: React.MouseEvent, task: ChecklistTask, bucket: DataTabKind) => {
+      setContextMenu({ x: e.clientX, y: e.clientY, task, bucket });
+    },
+    [],
+  );
 
   const todayFull =
     summary !== null && summary.today.limit > 0 && summary.today.n >= summary.today.limit;
@@ -258,16 +380,10 @@ export function ChecklistPage() {
           </Button>
           <button
             type="button"
-            role="tab"
-            aria-selected={activeTab === "settings"}
-            aria-label="Cài đặt Checklist"
-            title="Cài đặt Checklist (giới hạn ngày…)"
-            onClick={() => setActiveTab("settings")}
-            className={`rounded-md p-2 transition-colors ${
-              activeTab === "settings"
-                ? "bg-secondary text-secondary-foreground"
-                : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-            }`}
+            aria-label="Mở cài đặt Checklist"
+            title="Mở cài đặt Checklist trong trang Cài đặt"
+            onClick={() => setActiveSection("settings")}
+            className="rounded-md p-2 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
           >
             <Settings className="h-4 w-4" />
           </button>
@@ -289,13 +405,9 @@ export function ChecklistPage() {
                 variant="secondary"
                 className="h-6 px-2 text-xs"
                 onClick={() =>
-                  void moveDraggedToTab(
-                    {
-                      id: limitToast.taskId,
-                      title: limitToast.taskTitle,
-                      from: "backlog",
-                      timed: false,
-                    },
+                  void moveTaskAndSync(
+                    { id: limitToast.taskId, title: limitToast.taskTitle },
+                    "backlog",
                     "tomorrow",
                   )
                 }
@@ -309,13 +421,9 @@ export function ChecklistPage() {
               variant="secondary"
               className="h-6 px-2 text-xs"
               onClick={() =>
-                void moveDraggedToTab(
-                  {
-                    id: limitToast.taskId,
-                    title: limitToast.taskTitle,
-                    from: "today",
-                    timed: false,
-                  },
+                void moveTaskAndSync(
+                  { id: limitToast.taskId, title: limitToast.taskTitle },
+                  "today",
                   "backlog",
                 )
               }
@@ -339,7 +447,15 @@ export function ChecklistPage() {
           <TodayTab
             key={`today-${tabVersion}`}
             pendingReminders={summary?.pending_reminders ?? 0}
+            selectedTaskId={selectedTaskId}
+            editTrigger={editTrigger}
+            expandTrigger={expandTrigger}
             draggingTask={draggingTask}
+            onTasksLoaded={setVisibleTasks}
+            onSelectTask={setSelectedTaskId}
+            onContextMenuTask={handleContextMenuTask}
+            onMovedWithUndo={handleMovedWithUndo}
+            onDeletedWithUndo={handleDeletedWithUndo}
             onDragStartTask={setDraggingTask}
             onDragEndTask={() => {
               setDraggingTask(null);
@@ -353,7 +469,15 @@ export function ChecklistPage() {
           <TomorrowTab
             key={`tomorrow-${tabVersion}`}
             tomorrowDate={summary?.tomorrow_date}
+            selectedTaskId={selectedTaskId}
+            editTrigger={editTrigger}
+            expandTrigger={expandTrigger}
             draggingTask={draggingTask}
+            onTasksLoaded={setVisibleTasks}
+            onSelectTask={setSelectedTaskId}
+            onContextMenuTask={handleContextMenuTask}
+            onMovedWithUndo={handleMovedWithUndo}
+            onDeletedWithUndo={handleDeletedWithUndo}
             onDragStartTask={setDraggingTask}
             onDragEndTask={() => {
               setDraggingTask(null);
@@ -366,7 +490,15 @@ export function ChecklistPage() {
           <BacklogTab
             key={`backlog-${tabVersion}`}
             tomorrowDate={summary?.tomorrow_date}
+            selectedTaskId={selectedTaskId}
+            editTrigger={editTrigger}
+            expandTrigger={expandTrigger}
             draggingTask={draggingTask}
+            onTasksLoaded={setVisibleTasks}
+            onSelectTask={setSelectedTaskId}
+            onContextMenuTask={handleContextMenuTask}
+            onMovedWithUndo={handleMovedWithUndo}
+            onDeletedWithUndo={handleDeletedWithUndo}
             onDragStartTask={setDraggingTask}
             onDragEndTask={() => {
               setDraggingTask(null);
@@ -376,14 +508,48 @@ export function ChecklistPage() {
           />
         )}
         {activeTab === "history" && (
-          <div className="rounded-lg border border-dashed py-12 text-center text-sm text-muted-foreground">
-            Tab <strong>Lịch sử</strong> sẽ được hoàn thiện ở bước <strong>M7</strong>.
-          </div>
-        )}
-        {activeTab === "settings" && (
-          <SettingsTab onSettingsChanged={() => void refreshSummary()} />
+          <HistoryTab key={`history-${tabVersion}`} onMutate={() => void refreshSummary()} />
         )}
       </div>
+
+      {/* Undo toast 5 giây cho xoá và chuyển vùng (mục 4.3) */}
+      {undoToast && (
+        <div className="fixed right-6 bottom-6 z-50 flex items-center gap-3 rounded-lg border bg-popover px-4 py-2.5 text-xs text-popover-foreground shadow-lg">
+          <span>{undoToast.message}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="h-6 gap-1 px-2 text-xs"
+            onClick={() => {
+              const fn = undoToast.onUndo;
+              setUndoToast(null);
+              window.clearTimeout(undoTimerRef.current);
+              void fn();
+            }}
+          >
+            <RotateCcw className="h-3 w-3" />
+            Hoàn tác
+          </Button>
+        </div>
+      )}
+
+      <TaskContextMenu
+        menu={contextMenu}
+        onClose={() => setContextMenu(null)}
+        onMove={(task, from, target) => void moveTaskAndSync(task, from, target)}
+        onEditTitle={(task) => setEditTrigger((prev) => ({ id: task.id, seq: prev.seq + 1 }))}
+        onEditReminder={(task) =>
+          setExpandTrigger((prev) => ({ id: task.id, seq: prev.seq + 1 }))
+        }
+        onDelete={(task, from) => {
+          void checklistApi.deleteTask(task.id).then(() => {
+            setTabVersion((v) => v + 1);
+            void refreshSummary();
+            handleDeletedWithUndo(task, from);
+          });
+        }}
+      />
 
       <QuickBacklogModal
         open={quickOpen}

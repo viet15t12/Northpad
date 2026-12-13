@@ -10,6 +10,7 @@ import {
   Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SettingsTab as ChecklistSettingsSection } from "@/features/checklist/tabs/SettingsTab";
 import { api, isTauriRuntime } from "@/lib/api";
 import { useAppStore, type ThemeMode } from "@/store/useAppStore";
 
@@ -108,6 +109,11 @@ export function SettingsView() {
             ))}
           </div>
         </div>
+      </div>
+
+      {/* Checklist & Reminder Settings */}
+      <div className="rounded-lg border bg-card/50 p-5">
+        <ChecklistSettingsSection />
       </div>
 
       {/* Local Backup & Restore (.zip) */}

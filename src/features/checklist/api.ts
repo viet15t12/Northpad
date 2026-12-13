@@ -8,6 +8,7 @@ import type {
   ChecklistTask,
   DaemonStatus,
   DataTabKind,
+  HistoryData,
   MoveTaskInput,
   RolloverDecision,
   SetReminderInput,
@@ -141,6 +142,29 @@ export const checklistApi = {
   async takeLaunchIntent(): Promise<ChecklistLaunchIntent | null> {
     if (!isTauriRuntime()) return null;
     return invoke<ChecklistLaunchIntent | null>("cl_take_launch_intent");
+  },
+
+  async getHistory(opts?: {
+    from?: string;
+    to?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<HistoryData> {
+    if (!isTauriRuntime()) return { items: [], total: 0 };
+    return invoke<HistoryData>("cl_get_history", {
+      from: opts?.from,
+      to: opts?.to,
+      limit: opts?.limit,
+      offset: opts?.offset,
+    });
+  },
+
+  async restoreTask(id: number, target: DataTabKind): Promise<ChecklistTask> {
+    return invoke<ChecklistTask>("cl_restore_task", { id, target });
+  },
+
+  async purgeHistory(olderThanDays: number): Promise<number> {
+    return invoke<number>("cl_purge_history", { olderThanDays });
   },
 };
 

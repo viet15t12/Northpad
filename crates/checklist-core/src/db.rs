@@ -4,9 +4,9 @@ use chrono::{Duration, Local, NaiveDate, NaiveDateTime};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::{
-    AddTaskInput, ChecklistSettings, ChecklistSummary, DayCount, MoveTaskInput, RolloverAction,
-    RolloverDecision, SetReminderInput, SnoozeInput, TabData, TabKind, Task, UpdateSettingsInput,
-    UpdateTaskInput,
+    AddTaskInput, ChecklistSettings, ChecklistSummary, DayCount, HistoryData, MoveTaskInput,
+    RolloverAction, RolloverDecision, SetReminderInput, SnoozeInput, TabData, TabKind, Task,
+    UpdateSettingsInput, UpdateTaskInput,
 };
 use crate::{compute_fire_at, format_dt, ChecklistError, ChecklistResult};
 
@@ -1304,6 +1304,138 @@ pub fn recompute_all_fire_at(conn: &mut Connection) -> ChecklistResult<usize> {
     Ok(updated)
 }
 
+/// Restore a `dropped` or `done` task back into `today`, `tomorrow`, or `backlog` (Undo / History).
+/// Respects `daily_limit` and never re-fires a past reminder (spec 9 #7).
+pub fn restore_task(
+    conn: &mut Connection,
+    id: i64,
+    target: TabKind,
+    now: NaiveDateTime,
+) -> ChecklistResult<Task> {
+    let existing = get_task(conn, id)?;
+    let today = now.date();
+    let target_plan_date = match target {
+        TabKind::Today => Some(format_date(today)),
+        TabKind::Tomorrow => Some(format_date(today + Duration::days(1))),
+        TabKind::Backlog => None,
+    };
+
+    let new_fire_at = match (&target_plan_date, &existing.remind_time) {
+        (Some(pd), Some(rt)) => compute_fire_at(pd, rt, existing.remind_lead_min)
+            .ok()
+            .filter(|dt| *dt > now)
+            .map(format_dt),
+        _ => None,
+    };
+
+    let tx = conn.transaction()?;
+    if let Some(ref pd) = target_plan_date {
+        let limit = get_daily_limit(&tx)?;
+        if limit > 0 {
+            let current: i64 = tx.query_row(
+                "SELECT COUNT(1) FROM checklist_tasks
+                 WHERE plan_date = ?1 AND status IN ('todo', 'done') AND id != ?2",
+                params![pd, id],
+                |r| r.get(0),
+            )?;
+            if current >= limit {
+                return Err(ChecklistError::LimitReached {
+                    day: pd.clone(),
+                    limit,
+                });
+            }
+        }
+    }
+
+    let next_pos = next_position_in_bucket(&tx, target_plan_date.as_deref())?;
+    let next_fired_at: Option<String> = if new_fire_at.is_some() {
+        None
+    } else {
+        existing.reminder_fired_at.clone()
+    };
+
+    tx.execute(
+        "UPDATE checklist_tasks
+         SET status = 'todo',
+             plan_date = ?1,
+             position = ?2,
+             completed_at = NULL,
+             fire_at = ?3,
+             snoozed_until = NULL,
+             reminder_fired_at = ?4,
+             updated_at = datetime('now','localtime')
+         WHERE id = ?5",
+        params![target_plan_date, next_pos, new_fire_at, next_fired_at, id],
+    )?;
+    tx.commit()?;
+    get_task(conn, id)
+}
+
+/// Fetch completed (`done`) and soft-deleted (`dropped`) tasks with optional date range & pagination.
+pub fn get_history(
+    conn: &Connection,
+    from: Option<&str>,
+    to: Option<&str>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> ChecklistResult<HistoryData> {
+    let lim = limit.unwrap_or(50).clamp(1, 500);
+    let off = offset.unwrap_or(0).max(0);
+    let from_val = from.map(str::trim).filter(|s| !s.is_empty());
+    let to_val = to.map(str::trim).filter(|s| !s.is_empty());
+
+    let total: i64 = conn.query_row(
+        "SELECT COUNT(1)
+         FROM checklist_tasks
+         WHERE status IN ('done', 'dropped')
+           AND (?1 IS NULL OR substr(COALESCE(completed_at, updated_at), 1, 10) >= ?1)
+           AND (?2 IS NULL OR substr(COALESCE(completed_at, updated_at), 1, 10) <= ?2)",
+        params![from_val, to_val],
+        |r| r.get(0),
+    )?;
+
+    let sql = format!(
+        "SELECT {TASK_COLS}
+         FROM checklist_tasks
+         WHERE status IN ('done', 'dropped')
+           AND (?1 IS NULL OR substr(COALESCE(completed_at, updated_at), 1, 10) >= ?1)
+           AND (?2 IS NULL OR substr(COALESCE(completed_at, updated_at), 1, 10) <= ?2)
+         ORDER BY COALESCE(completed_at, updated_at) DESC, id DESC
+         LIMIT ?3 OFFSET ?4"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![from_val, to_val, lim, off], map_task_row)?;
+    let mut items = Vec::new();
+    for r in rows {
+        items.push(r?);
+    }
+
+    Ok(HistoryData { items, total })
+}
+
+/// Permanently remove `done`/`dropped` history records older than `older_than_days` (spec 8).
+pub fn purge_old_history(
+    conn: &mut Connection,
+    older_than_days: i64,
+    now: NaiveDateTime,
+) -> ChecklistResult<usize> {
+    if !(1..=3650).contains(&older_than_days) {
+        return Err(ChecklistError::InvalidInput(
+            "Số ngày dọn lịch sử phải từ 1 đến 3650".into(),
+        ));
+    }
+    let cutoff = format_date(now.date() - Duration::days(older_than_days));
+    let tx = conn.transaction()?;
+    let deleted = tx.execute(
+        "DELETE FROM checklist_tasks
+         WHERE status IN ('done', 'dropped')
+           AND substr(COALESCE(completed_at, updated_at), 1, 10) < ?1",
+        [&cutoff],
+    )?;
+    tx.commit()?;
+    Ok(deleted)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1892,6 +2024,45 @@ mod tests {
         .unwrap();
         assert!(cleared.remind_time.is_none());
         assert!(cleared.fire_at.is_none());
+    }
+
+    #[test]
+    fn history_restore_does_not_refire_past_reminder_and_purge_works() {
+        let mut conn = mem_conn();
+        let morning = parse_dt("2026-12-14 09:00").unwrap();
+        let t = add_task(
+            &mut conn,
+            AddTaskInput {
+                title: "Họp sáng".into(),
+                target: TabKind::Today,
+                note: "".into(),
+                hint_date: None,
+                remind_time: Some("10:00".into()),
+                remind_lead_min: Some(0),
+            },
+            morning,
+        )
+        .unwrap();
+
+        delete_task(&mut conn, t.id).unwrap();
+        let hist = get_history(&conn, None, None, Some(50), Some(0)).unwrap();
+        assert_eq!(hist.total, 1);
+        assert_eq!(hist.items[0].status, "dropped");
+
+        // Restore at 15:00 (after 10:00) -> status returns to todo, fire_at must be NULL (spec 9 #7)
+        let afternoon = parse_dt("2026-12-14 15:00").unwrap();
+        let restored = restore_task(&mut conn, t.id, TabKind::Today, afternoon).unwrap();
+        assert_eq!(restored.status, "todo");
+        assert!(restored.fire_at.is_none());
+
+        // Seed an old done record and verify purge_old_history removes only old records
+        conn.execute(
+            "INSERT INTO checklist_tasks (title, status, completed_at) VALUES ('Cũ', 'done', '2026-01-01 10:00:00')",
+            [],
+        )
+        .unwrap();
+        let purged = purge_old_history(&mut conn, 30, afternoon).unwrap();
+        assert_eq!(purged, 1);
     }
 }
 

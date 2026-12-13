@@ -134,3 +134,9 @@ pub struct SnoozeInput {
     pub until: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HistoryData {
+    pub items: Vec<Task>,
+    pub total: i64,
+}
+

@@ -128,6 +128,11 @@ export interface ChecklistLaunchIntent {
   task_id: number | null;
 }
 
+export interface HistoryData {
+  items: ChecklistTask[];
+  total: number;
+}
+
 export interface ChecklistErrorPayload {
   code:
     | "LimitReached"

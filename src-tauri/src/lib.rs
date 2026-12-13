@@ -181,6 +181,9 @@ pub fn run() {
             commands::checklist::cl_get_daemon_status,
             commands::checklist::cl_pause_reminders,
             commands::checklist::cl_take_launch_intent,
+            commands::checklist::cl_get_history,
+            commands::checklist::cl_restore_task,
+            commands::checklist::cl_purge_history,
         ])
         .run(tauri::generate_context!())
         .expect("error while running E-Sách Tauri application");

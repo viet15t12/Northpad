@@ -5,7 +5,7 @@ import { checklistApi } from "../api";
 import { parseChecklistError, type ChecklistSettings, type DaemonStatus } from "../types";
 
 interface SettingsTabProps {
-  onSettingsChanged: () => void;
+  onSettingsChanged?: () => void;
 }
 
 const PRESETS: { label: string; value: number }[] = [
@@ -18,6 +18,7 @@ export function SettingsTab({ onSettingsChanged }: SettingsTabProps) {
   const [settings, setSettings] = useState<ChecklistSettings | null>(null);
   const [daemon, setDaemon] = useState<DaemonStatus | null>(null);
   const [customVal, setCustomVal] = useState("");
+  const [purgeDays, setPurgeDays] = useState("90");
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -51,7 +52,7 @@ export function SettingsTab({ onSettingsChanged }: SettingsTabProps) {
       setSavedMsg(
         limit === 0 ? "Đã tắt giới hạn số việc mỗi ngày." : `Đã đặt giới hạn ${limit} việc/ngày.`,
       );
-      onSettingsChanged();
+      onSettingsChanged?.();
     } catch (err) {
       setErrorMsg(parseChecklistError(err).message);
     } finally {
@@ -418,6 +419,45 @@ export function SettingsTab({ onSettingsChanged }: SettingsTabProps) {
               }}
               className="h-4 w-4 accent-primary"
             />
+          </div>
+        </div>
+
+        {/* Dọn lịch sử cũ hơn N ngày (spec 8) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs">
+          <span className="text-muted-foreground">Dọn lịch sử (đã xong / đã bỏ) cũ hơn:</span>
+          <div className="flex items-center gap-2">
+            <input
+              type="number"
+              min={1}
+              max={3650}
+              value={purgeDays}
+              onChange={(e) => setPurgeDays(e.target.value)}
+              className="w-20 rounded-md border bg-background px-2 py-1 text-xs text-foreground outline-none focus:border-primary"
+            />
+            <span className="text-muted-foreground">ngày</span>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="h-7 text-xs"
+              disabled={saving}
+              onClick={() => {
+                const days = Number.parseInt(purgeDays, 10);
+                if (Number.isNaN(days) || days < 1) {
+                  setErrorMsg("Số ngày phải ≥ 1.");
+                  return;
+                }
+                setSaving(true);
+                setErrorMsg(null);
+                void checklistApi
+                  .purgeHistory(days)
+                  .then((n) => setSavedMsg(`Đã dọn ${n} mục lịch sử cũ hơn ${days} ngày.`))
+                  .catch((err) => setErrorMsg(parseChecklistError(err).message))
+                  .finally(() => setSaving(false));
+              }}
+            >
+              Dọn ngay
+            </Button>
           </div>
         </div>
       </section>

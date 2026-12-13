@@ -1,13 +1,21 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PickFromBacklog } from "../components/PickFromBacklog";
 import { TaskInput } from "../components/TaskInput";
 import { TaskItem } from "../components/TaskItem";
 import { useChecklistTab } from "../hooks/useChecklist";
-import type { ChecklistTask, DraggedTaskInfo } from "../types";
+import type { ChecklistTask, DataTabKind, DraggedTaskInfo } from "../types";
 
 interface TomorrowTabProps {
   tomorrowDate?: string;
+  selectedTaskId: number | null;
+  editTrigger: { id: number; seq: number };
+  expandTrigger: { id: number; seq: number };
   draggingTask: DraggedTaskInfo | null;
+  onTasksLoaded: (tasks: ChecklistTask[]) => void;
+  onSelectTask: (id: number) => void;
+  onContextMenuTask: (e: React.MouseEvent, task: ChecklistTask, bucket: DataTabKind) => void;
+  onMovedWithUndo: (task: ChecklistTask, from: DataTabKind, to: DataTabKind) => void;
+  onDeletedWithUndo: (task: ChecklistTask, from: DataTabKind) => void;
   onDragStartTask: (info: DraggedTaskInfo) => void;
   onDragEndTask: () => void;
   onMutate: () => void;
@@ -24,7 +32,15 @@ function formatViDate(isoDate: string | null): string {
 
 export function TomorrowTab({
   tomorrowDate,
+  selectedTaskId,
+  editTrigger,
+  expandTrigger,
   draggingTask,
+  onTasksLoaded,
+  onSelectTask,
+  onContextMenuTask,
+  onMovedWithUndo,
+  onDeletedWithUndo,
   onDragStartTask,
   onDragEndTask,
   onMutate,
@@ -47,6 +63,10 @@ export function TomorrowTab({
 
   const tasks = data?.tasks ?? [];
   const hasUntimedTodo = tasks.some((t) => t.status === "todo" && !t.remind_time);
+
+  useEffect(() => {
+    onTasksLoaded(tasks);
+  }, [tasks, onTasksLoaded]);
 
   const canReorderOnto = (target: ChecklistTask) =>
     Boolean(
@@ -89,7 +109,12 @@ export function TomorrowTab({
                 key={task.id}
                 task={task}
                 bucket="tomorrow"
+                selected={selectedTaskId === task.id}
+                editTrigger={editTrigger.id === task.id ? editTrigger.seq : 0}
+                expandTrigger={expandTrigger.id === task.id ? expandTrigger.seq : 0}
                 isDropBefore={dropBeforeId === task.id}
+                onSelect={(t) => onSelectTask(t.id)}
+                onContextMenuTask={onContextMenuTask}
                 onDragStartTask={onDragStartTask}
                 onDragEndTask={() => {
                   setDropBeforeId(null);
@@ -116,8 +141,14 @@ export function TomorrowTab({
                 onUpdateTask={(input) => void updateTask(input)}
                 onSetReminder={setReminder}
                 onSnooze={snoozeTask}
-                onMove={(id, target) => void moveTask(id, target)}
-                onDelete={(id) => void deleteTask(id)}
+                onMove={(id, target) => {
+                  void moveTask(id, target).then((ok) => {
+                    if (ok && target !== "tomorrow") onMovedWithUndo(task, "tomorrow", target);
+                  });
+                }}
+                onDelete={(id) => {
+                  void deleteTask(id).then(() => onDeletedWithUndo(task, "tomorrow"));
+                }}
               />
             ))}
             {draggingTask &&

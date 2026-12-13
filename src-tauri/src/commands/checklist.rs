@@ -1,13 +1,15 @@
 use std::sync::Arc;
 
 use checklist_core::db::{
-    add_task, delete_task, get_all_settings, get_pending_rollover, get_summary, get_tab,
-    has_pending_background_work, move_task, now_local, resolve_rollover, set_done, set_reminder,
-    snooze_task_flexible, update_settings, update_task,
+    add_task, delete_task, get_all_settings, get_history, get_pending_rollover, get_summary,
+    get_tab, has_pending_background_work, move_task, now_local, purge_old_history,
+    resolve_rollover, restore_task, set_done, set_reminder, snooze_task_flexible, update_settings,
+    update_task,
 };
 use checklist_core::models::{
-    AddTaskInput, ChecklistSettings, ChecklistSummary, MoveTaskInput, RolloverDecision,
-    SetReminderInput, SnoozeInput, TabData, TabKind, Task, UpdateSettingsInput, UpdateTaskInput,
+    AddTaskInput, ChecklistSettings, ChecklistSummary, HistoryData, MoveTaskInput,
+    RolloverDecision, SetReminderInput, SnoozeInput, TabData, TabKind, Task, UpdateSettingsInput,
+    UpdateTaskInput,
 };
 use checklist_core::{ChecklistError, ChecklistResult};
 use tauri::State;
@@ -230,4 +232,48 @@ pub fn cl_take_launch_intent(
     state: State<'_, LaunchIntentState>,
 ) -> Option<ChecklistLaunchIntent> {
     state.0.lock().ok().and_then(|mut guard| guard.take())
+}
+
+#[tauri::command]
+pub fn cl_get_history(
+    db: State<'_, Database>,
+    from: Option<String>,
+    to: Option<String>,
+    limit: Option<i64>,
+    offset: Option<i64>,
+) -> ChecklistResult<HistoryData> {
+    let conn = db
+        .lock_conn_pub()
+        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+    get_history(&conn, from.as_deref(), to.as_deref(), limit, offset)
+}
+
+#[tauri::command]
+pub fn cl_restore_task(
+    db: State<'_, Database>,
+    sidecar: State<'_, Arc<ChecklistSidecar>>,
+    id: i64,
+    target: TabKind,
+) -> ChecklistResult<Task> {
+    let task = {
+        let mut conn = db
+            .lock_conn_pub()
+            .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+        restore_task(&mut conn, id, target, now_local())?
+    };
+    if task.fire_at.is_some() {
+        notify_sidecar(&db, &sidecar);
+    }
+    Ok(task)
+}
+
+#[tauri::command]
+pub fn cl_purge_history(
+    db: State<'_, Database>,
+    older_than_days: i64,
+) -> ChecklistResult<usize> {
+    let mut conn = db
+        .lock_conn_pub()
+        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+    purge_old_history(&mut conn, older_than_days, now_local())
 }

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlarmClock,
   ArrowRight,
@@ -26,7 +26,12 @@ interface TaskItemProps {
   task: ChecklistTask;
   bucket: DataTabKind;
   tomorrowDate?: string;
+  selected?: boolean;
+  editTrigger?: number;
+  expandTrigger?: number;
   isDropBefore?: boolean;
+  onSelect?: (task: ChecklistTask) => void;
+  onContextMenuTask?: (e: React.MouseEvent, task: ChecklistTask, bucket: DataTabKind) => void;
   onDragStartTask?: (info: DraggedTaskInfo) => void;
   onDragEndTask?: () => void;
   onDragOverReorder?: (e: React.DragEvent, targetTask: ChecklistTask) => void;
@@ -49,7 +54,12 @@ export function TaskItem({
   task,
   bucket,
   tomorrowDate,
+  selected = false,
+  editTrigger = 0,
+  expandTrigger = 0,
   isDropBefore = false,
+  onSelect,
+  onContextMenuTask,
   onDragStartTask,
   onDragEndTask,
   onDragOverReorder,
@@ -67,6 +77,21 @@ export function TaskItem({
   const [draftTitle, setDraftTitle] = useState(task.title);
   const [draftNote, setDraftNote] = useState(task.note);
   const [draftHint, setDraftHint] = useState(task.hint_date ?? "");
+
+  useEffect(() => {
+    if (editTrigger > 0) {
+      setDraftTitle(task.title);
+      setEditing(true);
+    }
+  }, [editTrigger, task.title]);
+
+  useEffect(() => {
+    if (expandTrigger > 0) {
+      setDraftNote(task.note);
+      setDraftHint(task.hint_date ?? "");
+      setExpanded(true);
+    }
+  }, [expandTrigger, task.note, task.hint_date]);
 
   const isDone = task.status === "done";
   const isBacklog = bucket === "backlog";
@@ -100,6 +125,13 @@ export function TaskItem({
   return (
     <div
       draggable={canDrag}
+      onClick={() => onSelect?.(task)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onSelect?.(task);
+        onContextMenuTask?.(e, task, bucket);
+      }}
       onDragStart={(e) => {
         if (!canDrag) return;
         const info: DraggedTaskInfo = {
@@ -118,7 +150,7 @@ export function TaskItem({
       onDrop={(e) => onDropReorder?.(e, task)}
       className={`group rounded-lg border px-3 py-2.5 transition-colors ${
         isDropBefore ? "border-t-2 border-t-primary" : ""
-      } ${
+      } ${selected ? "ring-1 ring-primary" : ""} ${
         isDone
           ? "border-transparent bg-muted/40 text-muted-foreground"
           : isHintDue

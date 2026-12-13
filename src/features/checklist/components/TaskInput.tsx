@@ -107,6 +107,7 @@ export function TaskInput({
         <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />
         <input
           type="text"
+          data-checklist-add-input="true"
           value={value}
           maxLength={300}
           disabled={submitting}

@@ -1,13 +1,21 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Calendar, ChevronLeft, ChevronRight, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { TaskItem } from "../components/TaskItem";
 import { useChecklistTab } from "../hooks/useChecklist";
-import type { ChecklistTask, DraggedTaskInfo } from "../types";
+import type { ChecklistTask, DataTabKind, DraggedTaskInfo } from "../types";
 
 interface BacklogTabProps {
   tomorrowDate?: string;
+  selectedTaskId: number | null;
+  editTrigger: { id: number; seq: number };
+  expandTrigger: { id: number; seq: number };
   draggingTask: DraggedTaskInfo | null;
+  onTasksLoaded: (tasks: ChecklistTask[]) => void;
+  onSelectTask: (id: number) => void;
+  onContextMenuTask: (e: React.MouseEvent, task: ChecklistTask, bucket: DataTabKind) => void;
+  onMovedWithUndo: (task: ChecklistTask, from: DataTabKind, to: DataTabKind) => void;
+  onDeletedWithUndo: (task: ChecklistTask, from: DataTabKind) => void;
   onDragStartTask: (info: DraggedTaskInfo) => void;
   onDragEndTask: () => void;
   onMutate: () => void;
@@ -17,7 +25,15 @@ const PAGE_SIZE = 50;
 
 export function BacklogTab({
   tomorrowDate,
+  selectedTaskId,
+  editTrigger,
+  expandTrigger,
   draggingTask,
+  onTasksLoaded,
+  onSelectTask,
+  onContextMenuTask,
+  onMovedWithUndo,
+  onDeletedWithUndo,
   onDragStartTask,
   onDragEndTask,
   onMutate,
@@ -47,6 +63,10 @@ export function BacklogTab({
   const tasks = data?.tasks ?? [];
   const total = data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+
+  useEffect(() => {
+    onTasksLoaded(tasks);
+  }, [tasks, onTasksLoaded]);
 
   const canReorderOnto = (target: ChecklistTask) =>
     Boolean(draggingTask && draggingTask.from === "backlog" && draggingTask.id !== target.id);
@@ -121,7 +141,12 @@ export function BacklogTab({
                 task={task}
                 bucket="backlog"
                 tomorrowDate={tomorrowDate}
+                selected={selectedTaskId === task.id}
+                editTrigger={editTrigger.id === task.id ? editTrigger.seq : 0}
+                expandTrigger={expandTrigger.id === task.id ? expandTrigger.seq : 0}
                 isDropBefore={dropBeforeId === task.id}
+                onSelect={(t) => onSelectTask(t.id)}
+                onContextMenuTask={onContextMenuTask}
                 onDragStartTask={onDragStartTask}
                 onDragEndTask={() => {
                   setDropBeforeId(null);
@@ -145,8 +170,14 @@ export function BacklogTab({
                   void moveTask(id, "backlog", target.id);
                 }}
                 onUpdateTask={(input) => void updateTask(input)}
-                onMove={(id, target) => void moveTask(id, target)}
-                onDelete={(id) => void deleteTask(id)}
+                onMove={(id, target) => {
+                  void moveTask(id, target).then((ok) => {
+                    if (ok && target !== "backlog") onMovedWithUndo(task, "backlog", target);
+                  });
+                }}
+                onDelete={(id) => {
+                  void deleteTask(id).then(() => onDeletedWithUndo(task, "backlog"));
+                }}
               />
             ))}
             {draggingTask && draggingTask.from === "backlog" && (
@@ -216,6 +247,7 @@ export function BacklogTab({
         <Plus className="h-4 w-4 shrink-0 text-muted-foreground" />
         <input
           type="text"
+          data-checklist-add-input="true"
           value={title}
           maxLength={300}
           disabled={submitting}
