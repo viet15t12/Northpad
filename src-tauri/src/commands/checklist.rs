@@ -1,7 +1,9 @@
+use std::sync::Arc;
+
 use checklist_core::db::{
-    add_task, delete_task, get_all_settings, get_pending_rollover, get_summary, get_tab, move_task,
-    now_local, resolve_rollover, set_done, set_reminder, snooze_task_flexible, update_settings,
-    update_task,
+    add_task, delete_task, get_all_settings, get_pending_rollover, get_summary, get_tab,
+    has_pending_background_work, move_task, now_local, resolve_rollover, set_done, set_reminder,
+    snooze_task_flexible, update_settings, update_task,
 };
 use checklist_core::models::{
     AddTaskInput, ChecklistSettings, ChecklistSummary, MoveTaskInput, RolloverDecision,
@@ -10,7 +12,17 @@ use checklist_core::models::{
 use checklist_core::{ChecklistError, ChecklistResult};
 use tauri::State;
 
+use crate::checklist_sidecar::{ChecklistSidecar, DaemonStatus};
 use crate::db::Database;
+
+fn notify_sidecar(db: &Database, sidecar: &Arc<ChecklistSidecar>) {
+    let has_work = db
+        .lock_conn_pub()
+        .ok()
+        .and_then(|c| has_pending_background_work(&c).ok())
+        .unwrap_or(false);
+    sidecar.wake_or_spawn(has_work);
+}
 
 #[tauri::command]
 pub fn cl_get_summary(db: State<'_, Database>) -> ChecklistResult<ChecklistSummary> {
@@ -35,11 +47,21 @@ pub fn cl_get_tab(
 }
 
 #[tauri::command]
-pub fn cl_add_task(db: State<'_, Database>, input: AddTaskInput) -> ChecklistResult<Task> {
-    let mut conn = db
-        .lock_conn_pub()
-        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
-    add_task(&mut conn, input, now_local())
+pub fn cl_add_task(
+    db: State<'_, Database>,
+    sidecar: State<'_, Arc<ChecklistSidecar>>,
+    input: AddTaskInput,
+) -> ChecklistResult<Task> {
+    let task = {
+        let mut conn = db
+            .lock_conn_pub()
+            .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+        add_task(&mut conn, input, now_local())?
+    };
+    if task.fire_at.is_some() {
+        notify_sidecar(&db, &sidecar);
+    }
+    Ok(task)
 }
 
 #[tauri::command]
@@ -51,27 +73,56 @@ pub fn cl_update_task(db: State<'_, Database>, input: UpdateTaskInput) -> Checkl
 }
 
 #[tauri::command]
-pub fn cl_set_done(db: State<'_, Database>, id: i64, done: bool) -> ChecklistResult<Task> {
-    let mut conn = db
-        .lock_conn_pub()
-        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
-    set_done(&mut conn, id, done)
+pub fn cl_set_done(
+    db: State<'_, Database>,
+    sidecar: State<'_, Arc<ChecklistSidecar>>,
+    id: i64,
+    done: bool,
+) -> ChecklistResult<Task> {
+    let task = {
+        let mut conn = db
+            .lock_conn_pub()
+            .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+        set_done(&mut conn, id, done)?
+    };
+    if task.remind_time.is_some() {
+        notify_sidecar(&db, &sidecar);
+    }
+    Ok(task)
 }
 
 #[tauri::command]
-pub fn cl_delete_task(db: State<'_, Database>, id: i64) -> ChecklistResult<()> {
-    let mut conn = db
-        .lock_conn_pub()
-        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
-    delete_task(&mut conn, id)
+pub fn cl_delete_task(
+    db: State<'_, Database>,
+    sidecar: State<'_, Arc<ChecklistSidecar>>,
+    id: i64,
+) -> ChecklistResult<()> {
+    {
+        let mut conn = db
+            .lock_conn_pub()
+            .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+        delete_task(&mut conn, id)?;
+    }
+    notify_sidecar(&db, &sidecar);
+    Ok(())
 }
 
 #[tauri::command]
-pub fn cl_move_task(db: State<'_, Database>, input: MoveTaskInput) -> ChecklistResult<Task> {
-    let mut conn = db
-        .lock_conn_pub()
-        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
-    move_task(&mut conn, input, now_local())
+pub fn cl_move_task(
+    db: State<'_, Database>,
+    sidecar: State<'_, Arc<ChecklistSidecar>>,
+    input: MoveTaskInput,
+) -> ChecklistResult<Task> {
+    let task = {
+        let mut conn = db
+            .lock_conn_pub()
+            .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+        move_task(&mut conn, input, now_local())?
+    };
+    if task.remind_time.is_some() {
+        notify_sidecar(&db, &sidecar);
+    }
+    Ok(task)
 }
 
 #[tauri::command]
@@ -85,12 +136,17 @@ pub fn cl_get_settings(db: State<'_, Database>) -> ChecklistResult<ChecklistSett
 #[tauri::command]
 pub fn cl_set_settings(
     db: State<'_, Database>,
+    sidecar: State<'_, Arc<ChecklistSidecar>>,
     input: UpdateSettingsInput,
 ) -> ChecklistResult<ChecklistSettings> {
-    let mut conn = db
-        .lock_conn_pub()
-        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
-    update_settings(&mut conn, input)
+    let updated = {
+        let mut conn = db
+            .lock_conn_pub()
+            .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+        update_settings(&mut conn, input)?
+    };
+    notify_sidecar(&db, &sidecar);
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -104,27 +160,60 @@ pub fn cl_get_pending_rollover(db: State<'_, Database>) -> ChecklistResult<Vec<T
 #[tauri::command]
 pub fn cl_resolve_rollover(
     db: State<'_, Database>,
+    sidecar: State<'_, Arc<ChecklistSidecar>>,
     decisions: Vec<RolloverDecision>,
 ) -> ChecklistResult<usize> {
-    let mut conn = db
-        .lock_conn_pub()
-        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
-    resolve_rollover(&mut conn, &decisions, now_local())
+    let applied = {
+        let mut conn = db
+            .lock_conn_pub()
+            .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+        resolve_rollover(&mut conn, &decisions, now_local())?
+    };
+    notify_sidecar(&db, &sidecar);
+    Ok(applied)
 }
 
 #[tauri::command]
-pub fn cl_set_reminder(db: State<'_, Database>, input: SetReminderInput) -> ChecklistResult<Task> {
-    let mut conn = db
-        .lock_conn_pub()
-        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
-    set_reminder(&mut conn, input, now_local())
+pub fn cl_set_reminder(
+    db: State<'_, Database>,
+    sidecar: State<'_, Arc<ChecklistSidecar>>,
+    input: SetReminderInput,
+) -> ChecklistResult<Task> {
+    let task = {
+        let mut conn = db
+            .lock_conn_pub()
+            .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+        set_reminder(&mut conn, input, now_local())?
+    };
+    notify_sidecar(&db, &sidecar);
+    Ok(task)
 }
 
 #[tauri::command]
-pub fn cl_snooze(db: State<'_, Database>, input: SnoozeInput) -> ChecklistResult<Task> {
-    let mut conn = db
-        .lock_conn_pub()
-        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
-    snooze_task_flexible(&mut conn, input, now_local())
+pub fn cl_snooze(
+    db: State<'_, Database>,
+    sidecar: State<'_, Arc<ChecklistSidecar>>,
+    input: SnoozeInput,
+) -> ChecklistResult<Task> {
+    let task = {
+        let mut conn = db
+            .lock_conn_pub()
+            .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+        snooze_task_flexible(&mut conn, input, now_local())?
+    };
+    notify_sidecar(&db, &sidecar);
+    Ok(task)
 }
 
+#[tauri::command]
+pub fn cl_get_daemon_status(sidecar: State<'_, Arc<ChecklistSidecar>>) -> DaemonStatus {
+    sidecar.status()
+}
+
+#[tauri::command]
+pub fn cl_pause_reminders(
+    sidecar: State<'_, Arc<ChecklistSidecar>>,
+    minutes: i64,
+) -> DaemonStatus {
+    sidecar.pause(minutes)
+}

@@ -262,6 +262,22 @@ pub fn count_today_todo(conn: &Connection, today: &str) -> ChecklistResult<i64> 
     Ok(n)
 }
 
+/// Returns true if there is at least one pending reminder OR daily review reminder is enabled.
+/// Used by `on_close = tray` and sidecar auto-spawn (spec 6.4).
+pub fn has_pending_background_work(conn: &Connection) -> ChecklistResult<bool> {
+    let pending: i64 = conn.query_row(
+        "SELECT COUNT(1) FROM checklist_tasks
+         WHERE status = 'todo' AND fire_at IS NOT NULL AND reminder_fired_at IS NULL",
+        [],
+        |r| r.get(0),
+    )?;
+    if pending > 0 {
+        return Ok(true);
+    }
+    let review = get_setting(conn, "review_remind_time")?.unwrap_or_default();
+    Ok(!review.trim().is_empty())
+}
+
 pub fn now_local() -> NaiveDateTime {
     Local::now().naive_local()
 }

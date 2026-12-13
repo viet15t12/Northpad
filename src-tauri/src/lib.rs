@@ -1,4 +1,5 @@
 pub mod backup;
+pub mod checklist_sidecar;
 pub mod commands;
 pub mod db;
 pub mod epub;
@@ -6,8 +7,11 @@ pub mod error;
 pub mod pdf;
 pub mod sync;
 
+use std::sync::Arc;
+
 use tauri::Manager;
 
+use crate::checklist_sidecar::ChecklistSidecar;
 use crate::db::Database;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -23,7 +27,19 @@ pub fn run() {
             std::fs::create_dir_all(&app_data_dir)?;
             let db_path = app_data_dir.join("esach.sqlite");
             let database = Database::open(&db_path)?;
+            let has_bg_work = database
+                .lock_conn_pub()
+                .ok()
+                .and_then(|c| checklist_core::db::has_pending_background_work(&c).ok())
+                .unwrap_or(false);
             app.manage(database);
+
+            let sidecar = Arc::new(ChecklistSidecar::new(db_path.clone(), &app_data_dir));
+            if has_bg_work {
+                sidecar.wake_or_spawn(true);
+            }
+            sidecar.clone().start_event_bridge(app.handle().clone());
+            app.manage(sidecar);
 
             let pdf_state = pdf::PdfState::init(&db_path, &app_data_dir)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
@@ -107,6 +123,8 @@ pub fn run() {
             commands::checklist::cl_resolve_rollover,
             commands::checklist::cl_set_reminder,
             commands::checklist::cl_snooze,
+            commands::checklist::cl_get_daemon_status,
+            commands::checklist::cl_pause_reminders,
         ])
         .run(tauri::generate_context!())
         .expect("error while running E-Sách Tauri application");
