@@ -95,6 +95,13 @@ export interface DraggedTaskInfo {
   timed: boolean;
 }
 
+export type RolloverAction = "today" | "tomorrow" | "backlog" | "drop";
+
+export interface RolloverDecision {
+  id: number;
+  action: RolloverAction;
+}
+
 export interface ChecklistErrorPayload {
   code:
     | "LimitReached"

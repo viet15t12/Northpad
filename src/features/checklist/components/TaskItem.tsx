@@ -8,6 +8,7 @@ import {
   ChevronUp,
   GripVertical,
   Inbox,
+  Repeat,
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -208,6 +209,15 @@ export function TaskItem({
                 {isHintDue
                   ? `Nên nhặt · ${formatShortDate(task.hint_date)}`
                   : `Gợi ý ${formatShortDate(task.hint_date)}`}
+              </span>
+            )}
+            {!isBacklog && !isDone && task.rollover_count >= 3 && (
+              <span
+                title="Việc này đã lùi nhiều lần – cân nhắc chia nhỏ hoặc đưa về Kho chứa"
+                className="inline-flex items-center gap-1 text-xs text-amber-700 dark:text-amber-300"
+              >
+                <Repeat className="h-3 w-3" />
+                Đã lùi {task.rollover_count} lần – chia nhỏ hoặc để vào Kho chứa?
               </span>
             )}
             {task.note && !expanded && (

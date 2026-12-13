@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { AlarmClock, AlertTriangle } from "lucide-react";
+import { AlarmClock } from "lucide-react";
+import { OverdueBlock } from "../components/OverdueBlock";
 import { TaskInput } from "../components/TaskInput";
 import { TaskItem } from "../components/TaskItem";
 import { useChecklistTab } from "../hooks/useChecklist";
@@ -10,6 +11,7 @@ interface TodayTabProps {
   draggingTask: DraggedTaskInfo | null;
   onDragStartTask: (info: DraggedTaskInfo) => void;
   onDragEndTask: () => void;
+  onOpenRollover: () => void;
   onMutate: () => void;
 }
 
@@ -27,6 +29,7 @@ export function TodayTab({
   draggingTask,
   onDragStartTask,
   onDragEndTask,
+  onOpenRollover,
   onMutate,
 }: TodayTabProps) {
   const {
@@ -70,15 +73,7 @@ export function TodayTab({
         )}
       </div>
 
-      {overdue.length > 0 && (
-        <div className="flex items-center justify-between rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <AlertTriangle className="h-3.5 w-3.5" />
-            Quá hạn ({overdue.length} việc chưa xong từ hôm trước)
-          </span>
-          <span className="text-muted-foreground">Hộp thoại rollover sẽ bổ sung ở M4</span>
-        </div>
-      )}
+      <OverdueBlock count={overdue.length} onOpenRollover={onOpenRollover} />
 
       <div className="flex-1 space-y-2 overflow-y-auto pr-1">
         {loading && !data ? (

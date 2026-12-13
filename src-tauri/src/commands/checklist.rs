@@ -1,10 +1,10 @@
 use checklist_core::db::{
-    add_task, delete_task, get_all_settings, get_summary, get_tab, move_task, now_local, set_done,
-    update_settings, update_task,
+    add_task, delete_task, get_all_settings, get_pending_rollover, get_summary, get_tab, move_task,
+    now_local, resolve_rollover, set_done, update_settings, update_task,
 };
 use checklist_core::models::{
-    AddTaskInput, ChecklistSettings, ChecklistSummary, MoveTaskInput, TabData, TabKind, Task,
-    UpdateSettingsInput, UpdateTaskInput,
+    AddTaskInput, ChecklistSettings, ChecklistSummary, MoveTaskInput, RolloverDecision, TabData,
+    TabKind, Task, UpdateSettingsInput, UpdateTaskInput,
 };
 use checklist_core::{ChecklistError, ChecklistResult};
 use tauri::State;
@@ -90,5 +90,24 @@ pub fn cl_set_settings(
         .lock_conn_pub()
         .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
     update_settings(&mut conn, input)
+}
+
+#[tauri::command]
+pub fn cl_get_pending_rollover(db: State<'_, Database>) -> ChecklistResult<Vec<Task>> {
+    let conn = db
+        .lock_conn_pub()
+        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+    get_pending_rollover(&conn, now_local().date())
+}
+
+#[tauri::command]
+pub fn cl_resolve_rollover(
+    db: State<'_, Database>,
+    decisions: Vec<RolloverDecision>,
+) -> ChecklistResult<usize> {
+    let mut conn = db
+        .lock_conn_pub()
+        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+    resolve_rollover(&mut conn, &decisions, now_local())
 }
 

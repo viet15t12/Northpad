@@ -7,6 +7,7 @@ import type {
   ChecklistTask,
   DataTabKind,
   MoveTaskInput,
+  RolloverDecision,
   TabData,
   UpdateSettingsInput,
   UpdateTaskInput,
@@ -96,6 +97,15 @@ export const checklistApi = {
 
   async setSettings(input: UpdateSettingsInput): Promise<ChecklistSettings> {
     return invoke<ChecklistSettings>("cl_set_settings", { input });
+  },
+
+  async getPendingRollover(): Promise<ChecklistTask[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<ChecklistTask[]>("cl_get_pending_rollover");
+  },
+
+  async resolveRollover(decisions: RolloverDecision[]): Promise<number> {
+    return invoke<number>("cl_resolve_rollover", { decisions });
   },
 };
 

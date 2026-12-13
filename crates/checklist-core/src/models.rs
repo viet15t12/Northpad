@@ -104,3 +104,18 @@ pub struct UpdateSettingsInput {
     pub autostart: Option<bool>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RolloverAction {
+    Today,
+    Tomorrow,
+    Backlog,
+    Drop,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RolloverDecision {
+    pub id: i64,
+    pub action: RolloverAction,
+}
+

@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Inbox, Settings } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { checklistApi } from "./api";
 import { QuickBacklogModal } from "./components/QuickBacklogModal";
+import { RolloverDialog } from "./components/RolloverDialog";
 import { useChecklistSummary } from "./hooks/useChecklist";
+import { useToday } from "./hooks/useToday";
 import { BacklogTab } from "./tabs/BacklogTab";
 import { SettingsTab } from "./tabs/SettingsTab";
 import { TodayTab } from "./tabs/TodayTab";
@@ -29,12 +31,30 @@ interface LimitToast {
 export function ChecklistPage() {
   const [activeTab, setActiveTab] = useState<ChecklistTab>("today");
   const [quickOpen, setQuickOpen] = useState(false);
+  const [rolloverOpen, setRolloverOpen] = useState(false);
+  const rolloverDismissedRef = useRef(false);
   const [tabVersion, setTabVersion] = useState(0);
   const [draggingTask, setDraggingTask] = useState<DraggedTaskInfo | null>(null);
   const [dropTab, setDropTab] = useState<DataTabKind | null>(null);
   const [limitToast, setLimitToast] = useState<LimitToast | null>(null);
 
   const { summary, refreshSummary } = useChecklistSummary();
+
+  const handleDayChanged = useCallback(() => {
+    // Ngày vừa đổi (qua 00:00 hoặc sau khi máy ngủ): cho phép hỏi rollover lại và tải mới tab
+    rolloverDismissedRef.current = false;
+    setTabVersion((v) => v + 1);
+    void refreshSummary();
+  }, [refreshSummary]);
+
+  useToday(handleDayChanged);
+
+  // Tự mở RolloverDialog khi phát hiện việc quá hạn (không hỏi lặp trong cùng phiên sau khi bấm "Để sau")
+  useEffect(() => {
+    if (summary && summary.overdue_count > 0 && !rolloverDismissedRef.current) {
+      setRolloverOpen(true);
+    }
+  }, [summary]);
 
   // Ctrl+Shift+N: ghi nhanh vào Kho chứa từ mọi tab (mục 3.4 & 4.4)
   useEffect(() => {
@@ -297,6 +317,7 @@ export function ChecklistPage() {
               setDraggingTask(null);
               setDropTab(null);
             }}
+            onOpenRollover={() => setRolloverOpen(true)}
             onMutate={() => void refreshSummary()}
           />
         )}
@@ -340,6 +361,20 @@ export function ChecklistPage() {
         open={quickOpen}
         onClose={() => setQuickOpen(false)}
         onCreated={() => {
+          void refreshSummary();
+          setTabVersion((v) => v + 1);
+        }}
+      />
+
+      <RolloverDialog
+        open={rolloverOpen}
+        summary={summary}
+        onDefer={() => {
+          rolloverDismissedRef.current = true;
+          setRolloverOpen(false);
+        }}
+        onResolved={() => {
+          setRolloverOpen(false);
           void refreshSummary();
           setTabVersion((v) => v + 1);
         }}

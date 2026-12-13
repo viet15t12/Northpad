@@ -4,8 +4,8 @@ use chrono::{Duration, Local, NaiveDate, NaiveDateTime};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::{
-    AddTaskInput, ChecklistSettings, ChecklistSummary, DayCount, MoveTaskInput, TabData, TabKind,
-    Task, UpdateSettingsInput, UpdateTaskInput,
+    AddTaskInput, ChecklistSettings, ChecklistSummary, DayCount, MoveTaskInput, RolloverAction,
+    RolloverDecision, TabData, TabKind, Task, UpdateSettingsInput, UpdateTaskInput,
 };
 use crate::{compute_fire_at, format_dt, ChecklistError, ChecklistResult};
 
@@ -982,6 +982,158 @@ fn normalize_positions(conn: &Connection, plan_date: Option<&str>) -> ChecklistR
     Ok(())
 }
 
+/// Return all pending rollover tasks (`status = 'todo'` and `plan_date < today`).
+pub fn get_pending_rollover(conn: &Connection, today: NaiveDate) -> ChecklistResult<Vec<Task>> {
+    let today_str = format_date(today);
+    let sql = format!(
+        "SELECT {TASK_COLS}
+         FROM checklist_tasks
+         WHERE plan_date IS NOT NULL AND plan_date < ?1 AND status = 'todo'
+         ORDER BY plan_date ASC, position ASC, id ASC"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([&today_str], map_task_row)?;
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r?);
+    }
+    Ok(out)
+}
+
+/// Apply rollover decisions atomically in a single transaction.
+/// Validates `daily_limit` for both Today and Tomorrow before mutating, increments `rollover_count`
+/// when pushed to a new day, and recalculates `fire_at` (past reminders are cleared, not fired).
+pub fn resolve_rollover(
+    conn: &mut Connection,
+    decisions: &[RolloverDecision],
+    now: NaiveDateTime,
+) -> ChecklistResult<usize> {
+    if decisions.is_empty() {
+        return Ok(0);
+    }
+
+    let today = now.date();
+    let today_str = format_date(today);
+    let tomorrow_str = format_date(today + Duration::days(1));
+
+    let tx = conn.transaction()?;
+    let limit = get_daily_limit(&tx)?;
+
+    if limit > 0 {
+        let add_today = decisions
+            .iter()
+            .filter(|d| d.action == RolloverAction::Today)
+            .count() as i64;
+        if add_today > 0 {
+            let cur_today: i64 = tx.query_row(
+                "SELECT COUNT(1) FROM checklist_tasks
+                 WHERE plan_date = ?1 AND status IN ('todo', 'done')",
+                [&today_str],
+                |r| r.get(0),
+            )?;
+            if cur_today + add_today > limit {
+                return Err(ChecklistError::LimitReached {
+                    day: today_str,
+                    limit,
+                });
+            }
+        }
+
+        let add_tomorrow = decisions
+            .iter()
+            .filter(|d| d.action == RolloverAction::Tomorrow)
+            .count() as i64;
+        if add_tomorrow > 0 {
+            let cur_tomorrow: i64 = tx.query_row(
+                "SELECT COUNT(1) FROM checklist_tasks
+                 WHERE plan_date = ?1 AND status IN ('todo', 'done')",
+                [&tomorrow_str],
+                |r| r.get(0),
+            )?;
+            if cur_tomorrow + add_tomorrow > limit {
+                return Err(ChecklistError::LimitReached {
+                    day: tomorrow_str,
+                    limit,
+                });
+            }
+        }
+    }
+
+    let mut applied = 0usize;
+    for dec in decisions {
+        let task_row: Option<(Option<String>, i64)> = tx
+            .query_row(
+                "SELECT remind_time, remind_lead_min
+                 FROM checklist_tasks
+                 WHERE id = ?1 AND status = 'todo' AND plan_date IS NOT NULL AND plan_date < ?2",
+                params![dec.id, &today_str],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+
+        let Some((remind_time, remind_lead_min)) = task_row else {
+            continue;
+        };
+
+        match dec.action {
+            RolloverAction::Today | RolloverAction::Tomorrow => {
+                let target_date = if dec.action == RolloverAction::Today {
+                    &today_str
+                } else {
+                    &tomorrow_str
+                };
+                let next_pos = next_position_in_bucket(&tx, Some(target_date))?;
+                let new_fire_at = remind_time.as_deref().and_then(|rt| {
+                    compute_fire_at(target_date, rt, remind_lead_min)
+                        .ok()
+                        .filter(|dt| *dt > now)
+                        .map(format_dt)
+                });
+                tx.execute(
+                    "UPDATE checklist_tasks
+                     SET plan_date = ?1,
+                         position = ?2,
+                         rollover_count = rollover_count + 1,
+                         fire_at = ?3,
+                         snoozed_until = NULL,
+                         reminder_fired_at = NULL,
+                         updated_at = datetime('now','localtime')
+                     WHERE id = ?4",
+                    params![target_date, next_pos, new_fire_at, dec.id],
+                )?;
+            }
+            RolloverAction::Backlog => {
+                let next_pos = next_position_in_bucket(&tx, None)?;
+                tx.execute(
+                    "UPDATE checklist_tasks
+                     SET plan_date = NULL,
+                         position = ?1,
+                         fire_at = NULL,
+                         snoozed_until = NULL,
+                         updated_at = datetime('now','localtime')
+                     WHERE id = ?2",
+                    params![next_pos, dec.id],
+                )?;
+            }
+            RolloverAction::Drop => {
+                tx.execute(
+                    "UPDATE checklist_tasks
+                     SET status = 'dropped',
+                         fire_at = NULL,
+                         snoozed_until = NULL,
+                         updated_at = datetime('now','localtime')
+                     WHERE id = ?1",
+                    params![dec.id],
+                )?;
+            }
+        }
+        applied += 1;
+    }
+
+    tx.commit()?;
+    Ok(applied)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1418,6 +1570,81 @@ mod tests {
             now,
         )
         .is_ok());
+    }
+
+    #[test]
+    fn resolve_rollover_is_atomic_and_updates_rollover_count_and_fire_at() {
+        let mut conn = mem_conn();
+        set_setting(&conn, "daily_limit", "1").unwrap();
+
+        // Seed 2 overdue tasks from yesterday (2026-12-13)
+        conn.execute(
+            "INSERT INTO checklist_tasks (title, plan_date, remind_time, remind_lead_min, fire_at, rollover_count)
+             VALUES ('Quá hạn 1', '2026-12-13', '10:00', 0, '2026-12-13 10:00', 2)",
+            [],
+        )
+        .unwrap();
+        let id1 = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO checklist_tasks (title, plan_date, remind_time, remind_lead_min, fire_at, rollover_count)
+             VALUES ('Quá hạn 2', '2026-12-13', '18:00', 0, '2026-12-13 18:00', 0)",
+            [],
+        )
+        .unwrap();
+        let id2 = conn.last_insert_rowid();
+
+        let now = parse_dt("2026-12-14 15:00").unwrap();
+        let pending = get_pending_rollover(&conn, now.date()).unwrap();
+        assert_eq!(pending.len(), 2);
+
+        // Sending both to Today violates daily_limit=1 -> entire tx must fail atomically
+        let err = resolve_rollover(
+            &mut conn,
+            &[
+                RolloverDecision {
+                    id: id1,
+                    action: RolloverAction::Today,
+                },
+                RolloverDecision {
+                    id: id2,
+                    action: RolloverAction::Today,
+                },
+            ],
+            now,
+        )
+        .unwrap_err();
+        assert!(matches!(err, ChecklistError::LimitReached { limit: 1, .. }));
+        assert_eq!(get_pending_rollover(&conn, now.date()).unwrap().len(), 2);
+
+        // Send id1 -> Today (10:00 is in past at 15:00 -> fire_at NULL, rollover_count 2->3)
+        // Send id2 -> Tomorrow (18:00 tomorrow -> fire_at active, rollover_count 0->1)
+        let applied = resolve_rollover(
+            &mut conn,
+            &[
+                RolloverDecision {
+                    id: id1,
+                    action: RolloverAction::Today,
+                },
+                RolloverDecision {
+                    id: id2,
+                    action: RolloverAction::Tomorrow,
+                },
+            ],
+            now,
+        )
+        .unwrap();
+        assert_eq!(applied, 2);
+        assert!(get_pending_rollover(&conn, now.date()).unwrap().is_empty());
+
+        let t1 = get_task(&conn, id1).unwrap();
+        assert_eq!(t1.plan_date.as_deref(), Some("2026-12-14"));
+        assert_eq!(t1.rollover_count, 3);
+        assert!(t1.fire_at.is_none()); // 10:00 already passed at 15:00
+
+        let t2 = get_task(&conn, id2).unwrap();
+        assert_eq!(t2.plan_date.as_deref(), Some("2026-12-15"));
+        assert_eq!(t2.rollover_count, 1);
+        assert_eq!(t2.fire_at.as_deref(), Some("2026-12-15 18:00"));
     }
 }
 
