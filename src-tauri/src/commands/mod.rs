@@ -1,3 +1,4 @@
+pub mod checklist;
 pub mod pdf;
 
 use std::path::PathBuf;

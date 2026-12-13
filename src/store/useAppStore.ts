@@ -20,7 +20,7 @@ import {
   type UpdateNoteInput,
 } from "@/lib/api";
 
-export type NavSection = "library" | "pdf" | "notes" | "settings";
+export type NavSection = "library" | "pdf" | "notes" | "checklist" | "settings";
 export type ThemeMode = "light" | "dark" | "system";
 export type ReaderTheme = "light" | "dark" | "sepia";
 export type ReaderFlow = "paginated" | "scrolled";

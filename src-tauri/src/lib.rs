@@ -94,6 +94,12 @@ pub fn run() {
             commands::pdf::pdf_read_raw_file,
             commands::pdf::pdf_export_backup,
             commands::pdf::pdf_import_backup,
+            commands::checklist::cl_get_summary,
+            commands::checklist::cl_get_tab,
+            commands::checklist::cl_add_task,
+            commands::checklist::cl_update_task,
+            commands::checklist::cl_set_done,
+            commands::checklist::cl_delete_task,
         ])
         .run(tauri::generate_context!())
         .expect("error while running E-Sách Tauri application");

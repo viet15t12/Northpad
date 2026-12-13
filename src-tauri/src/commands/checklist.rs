@@ -1,0 +1,64 @@
+use checklist_core::db::{
+    add_task, delete_task, get_summary, get_tab, now_local, set_done, update_task,
+};
+use checklist_core::models::{
+    AddTaskInput, ChecklistSummary, TabData, TabKind, Task, UpdateTaskInput,
+};
+use checklist_core::{ChecklistError, ChecklistResult};
+use tauri::State;
+
+use crate::db::Database;
+
+#[tauri::command]
+pub fn cl_get_summary(db: State<'_, Database>) -> ChecklistResult<ChecklistSummary> {
+    let conn = db
+        .lock_conn_pub()
+        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+    get_summary(&conn, now_local().date())
+}
+
+#[tauri::command]
+pub fn cl_get_tab(
+    db: State<'_, Database>,
+    tab: TabKind,
+    offset: Option<i64>,
+    limit: Option<i64>,
+) -> ChecklistResult<TabData> {
+    let conn = db
+        .lock_conn_pub()
+        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+    get_tab(&conn, tab, now_local().date(), offset, limit)
+}
+
+#[tauri::command]
+pub fn cl_add_task(db: State<'_, Database>, input: AddTaskInput) -> ChecklistResult<Task> {
+    let mut conn = db
+        .lock_conn_pub()
+        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+    add_task(&mut conn, input, now_local())
+}
+
+#[tauri::command]
+pub fn cl_update_task(db: State<'_, Database>, input: UpdateTaskInput) -> ChecklistResult<Task> {
+    let mut conn = db
+        .lock_conn_pub()
+        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+    update_task(&mut conn, input)
+}
+
+#[tauri::command]
+pub fn cl_set_done(db: State<'_, Database>, id: i64, done: bool) -> ChecklistResult<Task> {
+    let mut conn = db
+        .lock_conn_pub()
+        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+    set_done(&mut conn, id, done)
+}
+
+#[tauri::command]
+pub fn cl_delete_task(db: State<'_, Database>, id: i64) -> ChecklistResult<()> {
+    let mut conn = db
+        .lock_conn_pub()
+        .map_err(|e| ChecklistError::InvalidInput(e.to_string()))?;
+    delete_task(&mut conn, id)
+}
+

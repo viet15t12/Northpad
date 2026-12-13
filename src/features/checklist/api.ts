@@ -1,0 +1,67 @@
+import { invoke } from "@tauri-apps/api/core";
+import { isTauriRuntime } from "@/lib/api";
+import type {
+  AddTaskInput,
+  ChecklistSummary,
+  ChecklistTask,
+  DataTabKind,
+  TabData,
+  UpdateTaskInput,
+} from "./types";
+
+function localIsoDate(offsetDays = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export const checklistApi = {
+  async getSummary(): Promise<ChecklistSummary> {
+    if (!isTauriRuntime()) {
+      return {
+        today_date: localIsoDate(0),
+        tomorrow_date: localIsoDate(1),
+        today: { n: 0, limit: 7 },
+        tomorrow: { n: 0, limit: 7 },
+        backlog_count: 0,
+        hint_count: 0,
+        overdue_count: 0,
+        pending_reminders: 0,
+      };
+    }
+    return invoke<ChecklistSummary>("cl_get_summary");
+  },
+
+  async getTab(tab: DataTabKind, offset?: number, limit?: number): Promise<TabData> {
+    if (!isTauriRuntime()) {
+      return {
+        tab,
+        date: tab === "today" ? localIsoDate(0) : tab === "tomorrow" ? localIsoDate(1) : null,
+        tasks: [],
+        overdue: [],
+        total: 0,
+      };
+    }
+    return invoke<TabData>("cl_get_tab", { tab, offset, limit });
+  },
+
+  async addTask(input: AddTaskInput): Promise<ChecklistTask> {
+    return invoke<ChecklistTask>("cl_add_task", { input });
+  },
+
+  async updateTask(input: UpdateTaskInput): Promise<ChecklistTask> {
+    return invoke<ChecklistTask>("cl_update_task", { input });
+  },
+
+  async setDone(id: number, done: boolean): Promise<ChecklistTask> {
+    return invoke<ChecklistTask>("cl_set_done", { id, done });
+  },
+
+  async deleteTask(id: number): Promise<void> {
+    return invoke<void>("cl_delete_task", { id });
+  },
+};
+

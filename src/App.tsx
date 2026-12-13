@@ -1,6 +1,7 @@
 import { useEffect } from "react";
-import { BookMarked, FileText, Library, Monitor, Moon, Settings, Sun } from "lucide-react";
+import { BookMarked, CheckSquare, FileText, Library, Monitor, Moon, Settings, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ChecklistPage } from "@/features/checklist/ChecklistPage";
 import { LibraryView } from "@/features/library/LibraryView";
 import { NotesView } from "@/features/notes/NotesView";
 import PdfWorkspace from "@/features/pdf/PdfWorkspace";
@@ -17,6 +18,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: typeof Library }[] = [
   { id: "library", label: "Thư viện", icon: Library },
   { id: "pdf", label: "Tài liệu PDF", icon: FileText },
   { id: "notes", label: "Ghi chú", icon: BookMarked },
+  { id: "checklist", label: "Checklist", icon: CheckSquare },
   { id: "settings", label: "Cài đặt", icon: Settings },
 ];
 
@@ -129,6 +131,7 @@ export default function App() {
         {activeSection === "library" && <LibraryView />}
         {activeSection === "pdf" && <PdfWorkspace />}
         {activeSection === "notes" && <NotesView />}
+        {activeSection === "checklist" && <ChecklistPage />}
         {activeSection === "settings" && <SettingsView />}
       </main>
     </div>
