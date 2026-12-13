@@ -2,15 +2,16 @@
 // hoặc Danh sách (tên, tác giả, số trang, dung lượng, ngày mở, tiến độ), kèm breadcrumb,
 // kéo thả, đổi tên, yêu thích, xoá, định vị lại file bị mất (link mode) và kiểm tra Range.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   Activity,
   AlertTriangle,
   BookOpen,
-  Check,
   ChevronRight,
+  ClipboardCopy,
   Clock,
+  Copy,
   FolderSearch,
   HardDrive,
   Inbox,
@@ -18,10 +19,9 @@ import {
   Pencil,
   Star,
   Trash2,
-  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { type PdfDocument, type PdfFolder } from "@/lib/pdfApi";
+import { pdfApi, type PdfDocument, type PdfFolder } from "@/lib/pdfApi";
 import { type PdfLibraryLayout, type PdfNavView } from "@/store/usePdfStore";
 import { DRAG_DOC_MIME, DRAG_FOLDER_MIME, FolderSvg, PdfFileSvg } from "./PdfIcons";
 
@@ -85,11 +85,43 @@ export function PdfDocumentGrid({
   onRelinkDocument,
   onRunProbe,
 }: PdfDocumentGridProps) {
-  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameTarget, setRenameTarget] = useState<{
+    doc: PdfDocument;
+    x: number;
+    y: number;
+    caretOffset: number;
+  } | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const [renamingBusy, setRenamingBusy] = useState(false);
+  const renameInputRef = useRef<HTMLInputElement>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
-  const [docMenu, setDocMenu] = useState<{ doc: PdfDocument; x: number; y: number } | null>(null);
+  const [docMenu, setDocMenu] = useState<{
+    doc: PdfDocument;
+    x: number;
+    y: number;
+    anchorX: number;
+    anchorY: number;
+  } | null>(null);
+  const [toast, setToast] = useState<{ text: string; isError?: boolean } | null>(null);
+  const toastTimerRef = useRef<number | undefined>(undefined);
+
+  const showToast = (text: string, isError = false) => {
+    window.clearTimeout(toastTimerRef.current);
+    setToast({ text, isError });
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
+  };
+
+  useEffect(() => () => window.clearTimeout(toastTimerRef.current), []);
+
+  useEffect(() => {
+    if (!renameTarget) return;
+    const t = window.setTimeout(() => {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [renameTarget]);
 
   useEffect(() => {
     if (!docMenu) return;
@@ -105,23 +137,63 @@ export function PdfDocumentGrid({
     };
   }, [docMenu]);
 
+  function openRenamePopover(doc: PdfDocument, anchorX: number, anchorY: number) {
+    const popW = 360;
+    const popH = 165;
+    const left = Math.max(12, Math.min(anchorX - popW / 2, window.innerWidth - popW - 12));
+    const top = Math.max(12, Math.min(anchorY + 10, window.innerHeight - popH - 12));
+    const caretOffset = Math.max(24, Math.min(anchorX - left, popW - 24));
+    setRenameValue(doc.title);
+    setRenameTarget({ doc, x: left, y: top, caretOffset });
+  }
+
   function openDocContextMenu(e: React.MouseEvent, doc: PdfDocument) {
     e.preventDefault();
     e.stopPropagation();
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     setDocMenu({
       doc,
-      x: Math.min(e.clientX, window.innerWidth - 220),
-      y: Math.min(e.clientY, window.innerHeight - 260),
+      x: Math.min(e.clientX, window.innerWidth - 240),
+      y: Math.min(e.clientY, window.innerHeight - 340),
+      anchorX: rect.left + rect.width / 2,
+      anchorY: rect.bottom,
     });
   }
 
-  async function submitRename(e: React.FormEvent, id: string) {
+  async function submitRename(e: React.FormEvent) {
     e.preventDefault();
+    if (!renameTarget || renamingBusy) return;
     const trimmed = renameValue.trim();
     if (!trimmed) return;
-    await onRenameDocument(id, trimmed);
-    setRenamingId(null);
-    setRenameValue("");
+    setRenamingBusy(true);
+    try {
+      await onRenameDocument(renameTarget.doc.id, trimmed);
+      setRenameTarget(null);
+      setRenameValue("");
+    } finally {
+      setRenamingBusy(false);
+    }
+  }
+
+  async function handleCopyFilePath(doc: PdfDocument) {
+    try {
+      const realPath = await pdfApi.copyFilePath(doc.id);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(realPath).catch(() => {});
+      }
+      showToast(`Đã sao chép đường dẫn: ${realPath}`);
+    } catch (err) {
+      showToast(`Không sao chép được đường dẫn: ${String(err)}`, true);
+    }
+  }
+
+  async function handleCopyFile(doc: PdfDocument) {
+    try {
+      await pdfApi.copyFile(doc.id);
+      showToast(`Đã sao chép tệp "${doc.title}" vào clipboard`);
+    } catch (err) {
+      showToast(`Không sao chép được tệp: ${String(err)}`, true);
+    }
   }
 
   async function handleRelink(docId: string) {
@@ -344,45 +416,17 @@ export function PdfDocumentGrid({
 
                 {/* Thông tin tài liệu */}
                 <div className="flex flex-1 flex-col gap-1 p-2.5">
-                  {renamingId === d.id ? (
-                    <form
-                      onSubmit={(e) => void submitRename(e, d.id)}
-                      className="flex items-center gap-1"
-                    >
-                      <input
-                        autoFocus
-                        type="text"
-                        value={renameValue}
-                        onChange={(e) => setRenameValue(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Escape") setRenamingId(null);
-                        }}
-                        className="min-w-0 flex-1 rounded border border-input bg-background px-1.5 py-0.5 text-xs outline-none focus:ring-1 focus:ring-ring"
-                      />
-                      <button type="submit" className="rounded p-0.5 text-emerald-600 hover:bg-accent">
-                        <Check className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setRenamingId(null)}
-                        className="rounded p-0.5 text-muted-foreground hover:bg-accent"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </form>
-                  ) : (
-                    <h3
-                      title={d.title}
-                      onClick={() => {
-                        if (d.fileExists) onOpenDocument(d.id);
-                      }}
-                      className={`line-clamp-2 text-xs font-semibold leading-snug text-foreground ${
-                        d.fileExists ? "cursor-pointer hover:text-primary" : ""
-                      }`}
-                    >
-                      {d.title}
-                    </h3>
-                  )}
+                  <h3
+                    title={d.title}
+                    onClick={() => {
+                      if (d.fileExists) onOpenDocument(d.id);
+                    }}
+                    className={`line-clamp-2 text-xs font-semibold leading-snug text-foreground ${
+                      d.fileExists ? "cursor-pointer hover:text-primary" : ""
+                    }`}
+                  >
+                    {d.title}
+                  </h3>
 
                   {d.author && (
                     <p className="truncate text-[11px] text-muted-foreground">{d.author}</p>
@@ -429,9 +473,9 @@ export function PdfDocumentGrid({
                         <div className="flex items-center gap-0.5">
                           <button
                             type="button"
-                            onClick={() => {
-                              setRenamingId(d.id);
-                              setRenameValue(d.title);
+                            onClick={(e) => {
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              openRenamePopover(d, rect.left + rect.width / 2, rect.bottom);
                             }}
                             title="Đổi tên hiển thị"
                             className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -545,61 +589,33 @@ export function PdfDocumentGrid({
                   <td className="py-2 pr-3">
                     <div className="flex items-center gap-2.5">
                       <PdfFileSvg className="h-5 w-5 shrink-0" />
-                      {renamingId === d.id ? (
-                        <form
-                          onSubmit={(e) => void submitRename(e, d.id)}
-                          className="flex flex-1 items-center gap-1"
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={!d.fileExists}
+                          onClick={() => onOpenDocument(d.id)}
+                          className="truncate text-left font-medium hover:text-primary hover:underline disabled:cursor-not-allowed disabled:no-underline disabled:opacity-60"
                         >
-                          <input
-                            autoFocus
-                            type="text"
-                            value={renameValue}
-                            onChange={(e) => setRenameValue(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Escape") setRenamingId(null);
-                            }}
-                            className="min-w-0 flex-1 rounded border border-input bg-background px-2 py-0.5 text-sm outline-none focus:ring-1 focus:ring-ring"
+                          {d.title}
+                        </button>
+                        {d.storageMode === "link" && (
+                          <Link2
+                            className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                            aria-label="Chế độ tham chiếu"
                           />
-                          <button type="submit" className="rounded p-1 text-emerald-600 hover:bg-accent">
-                            <Check className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setRenamingId(null)}
-                            className="rounded p-1 text-muted-foreground hover:bg-accent"
+                        )}
+                        {!d.fileExists && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void handleRelink(d.id)}
+                            className="h-6 border-amber-500/60 px-2 text-[11px] text-amber-600 hover:bg-amber-500/15 dark:text-amber-400"
                           >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        </form>
-                      ) : (
-                        <div className="flex min-w-0 flex-1 items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={!d.fileExists}
-                            onClick={() => onOpenDocument(d.id)}
-                            className="truncate text-left font-medium hover:text-primary hover:underline disabled:cursor-not-allowed disabled:no-underline disabled:opacity-60"
-                          >
-                            {d.title}
-                          </button>
-                          {d.storageMode === "link" && (
-                            <Link2
-                              className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-                              aria-label="Chế độ tham chiếu"
-                            />
-                          )}
-                          {!d.fileExists && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => void handleRelink(d.id)}
-                              className="h-6 border-amber-500/60 px-2 text-[11px] text-amber-600 hover:bg-amber-500/15 dark:text-amber-400"
-                            >
-                              <AlertTriangle className="h-3 w-3" />
-                              Định vị lại file
-                            </Button>
-                          )}
-                        </div>
-                      )}
+                            <AlertTriangle className="h-3 w-3" />
+                            Định vị lại file
+                          </Button>
+                        )}
+                      </div>
                     </div>
                   </td>
                   <td className="py-2 pr-3 text-muted-foreground">{d.author ?? "—"}</td>
@@ -644,9 +660,9 @@ export function PdfDocumentGrid({
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            setRenamingId(d.id);
-                            setRenameValue(d.title);
+                          onClick={(e) => {
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            openRenamePopover(d, rect.left + rect.width / 2, rect.bottom);
                           }}
                           title="Đổi tên hiển thị"
                           className="rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
@@ -684,7 +700,7 @@ export function PdfDocumentGrid({
         <div
           onClick={(e) => e.stopPropagation()}
           style={{ left: docMenu.x, top: docMenu.y }}
-          className="fixed z-50 w-52 rounded-lg border border-border bg-popover p-1 text-xs text-popover-foreground shadow-xl"
+          className="fixed z-50 w-56 rounded-lg border border-border bg-popover p-1 text-xs text-popover-foreground shadow-xl"
         >
           <button
             type="button"
@@ -701,15 +717,42 @@ export function PdfDocumentGrid({
           <button
             type="button"
             onClick={() => {
-              setRenamingId(docMenu.doc.id);
-              setRenameValue(docMenu.doc.title);
+              const target = docMenu;
               setDocMenu(null);
+              openRenamePopover(target.doc, target.anchorX, target.anchorY);
             }}
             className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-accent"
           >
             <Pencil className="h-3.5 w-3.5 text-muted-foreground" />
             <span>Đổi tên hiển thị</span>
           </button>
+          <div className="my-1 border-t border-border/70" />
+          <button
+            type="button"
+            disabled={!docMenu.doc.fileExists}
+            onClick={() => {
+              const doc = docMenu.doc;
+              setDocMenu(null);
+              void handleCopyFile(doc);
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-accent disabled:opacity-40"
+          >
+            <Copy className="h-3.5 w-3.5 text-muted-foreground" />
+            <span>Sao chép tệp</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const doc = docMenu.doc;
+              setDocMenu(null);
+              void handleCopyFilePath(doc);
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-accent"
+          >
+            <ClipboardCopy className="h-3.5 w-3.5 text-muted-foreground" />
+            <span>Sao chép đường dẫn thật</span>
+          </button>
+          <div className="my-1 border-t border-border/70" />
           <button
             type="button"
             onClick={() => {
@@ -774,6 +817,79 @@ export function PdfDocumentGrid({
             <Trash2 className="h-3.5 w-3.5" />
             <span>Xoá tài liệu</span>
           </button>
+        </div>
+      )}
+
+      {/* Hộp nổi Đổi tên kiểu GNOME Files */}
+      {renameTarget && (
+        <div
+          className="fixed inset-0 z-50"
+          onMouseDown={() => setRenameTarget(null)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setRenameTarget(null);
+          }}
+        >
+          <div
+            style={{ left: renameTarget.x, top: renameTarget.y }}
+            onMouseDown={(e) => e.stopPropagation()}
+            className="fixed w-[360px] rounded-xl border border-border bg-popover/95 p-4 text-popover-foreground shadow-2xl backdrop-blur-md"
+          >
+            {/* Mũi tên chỉ lên thẻ đang đổi tên */}
+            <div
+              style={{ left: renameTarget.caretOffset - 6 }}
+              className="absolute -top-1.5 h-3 w-3 rotate-45 border-l border-t border-border bg-popover"
+            />
+            <h3 className="mb-3 text-center text-sm font-semibold">Đổi tên tài liệu</h3>
+            <form onSubmit={(e) => void submitRename(e)} className="space-y-3">
+              <input
+                ref={renameInputRef}
+                type="text"
+                value={renameValue}
+                disabled={renamingBusy}
+                onChange={(e) => setRenameValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setRenameTarget(null);
+                }}
+                placeholder="Nhập tên hiển thị mới…"
+                className="w-full rounded-lg border-2 border-primary/80 bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-primary"
+              />
+              <div className="flex items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={renamingBusy}
+                  onClick={() => setRenameTarget(null)}
+                >
+                  Huỷ
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={
+                    renamingBusy ||
+                    !renameValue.trim() ||
+                    renameValue.trim() === renameTarget.doc.title
+                  }
+                >
+                  {renamingBusy ? "Đang lưu…" : "Đổi tên"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Toast thông báo sao chép */}
+      {toast && (
+        <div
+          className={`fixed right-6 bottom-6 z-50 max-w-md truncate rounded-lg border px-4 py-2.5 text-xs shadow-lg ${
+            toast.isError
+              ? "border-destructive/40 bg-destructive/15 text-destructive"
+              : "border-border bg-popover text-popover-foreground"
+          }`}
+        >
+          {toast.text}
         </div>
       )}
     </div>

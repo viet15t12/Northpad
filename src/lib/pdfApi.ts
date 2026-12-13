@@ -254,6 +254,10 @@ export const pdfApi = {
   importBackup: (inputPath: string) =>
     invoke<PdfBackupReport>("pdf_import_backup", { inputPath }),
 
+  copyFilePath: (id: string) => invoke<string>("pdf_copy_file_path", { id }),
+
+  copyFile: (id: string) => invoke<string>("pdf_copy_file", { id }),
+
   onImportProgress: (cb: (p: { done: number; total: number }) => void): Promise<UnlistenFn> =>
     listen<{ done: number; total: number }>("pdf://import-progress", (e) => cb(e.payload)),
 

@@ -165,6 +165,8 @@ pub fn run() {
             commands::pdf::pdf_read_raw_file,
             commands::pdf::pdf_export_backup,
             commands::pdf::pdf_import_backup,
+            commands::pdf::pdf_copy_file_path,
+            commands::pdf::pdf_copy_file,
             commands::checklist::cl_get_summary,
             commands::checklist::cl_get_tab,
             commands::checklist::cl_add_task,

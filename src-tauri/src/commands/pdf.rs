@@ -1629,6 +1629,195 @@ fn import_backup_inner(db: &Connection, input_path: &Path) -> Result<PdfBackupRe
     })
 }
 
+fn resolve_real_pdf_path(state: &PdfState, id: &str) -> Result<PathBuf, String> {
+    let db = state.db.lock().map_err(|e| format!("DB lock: {e}"))?;
+    let raw: String = db
+        .query_row(
+            "SELECT file_path FROM pdf_documents WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .map_err(|_| "Không tìm thấy tài liệu PDF".to_string())?;
+    let p = PathBuf::from(&raw);
+    Ok(std::fs::canonicalize(&p).unwrap_or(p))
+}
+
+#[cfg(target_os = "linux")]
+fn path_to_file_uri(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let bytes = path.as_os_str().as_bytes();
+    let mut out = String::from("file://");
+    for &b in bytes {
+        let keep = b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~');
+        if keep {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "linux")]
+fn run_clipboard_cmd(cmd: &str, args: &[&str], input: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new(cmd)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("{cmd}: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(input)
+            .map_err(|e| format!("{cmd} stdin: {e}"))?;
+    }
+    let status = child.wait().map_err(|e| format!("{cmd} wait: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{cmd} exited with {status}"))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn copy_text_os(text: &str) -> Result<(), String> {
+    let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+    if is_wayland && run_clipboard_cmd("wl-copy", &[], text.as_bytes()).is_ok() {
+        return Ok(());
+    }
+    if run_clipboard_cmd("xclip", &["-selection", "clipboard"], text.as_bytes()).is_ok() {
+        return Ok(());
+    }
+    if run_clipboard_cmd("xsel", &["--clipboard", "--input"], text.as_bytes()).is_ok() {
+        return Ok(());
+    }
+    if run_clipboard_cmd("wl-copy", &[], text.as_bytes()).is_ok() {
+        return Ok(());
+    }
+    Err("Không tìm thấy công cụ clipboard (wl-copy / xclip / xsel)".into())
+}
+
+#[cfg(target_os = "linux")]
+fn copy_file_os(path: &Path) -> Result<(), String> {
+    let uri = path_to_file_uri(path);
+    let uri_list = format!("{uri}\r\n");
+    let gnome_payload = format!("copy\n{uri}\n");
+    let is_wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+
+    if is_wayland
+        && run_clipboard_cmd("wl-copy", &["--type", "text/uri-list"], uri_list.as_bytes()).is_ok()
+    {
+        return Ok(());
+    }
+    if run_clipboard_cmd(
+        "xclip",
+        &["-selection", "clipboard", "-t", "x-special/gnome-copied-files"],
+        gnome_payload.as_bytes(),
+    )
+    .is_ok()
+    {
+        return Ok(());
+    }
+    if run_clipboard_cmd("wl-copy", &["--type", "text/uri-list"], uri_list.as_bytes()).is_ok() {
+        return Ok(());
+    }
+    Err("Không thể sao chép tệp vào clipboard (cần wl-copy hoặc xclip)".into())
+}
+
+#[cfg(target_os = "windows")]
+fn copy_text_os(text: &str) -> Result<(), String> {
+    use std::process::Command;
+    let escaped = text.replace('\'', "''");
+    let status = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &format!("Set-Clipboard -Value '{escaped}'"),
+        ])
+        .status()
+        .map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Set-Clipboard thất bại".into())
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn copy_file_os(path: &Path) -> Result<(), String> {
+    use std::process::Command;
+    let escaped = path.to_string_lossy().replace('\'', "''");
+    let status = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            &format!("Set-Clipboard -Path '{escaped}'"),
+        ])
+        .status()
+        .map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("Set-Clipboard -Path thất bại".into())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn copy_text_os(text: &str) -> Result<(), String> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("pbcopy")
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(text.as_bytes());
+    }
+    let _ = child.wait();
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn copy_file_os(path: &Path) -> Result<(), String> {
+    use std::process::Command;
+    let escaped = path.to_string_lossy().replace('"', "\\\"");
+    let status = Command::new("osascript")
+        .args(["-e", &format!("set the clipboard to (POSIX file \"{escaped}\")")])
+        .status()
+        .map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("osascript copy file thất bại".into())
+    }
+}
+
+/// Lấy đường dẫn thật (canonical path) của tệp PDF và sao chép vào clipboard hệ thống.
+#[tauri::command]
+pub fn pdf_copy_file_path(state: State<'_, PdfState>, id: String) -> Result<String, String> {
+    let real_path = resolve_real_pdf_path(&state, &id)?;
+    let text = real_path.to_string_lossy().to_string();
+    let _ = copy_text_os(&text);
+    Ok(text)
+}
+
+/// Sao chép trực tiếp tệp PDF vào clipboard hệ thống để dán (`Ctrl+V`) trong trình quản lý tệp.
+#[tauri::command]
+pub fn pdf_copy_file(state: State<'_, PdfState>, id: String) -> Result<String, String> {
+    let real_path = resolve_real_pdf_path(&state, &id)?;
+    if !real_path.is_file() {
+        return Err(format!("Tệp không tồn tại trên đĩa: {}", real_path.display()));
+    }
+    copy_file_os(&real_path)?;
+    Ok(real_path.to_string_lossy().to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
