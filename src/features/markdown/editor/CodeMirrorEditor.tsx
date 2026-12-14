@@ -12,7 +12,7 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
-import { EditorState, RangeSetBuilder } from "@codemirror/state";
+import { EditorState, Compartment, RangeSetBuilder } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -27,6 +27,7 @@ import {
 import { tags } from "@lezer/highlight";
 import { isTauriRuntime } from "@/lib/api";
 import { markdownApi } from "@/lib/markdownApi";
+import { useAppStore } from "@/store/useAppStore";
 import { useMarkdownStore, type MdTabState } from "@/store/useMarkdownStore";
 import { sanitizeInlineColorStyle } from "../preview/markdownRenderer";
 import {
@@ -75,21 +76,72 @@ export interface CodeMirrorEditorProps {
   onOpenTablePicker?: () => void;
 }
 
-const markdownHighlightStyle = HighlightStyle.define([
-  { tag: tags.heading1, fontSize: "1.45em", fontWeight: "700" },
-  { tag: tags.heading2, fontSize: "1.25em", fontWeight: "700" },
-  { tag: tags.heading3, fontSize: "1.1em", fontWeight: "600" },
-  { tag: tags.strong, fontWeight: "700" },
-  { tag: tags.emphasis, fontStyle: "italic" },
-  { tag: tags.strikethrough, textDecoration: "line-through" },
+const highlightCompartment = new Compartment();
+
+const markdownDarkHighlightStyle = HighlightStyle.define([
+  { tag: tags.heading1, color: "#60a5fa", fontSize: "1.45em", fontWeight: "700" },
+  { tag: tags.heading2, color: "#38bdf8", fontSize: "1.25em", fontWeight: "700" },
+  { tag: tags.heading3, color: "#a78bfa", fontSize: "1.12em", fontWeight: "600" },
+  { tag: [tags.heading4, tags.heading5, tags.heading6], color: "#c084fc", fontWeight: "600" },
+  { tag: tags.strong, color: "#fbbf24", fontWeight: "700" },
+  { tag: tags.emphasis, color: "#f472b6", fontStyle: "italic" },
+  { tag: tags.strikethrough, color: "#94a3b8", textDecoration: "line-through" },
+  { tag: tags.processingInstruction, color: "#818cf8" },
+  { tag: tags.contentSeparator, color: "#64748b", fontWeight: "700" },
+  { tag: tags.list, color: "#fb923c", fontWeight: "600" },
+  { tag: tags.quote, color: "#94a3b8", fontStyle: "italic" },
+  { tag: tags.link, color: "#38bdf8", textDecoration: "underline" },
+  { tag: tags.url, color: "#7dd3fc" },
+  {
+    tag: tags.monospace,
+    color: "#34d399",
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+  },
+  // Code block syntax highlighting (Dark)
+  { tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword], color: "#c084fc" },
+  { tag: [tags.string, tags.special(tags.string)], color: "#4ade80" },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "#fb923c" },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "#60a5fa" },
+  { tag: [tags.typeName, tags.className, tags.namespace], color: "#facc15" },
+  { tag: [tags.propertyName, tags.attributeName], color: "#38bdf8" },
+  { tag: [tags.tagName], color: "#f87171" },
+  { tag: [tags.attributeValue], color: "#4ade80" },
+  { tag: [tags.operator, tags.punctuation], color: "#94a3b8" },
+  { tag: tags.comment, color: "#64748b", fontStyle: "italic" },
+  { tag: tags.meta, color: "#818cf8" },
+]);
+
+const markdownLightHighlightStyle = HighlightStyle.define([
+  { tag: tags.heading1, color: "#1d4ed8", fontSize: "1.45em", fontWeight: "700" },
+  { tag: tags.heading2, color: "#0369a1", fontSize: "1.25em", fontWeight: "700" },
+  { tag: tags.heading3, color: "#6d28d9", fontSize: "1.12em", fontWeight: "600" },
+  { tag: [tags.heading4, tags.heading5, tags.heading6], color: "#7e22ce", fontWeight: "600" },
+  { tag: tags.strong, color: "#b45309", fontWeight: "700" },
+  { tag: tags.emphasis, color: "#be185d", fontStyle: "italic" },
+  { tag: tags.strikethrough, color: "#64748b", textDecoration: "line-through" },
+  { tag: tags.processingInstruction, color: "#6366f1" },
+  { tag: tags.contentSeparator, color: "#94a3b8", fontWeight: "700" },
+  { tag: tags.list, color: "#c2410c", fontWeight: "600" },
+  { tag: tags.quote, color: "#475569", fontStyle: "italic" },
   { tag: tags.link, color: "#2563eb", textDecoration: "underline" },
   { tag: tags.url, color: "#0284c7" },
-  { tag: tags.monospace, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" },
-  { tag: tags.keyword, color: "#9333ea" },
-  { tag: tags.string, color: "#16a34a" },
+  {
+    tag: tags.monospace,
+    color: "#047857",
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+  },
+  // Code block syntax highlighting (Light)
+  { tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword], color: "#7c3aed" },
+  { tag: [tags.string, tags.special(tags.string)], color: "#15803d" },
+  { tag: [tags.number, tags.bool, tags.null, tags.atom], color: "#c2410c" },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], color: "#1d4ed8" },
+  { tag: [tags.typeName, tags.className, tags.namespace], color: "#a16207" },
+  { tag: [tags.propertyName, tags.attributeName], color: "#0369a1" },
+  { tag: [tags.tagName], color: "#dc2626" },
+  { tag: [tags.attributeValue], color: "#15803d" },
+  { tag: [tags.operator, tags.punctuation], color: "#475569" },
   { tag: tags.comment, color: "#64748b", fontStyle: "italic" },
-  { tag: tags.number, color: "#d97706" },
-  { tag: tags.quote, color: "#64748b", fontStyle: "italic" },
+  { tag: tags.meta, color: "#6366f1" },
 ]);
 
 const northpadEditorTheme = EditorView.theme({
@@ -194,6 +246,12 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
   ) {
     const hostRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
+    const appTheme = useAppStore((s) => s.theme);
+    const isDark =
+      appTheme === "dark" ||
+      (appTheme === "system" &&
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches);
     const callbacksRef = useRef({
       onContentChange,
       onCursorChange,
@@ -276,7 +334,9 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
           highlightSelectionMatches(),
           EditorView.lineWrapping,
           markdown({ base: markdownLanguage, codeLanguages: languages }),
-          syntaxHighlighting(markdownHighlightStyle),
+          highlightCompartment.of(
+            syntaxHighlighting(isDark ? markdownDarkHighlightStyle : markdownLightHighlightStyle),
+          ),
           northpadEditorTheme,
           inlineColorPlugin,
           createSnippetExtension({
@@ -395,6 +455,17 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [tab.id]);
+
+    // Cập nhật bảng màu highlight ngay khi đổi Light / Dark theme
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch({
+        effects: highlightCompartment.reconfigure(
+          syntaxHighlighting(isDark ? markdownDarkHighlightStyle : markdownLightHighlightStyle),
+        ),
+      });
+    }, [isDark]);
 
     // Đồng bộ nếu nội dung nạp bất đồng bộ từ đĩa sau khi tab mở
     useEffect(() => {
