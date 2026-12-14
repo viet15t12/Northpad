@@ -1,50 +1,444 @@
-// Cây thư mục thực nhiều Repo + Git badges + bộ lọc file (Loại 2 — triển khai đầy đủ ở P3).
+// Dự án & Git (Loại 2 — P3):
+// Gắn nhiều thư mục / repo, cây thư mục thực lazy-load lọc mặc định (.md/.mdx/.txt + ảnh + SVG),
+// toggle "Hiện tất cả tệp", CRUD file/folder trên đĩa, sao chép đường dẫn tương đối, kéo ảnh vào editor.
 
 import { useState } from "react";
-import { ChevronDown, ChevronRight, FolderGit2, Plus } from "lucide-react";
+import { open } from "@tauri-apps/plugin-dialog";
+import {
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Eye,
+  EyeOff,
+  FilePlus2,
+  FileText,
+  Folder,
+  FolderGit2,
+  FolderOpen,
+  FolderPlus,
+  Image as ImageIcon,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { isTauriRuntime } from "@/lib/api";
+import type { MdRepo, MdRepoEntry } from "@/lib/markdownApi";
 import { useMarkdownStore } from "@/store/useMarkdownStore";
 
 export function RepoTree() {
-  const { repos } = useMarkdownStore();
-  const [expanded, setExpanded] = useState(true);
+  const {
+    repos,
+    repoTreeCache,
+    tabs,
+    activeTabId,
+    addRepo,
+    removeRepo,
+    toggleRepoShowAll,
+    toggleRepoExpanded,
+    loadRepoDir,
+    createRepoFile,
+    createRepoDir,
+    renameRepoEntry,
+    deleteRepoEntry,
+    openRepoFile,
+  } = useMarkdownStore();
+
+  const [sectionOpen, setSectionOpen] = useState(true);
+  const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
+  const [creating, setCreating] = useState<{
+    repoId: string;
+    parentRel: string;
+    kind: "file" | "dir";
+    value: string;
+  } | null>(null);
+  const [renaming, setRenaming] = useState<{
+    repoId: string;
+    relPath: string;
+    value: string;
+  } | null>(null);
+
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+
+  const handleAddRepo = async () => {
+    if (!isTauriRuntime()) return;
+    const selected = await open({ directory: true, multiple: false });
+    if (typeof selected === "string") {
+      await addRepo(selected);
+    }
+  };
+
+  const toggleDir = async (repoId: string, relPath: string) => {
+    const key = `${repoId}:${relPath}`;
+    const next = !expandedDirs[key];
+    setExpandedDirs((m) => ({ ...m, [key]: next }));
+    if (next && !repoTreeCache[key]) {
+      await loadRepoDir(repoId, relPath);
+    }
+  };
+
+  const submitCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!creating) return;
+    const name = creating.value.trim();
+    if (name) {
+      const rel = creating.parentRel ? `${creating.parentRel}/${name}` : name;
+      if (creating.kind === "file") {
+        await createRepoFile(creating.repoId, rel);
+      } else {
+        await createRepoDir(creating.repoId, rel);
+      }
+    }
+    setCreating(null);
+  };
+
+  const submitRename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renaming) return;
+    const nextName = renaming.value.trim();
+    if (nextName) {
+      const parent = renaming.relPath.includes("/")
+        ? renaming.relPath.slice(0, renaming.relPath.lastIndexOf("/"))
+        : "";
+      const newRel = parent ? `${parent}/${nextName}` : nextName;
+      if (newRel !== renaming.relPath) {
+        await renameRepoEntry(renaming.repoId, renaming.relPath, newRel);
+      }
+    }
+    setRenaming(null);
+  };
+
+  const renderEntries = (repo: MdRepo, relDir: string, depth: number) => {
+    const key = `${repo.id}:${relDir}`;
+    const entries: MdRepoEntry[] | undefined = repoTreeCache[key];
+
+    return (
+      <div>
+        {creating && creating.repoId === repo.id && creating.parentRel === relDir && (
+          <form
+            onSubmit={submitCreate}
+            style={{ paddingLeft: `${depth * 12 + 12}px` }}
+            className="my-1 pr-2"
+          >
+            <input
+              autoFocus
+              value={creating.value}
+              onChange={(e) => setCreating({ ...creating, value: e.target.value })}
+              onBlur={() => setCreating(null)}
+              placeholder={creating.kind === "file" ? "ten-file.md" : "ten-thu-muc"}
+              className="h-6 w-full rounded border bg-background px-1.5 text-xs"
+            />
+          </form>
+        )}
+
+        {entries === undefined ? (
+          <div
+            style={{ paddingLeft: `${depth * 12 + 16}px` }}
+            className="py-1 text-[11px] italic text-muted-foreground"
+          >
+            Đang tải…
+          </div>
+        ) : entries.length === 0 ? (
+          <div
+            style={{ paddingLeft: `${depth * 12 + 16}px` }}
+            className="py-1 text-[11px] italic text-muted-foreground"
+          >
+            Trống
+          </div>
+        ) : (
+          entries.map((entry) => {
+            const dirKey = `${repo.id}:${entry.relPath}`;
+            const isOpen = Boolean(expandedDirs[dirKey]);
+            const isActiveFile =
+              activeTab?.sourceKind === "repo" &&
+              activeTab.repoId === repo.id &&
+              activeTab.relPath === entry.relPath;
+            const isRenaming =
+              renaming?.repoId === repo.id && renaming.relPath === entry.relPath;
+
+            return (
+              <div key={entry.relPath}>
+                <div
+                  draggable={entry.isImage}
+                  onDragStart={(e) => {
+                    if (entry.isImage) {
+                      e.dataTransfer.setData("text/plain", `![](${entry.relPath})`);
+                    }
+                  }}
+                  style={{ paddingLeft: `${depth * 12 + 6}px` }}
+                  className={`group flex items-center gap-1 rounded py-1 pr-1 text-xs transition-colors ${
+                    isActiveFile
+                      ? "bg-secondary font-medium text-foreground"
+                      : "text-foreground/90 hover:bg-muted"
+                  }`}
+                >
+                  {isRenaming ? (
+                    <form onSubmit={submitRename} className="flex-1">
+                      <input
+                        autoFocus
+                        value={renaming.value}
+                        onChange={(e) => setRenaming({ ...renaming, value: e.target.value })}
+                        onBlur={() => setRenaming(null)}
+                        className="h-5 w-full rounded border bg-background px-1 text-xs"
+                      />
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (entry.isDir) {
+                          void toggleDir(repo.id, entry.relPath);
+                        } else {
+                          void openRepoFile(repo.id, entry.relPath);
+                        }
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                      title={entry.relPath}
+                    >
+                      {entry.isDir ? (
+                        <>
+                          {isOpen ? (
+                            <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" />
+                          ) : (
+                            <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+                          )}
+                          {isOpen ? (
+                            <FolderOpen className="h-3.5 w-3.5 shrink-0 text-sky-500/80" />
+                          ) : (
+                            <Folder className="h-3.5 w-3.5 shrink-0 text-sky-500/80" />
+                          )}
+                        </>
+                      ) : entry.isImage ? (
+                        <ImageIcon className="ml-4 h-3.5 w-3.5 shrink-0 text-emerald-500/80" />
+                      ) : (
+                        <FileText className="ml-4 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                      )}
+                      <span className="truncate">{entry.name}</span>
+                    </button>
+                  )}
+
+                  {!isRenaming && (
+                    <div className="hidden items-center gap-0.5 group-hover:flex">
+                      {entry.isDir && (
+                        <>
+                          <button
+                            type="button"
+                            title="Tạo file mới trong thư mục này"
+                            onClick={() => {
+                              setExpandedDirs((m) => ({ ...m, [dirKey]: true }));
+                              setCreating({
+                                repoId: repo.id,
+                                parentRel: entry.relPath,
+                                kind: "file",
+                                value: "",
+                              });
+                            }}
+                            className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                          >
+                            <FilePlus2 className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            title="Tạo thư mục con"
+                            onClick={() => {
+                              setExpandedDirs((m) => ({ ...m, [dirKey]: true }));
+                              setCreating({
+                                repoId: repo.id,
+                                parentRel: entry.relPath,
+                                kind: "dir",
+                                value: "",
+                              });
+                            }}
+                            className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                          >
+                            <FolderPlus className="h-3 w-3" />
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        title="Sao chép đường dẫn tương đối"
+                        onClick={() => void navigator.clipboard.writeText(entry.relPath)}
+                        className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                      >
+                        <Copy className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Đổi tên"
+                        onClick={() =>
+                          setRenaming({
+                            repoId: repo.id,
+                            relPath: entry.relPath,
+                            value: entry.name,
+                          })
+                        }
+                        className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Xoá khỏi đĩa"
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              `Xoá vĩnh viễn "${entry.relPath}" khỏi ổ đĩa? Hành động này không thể hoàn tác.`,
+                            )
+                          ) {
+                            void deleteRepoEntry(repo.id, entry.relPath);
+                          }
+                        }}
+                        className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-destructive"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {entry.isDir && isOpen && renderEntries(repo, entry.relPath, depth + 1)}
+              </div>
+            );
+          })
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="p-2">
-      <div className="mb-1 flex items-center justify-between">
+      <div className="mb-1.5 flex items-center justify-between">
         <button
           type="button"
           className="flex items-center gap-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
-          onClick={() => setExpanded((v) => !v)}
+          onClick={() => setSectionOpen((v) => !v)}
         >
-          {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+          {sectionOpen ? (
+            <ChevronDown className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5" />
+          )}
           Dự án &amp; Git
         </button>
         <Button
           variant="ghost"
           size="icon"
           className="h-6 w-6"
-          title="Gắn thư mục / Git Repo (P3)"
-          disabled
+          title="Gắn thư mục dự án / Git Repo"
+          onClick={() => void handleAddRepo()}
         >
           <Plus className="h-3.5 w-3.5" />
         </Button>
       </div>
 
-      {expanded && (
-        <div className="space-y-0.5 pl-1 text-xs text-muted-foreground">
+      {sectionOpen && (
+        <div className="space-y-1.5">
           {repos.length === 0 ? (
-            <p className="px-2 py-2 text-[11px] italic">
-              Chưa gắn thư mục dự án / Git repo nào.
-            </p>
+            <button
+              type="button"
+              onClick={() => void handleAddRepo()}
+              className="w-full rounded px-2 py-2 text-left text-[11px] italic text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              Chưa gắn thư mục dự án nào. Bấm để gắn thư mục / Git repo…
+            </button>
           ) : (
             repos.map((repo) => (
-              <div
-                key={repo.id}
-                className="flex items-center gap-1.5 rounded px-2 py-1 text-foreground/90 hover:bg-muted"
-              >
-                <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                <span className="truncate">{repo.name}</span>
+              <div key={repo.id} className="rounded border bg-background/40">
+                <div className="group flex items-center gap-1 px-1.5 py-1 text-xs font-medium">
+                  <button
+                    type="button"
+                    onClick={() => void toggleRepoExpanded(repo.id)}
+                    className="flex min-w-0 flex-1 items-center gap-1 text-left"
+                    title={repo.rootPath}
+                  >
+                    {repo.expanded ? (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    )}
+                    <FolderGit2
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        repo.isGit ? "text-orange-500" : "text-muted-foreground"
+                      }`}
+                    />
+                    <span className="truncate">{repo.name}</span>
+                    {repo.isGit && (
+                      <span className="rounded bg-orange-500/15 px-1 text-[9px] text-orange-600 dark:text-orange-400">
+                        Git
+                      </span>
+                    )}
+                  </button>
+
+                  <div className="hidden items-center gap-0.5 group-hover:flex">
+                    <button
+                      type="button"
+                      title="Tạo file mới"
+                      onClick={() => {
+                        if (!repo.expanded) void toggleRepoExpanded(repo.id);
+                        setCreating({ repoId: repo.id, parentRel: "", kind: "file", value: "" });
+                      }}
+                      className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <FilePlus2 className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Tạo thư mục mới"
+                      onClick={() => {
+                        if (!repo.expanded) void toggleRepoExpanded(repo.id);
+                        setCreating({ repoId: repo.id, parentRel: "", kind: "dir", value: "" });
+                      }}
+                      className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <FolderPlus className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      title={
+                        repo.showAllFiles
+                          ? "Đang hiện tất cả tệp (bấm để chỉ hiện .md + ảnh)"
+                          : "Hiện tất cả tệp (JSON, YAML, code…)"
+                      }
+                      onClick={() => void toggleRepoShowAll(repo.id)}
+                      className={`rounded p-0.5 hover:bg-muted ${
+                        repo.showAllFiles ? "text-primary" : "text-muted-foreground"
+                      }`}
+                    >
+                      {repo.showAllFiles ? (
+                        <Eye className="h-3 w-3" />
+                      ) : (
+                        <EyeOff className="h-3 w-3" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      title="Làm mới cây thư mục"
+                      onClick={() => void loadRepoDir(repo.id, "")}
+                      className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Gỡ dự án khỏi danh sách (không xoá file trên đĩa)"
+                      onClick={() => {
+                        if (window.confirm(`Gỡ "${repo.name}" khỏi danh sách Dự án & Git?`)) {
+                          void removeRepo(repo.id);
+                        }
+                      }}
+                      className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-destructive"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+
+                {repo.expanded && (
+                  <div className="border-t py-1">{renderEntries(repo, "", 0)}</div>
+                )}
               </div>
             ))
           )}
@@ -53,4 +447,3 @@ export function RepoTree() {
     </div>
   );
 }
-

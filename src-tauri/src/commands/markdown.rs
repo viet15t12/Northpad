@@ -5,11 +5,14 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::markdown::{
     now_ms,
-    repo::resolve_within_root,
+    repo::{
+        detect_git_repo, list_dir_entries, read_image_info, resolve_new_within_root,
+        resolve_within_root, search_in_repo, MdImageInfo, MdRepoEntry, MdRepoSearchHit,
+    },
     vault::{save_image_bytes, write_atomic},
     MarkdownState,
 };
@@ -1172,4 +1175,299 @@ pub fn md_save_pasted_image(
         }
         _ => Err(format!("Loại nguồn không hợp lệ: {source_kind}")),
     }
+}
+
+// ============================================================================
+// P3: Kho Loại 2 (Multi-Repo, cây thư mục thực lazy-load, CRUD FS, ảnh, search, watcher)
+// ============================================================================
+
+fn get_repo_root(state: &MarkdownState, repo_id: &str) -> Result<PathBuf, String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    let root: String = db
+        .query_row(
+            "SELECT root_path FROM md_repos WHERE id = ?1 AND deleted_at IS NULL",
+            [repo_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| format!("Không tìm thấy repo: {e}"))?;
+    Ok(PathBuf::from(root))
+}
+
+#[tauri::command]
+pub fn md_start_repo_watchers(
+    app: AppHandle,
+    state: State<'_, MarkdownState>,
+) -> Result<(), String> {
+    let repos: Vec<(String, String)> = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let mut stmt = db
+            .prepare("SELECT id, root_path FROM md_repos WHERE deleted_at IS NULL")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        rows
+    };
+
+    let mut watchers = state.watchers.lock().map_err(|e| e.to_string())?;
+    for (id, root_path) in repos {
+        watchers.watch_repo(app.clone(), id, PathBuf::from(root_path));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn md_add_repo(
+    app: AppHandle,
+    state: State<'_, MarkdownState>,
+    root_path: String,
+    name: Option<String>,
+) -> Result<MdRepo, String> {
+    let canonical = Path::new(&root_path)
+        .canonicalize()
+        .map_err(|e| format!("Thư mục không hợp lệ: {e}"))?;
+    if !canonical.is_dir() {
+        return Err("Đường dẫn phải là một thư mục".to_string());
+    }
+    let root_str = canonical.to_string_lossy().to_string();
+    let display_name = name
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| {
+            canonical
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Repo")
+                .to_string()
+        });
+    let is_git = detect_git_repo(&canonical);
+    let now = now_ms();
+    let id = uuid::Uuid::new_v4().to_string();
+
+    let repo = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        // Nếu đã gắn sẵn đường dẫn này -> trả về bản ghi hiện có
+        if let Ok(existing) = db.query_row(
+            "SELECT id, name, root_path, is_git, sort, expanded, show_all_files,
+                    added_at, last_opened_at, updated_at
+             FROM md_repos WHERE root_path = ?1 AND deleted_at IS NULL",
+            [&root_str],
+            |row| {
+                Ok(MdRepo {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    root_path: row.get(2)?,
+                    is_git: row.get::<_, i64>(3)? != 0,
+                    sort: row.get(4)?,
+                    expanded: row.get::<_, i64>(5)? != 0,
+                    show_all_files: row.get::<_, i64>(6)? != 0,
+                    added_at: row.get(7)?,
+                    last_opened_at: row.get(8)?,
+                    updated_at: row.get(9)?,
+                })
+            },
+        ) {
+            return Ok(existing);
+        }
+
+        db.execute(
+            "INSERT INTO md_repos (
+                id, name, root_path, is_git, sort, expanded, show_all_files,
+                added_at, last_opened_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, 0, 1, 0, ?5, ?5, ?5)",
+            params![id, display_name, root_str, if is_git { 1 } else { 0 }, now],
+        )
+        .map_err(|e| e.to_string())?;
+
+        MdRepo {
+            id: id.clone(),
+            name: display_name,
+            root_path: root_str,
+            is_git,
+            sort: 0,
+            expanded: true,
+            show_all_files: false,
+            added_at: now,
+            last_opened_at: Some(now),
+            updated_at: now,
+        }
+    };
+
+    if let Ok(mut watchers) = state.watchers.lock() {
+        watchers.watch_repo(app, repo.id.clone(), canonical);
+    }
+
+    Ok(repo)
+}
+
+#[tauri::command]
+pub fn md_remove_repo(state: State<'_, MarkdownState>, id: String) -> Result<(), String> {
+    if let Ok(mut watchers) = state.watchers.lock() {
+        watchers.unwatch_repo(&id);
+    }
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.execute("DELETE FROM md_open_tabs WHERE repo_id = ?1", [&id])
+        .map_err(|e| e.to_string())?;
+    db.execute("DELETE FROM md_repos WHERE id = ?1", [&id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn md_set_repo_show_all(
+    state: State<'_, MarkdownState>,
+    id: String,
+    show_all_files: bool,
+) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.execute(
+        "UPDATE md_repos SET show_all_files = ?1, updated_at = ?2 WHERE id = ?3",
+        params![if show_all_files { 1 } else { 0 }, now_ms(), id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn md_set_repo_expanded(
+    state: State<'_, MarkdownState>,
+    id: String,
+    expanded: bool,
+) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.execute(
+        "UPDATE md_repos SET expanded = ?1, updated_at = ?2 WHERE id = ?3",
+        params![if expanded { 1 } else { 0 }, now_ms(), id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn md_list_repo_tree(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    rel_dir: String,
+    show_all_files: bool,
+) -> Result<Vec<MdRepoEntry>, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    list_dir_entries(&root, &rel_dir, show_all_files)
+}
+
+#[tauri::command]
+pub fn md_repo_create_file(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    rel_path: String,
+    initial_content: Option<String>,
+) -> Result<String, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    let target = resolve_new_within_root(&root, &rel_path)?;
+    if target.exists() {
+        return Err("File đã tồn tại".to_string());
+    }
+    let content = initial_content.unwrap_or_default();
+    write_atomic(&target, content.as_bytes())?;
+    Ok(rel_path.trim_start_matches('/').to_string())
+}
+
+#[tauri::command]
+pub fn md_repo_create_dir(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    rel_path: String,
+) -> Result<String, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    let target = resolve_new_within_root(&root, &rel_path)?;
+    if target.exists() {
+        return Err("Thư mục đã tồn tại".to_string());
+    }
+    fs::create_dir_all(&target).map_err(|e| format!("Không tạo được thư mục: {e}"))?;
+    Ok(rel_path.trim_start_matches('/').to_string())
+}
+
+#[tauri::command]
+pub fn md_repo_rename_entry(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    old_rel_path: String,
+    new_rel_path: String,
+) -> Result<String, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    let src = resolve_within_root(&root, &old_rel_path)?;
+    let dst = resolve_new_within_root(&root, &new_rel_path)?;
+    if dst.exists() {
+        return Err("Đường dẫn đích đã tồn tại".to_string());
+    }
+    fs::rename(&src, &dst).map_err(|e| format!("Không đổi tên được: {e}"))?;
+
+    let clean_old = old_rel_path.trim_start_matches('/').to_string();
+    let clean_new = new_rel_path.trim_start_matches('/').to_string();
+    if let Ok(db) = state.db.lock() {
+        let now = now_ms();
+        let _ = db.execute(
+            "UPDATE md_file_prefs SET rel_path = ?1, updated_at = ?2
+             WHERE repo_id = ?3 AND rel_path = ?4",
+            params![clean_new, now, repo_id, clean_old],
+        );
+        let _ = db.execute(
+            "UPDATE md_open_tabs SET rel_path = ?1, updated_at = ?2
+             WHERE repo_id = ?3 AND rel_path = ?4",
+            params![clean_new, now, repo_id, clean_old],
+        );
+    }
+    Ok(clean_new)
+}
+
+#[tauri::command]
+pub fn md_repo_delete_entry(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    rel_path: String,
+) -> Result<(), String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    let target = resolve_within_root(&root, &rel_path)?;
+    if target == root.canonicalize().unwrap_or(root) {
+        return Err("Không thể xoá thư mục gốc của repo".to_string());
+    }
+    if target.is_dir() {
+        fs::remove_dir_all(&target).map_err(|e| format!("Không xoá được thư mục: {e}"))?;
+    } else {
+        fs::remove_file(&target).map_err(|e| format!("Không xoá được file: {e}"))?;
+    }
+    if let Ok(db) = state.db.lock() {
+        let clean = rel_path.trim_start_matches('/');
+        let _ = db.execute(
+            "DELETE FROM md_file_prefs WHERE repo_id = ?1 AND rel_path = ?2",
+            params![repo_id, clean],
+        );
+        let _ = db.execute(
+            "DELETE FROM md_open_tabs WHERE repo_id = ?1 AND rel_path = ?2",
+            params![repo_id, clean],
+        );
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn md_search_in_repo(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    query: String,
+    case_sensitive: bool,
+) -> Result<Vec<MdRepoSearchHit>, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    search_in_repo(&repo_id, &root, &query, case_sensitive, 200)
+}
+
+#[tauri::command]
+pub fn md_image_info(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    rel_path: String,
+) -> Result<MdImageInfo, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    let target = resolve_within_root(&root, &rel_path)?;
+    read_image_info(&target)
 }

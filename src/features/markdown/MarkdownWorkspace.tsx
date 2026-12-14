@@ -3,8 +3,10 @@
 // + Outline TOC + Auto-save theo từng file + Màu chữ/nền + Lưới bảng & TableToolbar + MathEditorPopup + Snippets.
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
+  AlertTriangle,
   FileCode2,
   FilePlus2,
   Files,
@@ -18,6 +20,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isTauriRuntime } from "@/lib/api";
+import type { MdRepoFsEvent } from "@/lib/markdownApi";
 import { useMarkdownStore } from "@/store/useMarkdownStore";
 import { createAutosaveScheduler } from "./editor/autosave";
 import { CodeMirrorEditor, type MarkdownEditorHandle } from "./editor/CodeMirrorEditor";
@@ -38,6 +41,7 @@ export default function MarkdownWorkspace() {
   const {
     tabs,
     activeTabId,
+    pendingJumpLine,
     sidebarTab,
     sidebarOpen,
     outlineOpen,
@@ -54,6 +58,9 @@ export default function MarkdownWorkspace() {
     updateTabCursor,
     saveTab,
     toggleTabAutosave,
+    reloadTabFromDisk,
+    dismissTabConflict,
+    consumePendingJumpLine,
     clearError,
   } = useMarkdownStore();
 
@@ -108,6 +115,31 @@ export default function MarkdownWorkspace() {
     };
   }, []);
 
+  // Lắng nghe File Watcher (`notify`) từ Rust để cập nhật cây Repo & phát hiện xung đột sửa ngoài
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | undefined;
+    void listen<MdRepoFsEvent>("md-repo-fs-change", (ev) => {
+      void useMarkdownStore
+        .getState()
+        .handleRepoFsChange(ev.payload.repoId, ev.payload.relPaths);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  // Nhảy tới dòng cụ thể khi bấm kết quả trong RepoSearchPanel
+  useEffect(() => {
+    if (pendingJumpLine === null || !activeTabId) return;
+    const ln = consumePendingJumpLine();
+    if (ln !== null) {
+      setTimeout(() => editorRef.current?.jumpToLine(ln), 40);
+    }
+  }, [pendingJumpLine, activeTabId, consumePendingJumpLine]);
+
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
 
   // Auto-save debounce 1500 ms cho tab đang bật autosave (tạm dừng nếu có xung đột ngoài)
@@ -140,6 +172,11 @@ export default function MarkdownWorkspace() {
       if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
         void createStandaloneDoc();
+        return;
+      }
+      if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setSidebarTab("search");
         return;
       }
       if (!activeTab) return;
@@ -310,6 +347,41 @@ export default function MarkdownWorkspace() {
             <button type="button" className="underline" onClick={clearError}>
               Đóng
             </button>
+          </div>
+        )}
+
+        {activeTab?.hasConflict && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-700 dark:text-amber-300">
+            <span className="inline-flex items-center gap-1.5">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              File trên đĩa đã thay đổi từ bên ngoài (Auto-save đang tạm dừng).
+            </span>
+            <div className="flex items-center gap-1.5">
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-[11px]"
+                onClick={() => void reloadTabFromDisk(activeTab.id)}
+              >
+                Tải lại từ đĩa
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-[11px]"
+                onClick={() => void saveTab(activeTab.id, true)}
+              >
+                Giữ bản đang soạn (Ghi đè)
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-6 px-2 text-[11px]"
+                onClick={() => dismissTabConflict(activeTab.id)}
+              >
+                Bỏ qua
+              </Button>
+            </div>
           </div>
         )}
 

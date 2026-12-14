@@ -27,6 +27,7 @@ pub struct MarkdownState {
     pub db: Mutex<Connection>,
     pub vault_dir: PathBuf,
     pub assets_dir: PathBuf,
+    pub watchers: Mutex<watcher::RepoWatcherManager>,
 }
 
 impl MarkdownState {
@@ -53,6 +54,7 @@ impl MarkdownState {
             db: Mutex::new(conn),
             vault_dir,
             assets_dir,
+            watchers: Mutex::new(watcher::RepoWatcherManager::default()),
         })
     }
 }

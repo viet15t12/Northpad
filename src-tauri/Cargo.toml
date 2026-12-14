@@ -24,5 +24,6 @@ sha2 = "0.10"
 lopdf = "0.39"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 roxmltree = "0.20"
+notify = "6"
 checklist-core = { path = "../crates/checklist-core" }
 

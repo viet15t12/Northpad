@@ -128,6 +128,33 @@ export interface MdGitRepoInfo {
   files: MdGitFileStatus[];
 }
 
+export interface MdRepoEntry {
+  name: string;
+  relPath: string;
+  isDir: boolean;
+  isImage: boolean;
+  size: number;
+}
+
+export interface MdRepoSearchHit {
+  repoId: string;
+  relPath: string;
+  lineNumber: number;
+  lineText: string;
+}
+
+export interface MdImageInfo {
+  sizeBytes: number;
+  width: number | null;
+  height: number | null;
+  ext: string;
+}
+
+export interface MdRepoFsEvent {
+  repoId: string;
+  relPaths: string[];
+}
+
 export function buildMdAssetUrl(scopeId: string, relPath: string): string {
   const cleaned = relPath.replace(/^\.\//, "").replace(/^\/+/, "");
   return convertFileSrc(`asset/${scopeId}/${cleaned}`, "esach-md");
@@ -183,6 +210,32 @@ export const markdownApi = {
       bytes: args.bytes,
       ext: args.ext,
     }),
+  startRepoWatchers: () => invoke<void>("md_start_repo_watchers"),
+  addRepo: (rootPath: string, name?: string) =>
+    invoke<MdRepo>("md_add_repo", { rootPath, name: name ?? null }),
+  removeRepo: (id: string) => invoke<void>("md_remove_repo", { id }),
+  setRepoShowAll: (id: string, showAllFiles: boolean) =>
+    invoke<void>("md_set_repo_show_all", { id, showAllFiles }),
+  setRepoExpanded: (id: string, expanded: boolean) =>
+    invoke<void>("md_set_repo_expanded", { id, expanded }),
+  listRepoTree: (repoId: string, relDir: string, showAllFiles: boolean) =>
+    invoke<MdRepoEntry[]>("md_list_repo_tree", { repoId, relDir, showAllFiles }),
+  repoCreateFile: (repoId: string, relPath: string, initialContent?: string) =>
+    invoke<string>("md_repo_create_file", {
+      repoId,
+      relPath,
+      initialContent: initialContent ?? null,
+    }),
+  repoCreateDir: (repoId: string, relPath: string) =>
+    invoke<string>("md_repo_create_dir", { repoId, relPath }),
+  repoRenameEntry: (repoId: string, oldRelPath: string, newRelPath: string) =>
+    invoke<string>("md_repo_rename_entry", { repoId, oldRelPath, newRelPath }),
+  repoDeleteEntry: (repoId: string, relPath: string) =>
+    invoke<void>("md_repo_delete_entry", { repoId, relPath }),
+  searchInRepo: (repoId: string, query: string, caseSensitive = false) =>
+    invoke<MdRepoSearchHit[]>("md_search_in_repo", { repoId, query, caseSensitive }),
+  imageInfo: (repoId: string, relPath: string) =>
+    invoke<MdImageInfo>("md_image_info", { repoId, relPath }),
   readFile: (args: {
     sourceKind: MdSourceKind;
     docId?: string | null;

@@ -9,6 +9,7 @@ import {
   type MdGitRepoInfo,
   type MdOpenTab,
   type MdRepo,
+  type MdRepoEntry,
   type MdSnippet,
   type MdStorageMode,
   type MdUpsertSnippetInput,
@@ -96,6 +97,8 @@ interface MarkdownStoreState {
   folders: MdFolder[];
   documents: MdDocument[];
   repos: MdRepo[];
+  repoTreeCache: Record<string, MdRepoEntry[]>;
+  pendingJumpLine: number | null;
   tabs: MdTabState[];
   activeTabId: string | null;
   sidebarTab: MdSidebarTab;
@@ -135,6 +138,21 @@ interface MarkdownStoreState {
   deleteStandaloneDoc: (id: string) => Promise<void>;
   relinkStandaloneDoc: (id: string, newPath: string) => Promise<void>;
   openStandaloneDoc: (docId: string) => Promise<void>;
+
+  addRepo: (rootPath: string) => Promise<MdRepo | null>;
+  removeRepo: (id: string) => Promise<void>;
+  toggleRepoShowAll: (id: string) => Promise<void>;
+  toggleRepoExpanded: (id: string) => Promise<void>;
+  loadRepoDir: (repoId: string, relDir: string) => Promise<MdRepoEntry[]>;
+  createRepoFile: (repoId: string, relPath: string) => Promise<void>;
+  createRepoDir: (repoId: string, relPath: string) => Promise<void>;
+  renameRepoEntry: (repoId: string, oldRelPath: string, newRelPath: string) => Promise<void>;
+  deleteRepoEntry: (repoId: string, relPath: string) => Promise<void>;
+  openRepoFile: (repoId: string, relPath: string, jumpLine?: number | null) => Promise<void>;
+  consumePendingJumpLine: () => number | null;
+  reloadTabFromDisk: (tabId: string) => Promise<void>;
+  dismissTabConflict: (tabId: string) => void;
+  handleRepoFsChange: (repoId: string, relPaths: string[]) => Promise<void>;
   setActiveTab: (tabId: string | null) => void;
   closeTab: (tabId: string) => void;
   setTabViewMode: (tabId: string, viewMode: MdViewMode) => void;
@@ -193,6 +211,8 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
   folders: [],
   documents: [],
   repos: [],
+  repoTreeCache: {},
+  pendingJumpLine: null,
   tabs: [],
   activeTabId: null,
   sidebarTab: "files",
@@ -269,6 +289,14 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
         loading: false,
         initialized: true,
       });
+
+      // Khởi động File Watcher cho các repo đã gắn và nạp cấp gốc của các repo đang mở rộng
+      void markdownApi.startRepoWatchers().catch(() => {});
+      for (const repo of workspace.repos) {
+        if (repo.expanded) {
+          void get().loadRepoDir(repo.id, "");
+        }
+      }
 
       // Nạp nội dung tab đang active ngay sau khi khôi phục
       if (active) {
@@ -484,6 +512,335 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
       }));
     } catch (err) {
       set({ error: String(err) });
+    }
+  },
+
+  addRepo: async (rootPath) => {
+    if (!isTauriRuntime()) return null;
+    try {
+      const repo = await markdownApi.addRepo(rootPath);
+      set((s) => ({
+        repos: s.repos.some((r) => r.id === repo.id) ? s.repos : [...s.repos, repo],
+      }));
+      await get().loadRepoDir(repo.id, "");
+      return repo;
+    } catch (err) {
+      set({ error: String(err) });
+      return null;
+    }
+  },
+
+  removeRepo: async (id) => {
+    if (isTauriRuntime()) {
+      try {
+        await markdownApi.removeRepo(id);
+      } catch (err) {
+        set({ error: String(err) });
+        return;
+      }
+    }
+    set((s) => {
+      const nextTabs = s.tabs.filter((t) => t.repoId !== id);
+      const nextActive = nextTabs.some((t) => t.id === s.activeTabId)
+        ? s.activeTabId
+        : (nextTabs[0]?.id ?? null);
+      const nextCache: Record<string, MdRepoEntry[]> = {};
+      for (const [k, v] of Object.entries(s.repoTreeCache)) {
+        if (!k.startsWith(`${id}:`)) nextCache[k] = v;
+      }
+      return {
+        repos: s.repos.filter((r) => r.id !== id),
+        repoTreeCache: nextCache,
+        tabs: nextTabs,
+        activeTabId: nextActive,
+      };
+    });
+    void get().persistOpenTabs();
+  },
+
+  toggleRepoShowAll: async (id) => {
+    const repo = get().repos.find((r) => r.id === id);
+    if (!repo) return;
+    const next = !repo.showAllFiles;
+    set((s) => ({
+      repos: s.repos.map((r) => (r.id === id ? { ...r, showAllFiles: next } : r)),
+    }));
+    if (isTauriRuntime()) {
+      try {
+        await markdownApi.setRepoShowAll(id, next);
+      } catch (err) {
+        set({ error: String(err) });
+      }
+    }
+    // Nạp lại tất cả thư mục đang cached của repo này
+    const cachedKeys = Object.keys(get().repoTreeCache).filter((k) => k.startsWith(`${id}:`));
+    if (cachedKeys.length === 0) {
+      await get().loadRepoDir(id, "");
+    } else {
+      await Promise.all(
+        cachedKeys.map((k) => get().loadRepoDir(id, k.slice(id.length + 1))),
+      );
+    }
+  },
+
+  toggleRepoExpanded: async (id) => {
+    const repo = get().repos.find((r) => r.id === id);
+    if (!repo) return;
+    const next = !repo.expanded;
+    set((s) => ({
+      repos: s.repos.map((r) => (r.id === id ? { ...r, expanded: next } : r)),
+    }));
+    if (isTauriRuntime()) {
+      void markdownApi.setRepoExpanded(id, next).catch(() => {});
+    }
+    if (next && !get().repoTreeCache[`${id}:`]) {
+      await get().loadRepoDir(id, "");
+    }
+  },
+
+  loadRepoDir: async (repoId, relDir) => {
+    if (!isTauriRuntime()) return [];
+    const repo = get().repos.find((r) => r.id === repoId);
+    const showAll = repo?.showAllFiles ?? false;
+    try {
+      const entries = await markdownApi.listRepoTree(repoId, relDir, showAll);
+      set((s) => ({
+        repoTreeCache: { ...s.repoTreeCache, [`${repoId}:${relDir}`]: entries },
+      }));
+      return entries;
+    } catch (err) {
+      set({ error: String(err) });
+      return [];
+    }
+  },
+
+  createRepoFile: async (repoId, relPath) => {
+    if (!isTauriRuntime()) return;
+    try {
+      const createdRel = await markdownApi.repoCreateFile(repoId, relPath, "");
+      const parentDir = createdRel.includes("/")
+        ? createdRel.slice(0, createdRel.lastIndexOf("/"))
+        : "";
+      await get().loadRepoDir(repoId, parentDir);
+      await get().openRepoFile(repoId, createdRel);
+    } catch (err) {
+      set({ error: String(err) });
+    }
+  },
+
+  createRepoDir: async (repoId, relPath) => {
+    if (!isTauriRuntime()) return;
+    try {
+      const createdRel = await markdownApi.repoCreateDir(repoId, relPath);
+      const parentDir = createdRel.includes("/")
+        ? createdRel.slice(0, createdRel.lastIndexOf("/"))
+        : "";
+      await get().loadRepoDir(repoId, parentDir);
+    } catch (err) {
+      set({ error: String(err) });
+    }
+  },
+
+  renameRepoEntry: async (repoId, oldRelPath, newRelPath) => {
+    if (!isTauriRuntime()) return;
+    try {
+      const finalRel = await markdownApi.repoRenameEntry(repoId, oldRelPath, newRelPath);
+      const repo = get().repos.find((r) => r.id === repoId);
+      const fileName = finalRel.split("/").pop() ?? finalRel;
+      set((s) => ({
+        tabs: s.tabs.map((t) =>
+          t.sourceKind === "repo" && t.repoId === repoId && t.relPath === oldRelPath
+            ? {
+                ...t,
+                relPath: finalRel,
+                title: repo ? `${fileName} · ${repo.name}` : fileName,
+              }
+            : t,
+        ),
+      }));
+      const parentDir = oldRelPath.includes("/")
+        ? oldRelPath.slice(0, oldRelPath.lastIndexOf("/"))
+        : "";
+      await get().loadRepoDir(repoId, parentDir);
+    } catch (err) {
+      set({ error: String(err) });
+    }
+  },
+
+  deleteRepoEntry: async (repoId, relPath) => {
+    if (!isTauriRuntime()) return;
+    try {
+      await markdownApi.repoDeleteEntry(repoId, relPath);
+      const existingTab = get().tabs.find(
+        (t) => t.sourceKind === "repo" && t.repoId === repoId && t.relPath === relPath,
+      );
+      if (existingTab) {
+        get().closeTab(existingTab.id);
+      }
+      const parentDir = relPath.includes("/") ? relPath.slice(0, relPath.lastIndexOf("/")) : "";
+      await get().loadRepoDir(repoId, parentDir);
+    } catch (err) {
+      set({ error: String(err) });
+    }
+  },
+
+  openRepoFile: async (repoId, relPath, jumpLine = null) => {
+    const existing = get().tabs.find(
+      (t) => t.sourceKind === "repo" && t.repoId === repoId && t.relPath === relPath,
+    );
+    if (existing) {
+      if (jumpLine) set({ pendingJumpLine: jumpLine });
+      get().setActiveTab(existing.id);
+      return;
+    }
+
+    const repo = get().repos.find((r) => r.id === repoId);
+    const fileName = relPath.split("/").pop() ?? relPath;
+    const isImage = IMAGE_EXT_RE.test(relPath);
+
+    let content = "";
+    let mtimeMs = 0;
+    let autosave = false;
+
+    if (isTauriRuntime() && !isImage) {
+      try {
+        const [file, pref] = await Promise.all([
+          markdownApi.readFile({ sourceKind: "repo", repoId, relPath }),
+          markdownApi.getFilePref(repoId, relPath).catch(() => ({ autosave: false })),
+        ]);
+        content = file.content;
+        mtimeMs = file.mtimeMs;
+        autosave = pref.autosave;
+      } catch (err) {
+        set({ error: String(err) });
+        return;
+      }
+    }
+
+    const now = Date.now();
+    const tabId = crypto.randomUUID();
+    const newTab: MdTabState = {
+      id: tabId,
+      sourceKind: "repo",
+      docId: null,
+      repoId,
+      relPath,
+      viewMode: "split",
+      cursorLine: jumpLine ?? 1,
+      cursorCol: 1,
+      scrollTop: 0,
+      sort: get().tabs.length,
+      isActive: true,
+      updatedAt: now,
+      title: repo ? `${fileName} · ${repo.name}` : fileName,
+      isDirty: false,
+      autosave,
+      content,
+      mtimeMs,
+      hasConflict: false,
+      isImage,
+      loaded: true,
+    };
+
+    set((s) => ({
+      tabs: [...s.tabs, newTab],
+      activeTabId: tabId,
+      pendingJumpLine: jumpLine,
+    }));
+    void get().persistOpenTabs();
+  },
+
+  consumePendingJumpLine: () => {
+    const ln = get().pendingJumpLine;
+    if (ln !== null) set({ pendingJumpLine: null });
+    return ln;
+  },
+
+  reloadTabFromDisk: async (tabId) => {
+    const tab = get().tabs.find((t) => t.id === tabId);
+    if (!tab || tab.isImage || !isTauriRuntime()) return;
+    try {
+      const file = await markdownApi.readFile({
+        sourceKind: tab.sourceKind,
+        docId: tab.docId,
+        repoId: tab.repoId,
+        relPath: tab.relPath,
+      });
+      set((s) => ({
+        tabs: s.tabs.map((t) =>
+          t.id === tabId
+            ? {
+                ...t,
+                content: file.content,
+                mtimeMs: file.mtimeMs,
+                isDirty: false,
+                hasConflict: false,
+                loaded: true,
+              }
+            : t,
+        ),
+      }));
+    } catch (err) {
+      set({ error: String(err) });
+    }
+  },
+
+  dismissTabConflict: (tabId) => {
+    set((s) => ({
+      tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, hasConflict: false } : t)),
+    }));
+  },
+
+  handleRepoFsChange: async (repoId, relPaths) => {
+    // 1. Làm mới các thư mục cha đang cached trong cây Repo
+    const dirsToRefresh = new Set<string>();
+    const cache = get().repoTreeCache;
+    for (const rel of relPaths) {
+      const parent = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
+      if (`${repoId}:${parent}` in cache) {
+        dirsToRefresh.add(parent);
+      }
+      if (`${repoId}:` in cache) {
+        dirsToRefresh.add("");
+      }
+    }
+    await Promise.all(Array.from(dirsToRefresh).map((d) => get().loadRepoDir(repoId, d)));
+
+    // 2. Kiểm tra các tab đang mở thuộc repo này: nếu sạch -> tự nạp lại; nếu đang sửa -> báo xung đột
+    const affectedTabs = get().tabs.filter(
+      (t) =>
+        t.sourceKind === "repo" &&
+        t.repoId === repoId &&
+        !t.isImage &&
+        t.relPath &&
+        relPaths.includes(t.relPath),
+    );
+    for (const tab of affectedTabs) {
+      try {
+        const disk = await markdownApi.readFile({
+          sourceKind: "repo",
+          repoId,
+          relPath: tab.relPath,
+        });
+        if (disk.mtimeMs === tab.mtimeMs || disk.content === tab.content) {
+          continue;
+        }
+        if (tab.isDirty) {
+          set((s) => ({
+            tabs: s.tabs.map((t) => (t.id === tab.id ? { ...t, hasConflict: true } : t)),
+          }));
+        } else {
+          set((s) => ({
+            tabs: s.tabs.map((t) =>
+              t.id === tab.id
+                ? { ...t, content: disk.content, mtimeMs: disk.mtimeMs, hasConflict: false }
+                : t,
+            ),
+          }));
+        }
+      } catch {
+        // File có thể đã bị xoá ngoài OS
+      }
     }
   },
 
