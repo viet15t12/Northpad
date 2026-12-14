@@ -240,7 +240,7 @@ export default function App() {
               </Button>
             </>
           ) : (
-            "Northpad · v1.2.2"
+            "Northpad · v1.3.0"
           )}
         </div>
       </aside>
