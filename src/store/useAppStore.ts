@@ -20,7 +20,7 @@ import {
   type UpdateNoteInput,
 } from "@/lib/api";
 
-export type NavSection = "library" | "pdf" | "markdown" | "notes" | "checklist" | "settings";
+export type NavSection = "home" | "library" | "pdf" | "markdown" | "notes" | "checklist" | "settings";
 export type ThemeMode = "light" | "dark" | "system";
 export type ReaderTheme = "light" | "dark" | "sepia";
 export type ReaderFlow = "paginated" | "scrolled";
@@ -122,7 +122,7 @@ function parseReaderSettings(raw: string | undefined): ReaderSettings {
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
-  activeSection: "library",
+  activeSection: "home",
   activeBookId: null,
   pendingJumpCfi: null,
   theme: "light",

@@ -4,6 +4,7 @@ import {
   CheckSquare,
   FileCode2,
   FileText,
+  Home,
   Library,
   Monitor,
   Moon,
@@ -15,6 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ChecklistPage } from "@/features/checklist/ChecklistPage";
 import { checklistApi } from "@/features/checklist/api";
+import { HomeView } from "@/features/home/HomeView";
 import { LibraryView } from "@/features/library/LibraryView";
 import { NotesView } from "@/features/notes/NotesView";
 import PdfWorkspace from "@/features/pdf/PdfWorkspace";
@@ -32,6 +34,7 @@ const MarkdownWorkspace = lazy(
 );
 
 const NAV_ITEMS: { id: NavSection; label: string; icon: typeof Library }[] = [
+  { id: "home", label: "Trang chủ", icon: Home },
   { id: "library", label: "Thư viện", icon: Library },
   { id: "pdf", label: "Tài liệu PDF", icon: FileText },
   { id: "markdown", label: "Markdown", icon: FileCode2 },
@@ -251,6 +254,7 @@ export default function App() {
             </button>
           </div>
         )}
+        {activeSection === "home" && <HomeView />}
         {activeSection === "library" && <LibraryView />}
         {activeSection === "pdf" && <PdfWorkspace />}
         {activeSection === "markdown" && (
