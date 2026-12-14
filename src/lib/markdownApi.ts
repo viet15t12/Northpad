@@ -82,6 +82,34 @@ export interface MdSnippet {
   updatedAt: number;
 }
 
+export interface MdUpsertSnippetInput {
+  id?: string | null;
+  keyword: string;
+  kind: MdSnippetKind;
+  body: string;
+  allowInCode: boolean;
+  isEnabled: boolean;
+}
+
+export interface MdFileContent {
+  content: string;
+  mtimeMs: number;
+  sha256: string;
+}
+
+export interface MdWriteResult {
+  mtimeMs: number;
+  sha256: string;
+  wordCount: number;
+}
+
+export interface MdFilePref {
+  repoId: string;
+  relPath: string;
+  autosave: boolean;
+  updatedAt: number;
+}
+
 export interface MdGitFileStatus {
   relPath: string;
   indexStatus: string;
@@ -101,11 +129,56 @@ export interface MdGitRepoInfo {
 
 export const markdownApi = {
   listWorkspace: () => invoke<MdWorkspaceSnapshot>("md_list_workspace"),
+  createDoc: (title: string, folderId: string | null = null, initialContent?: string) =>
+    invoke<MdDocument>("md_create_doc", {
+      title,
+      folderId,
+      initialContent: initialContent ?? null,
+    }),
+  readFile: (args: {
+    sourceKind: MdSourceKind;
+    docId?: string | null;
+    repoId?: string | null;
+    relPath?: string | null;
+  }) =>
+    invoke<MdFileContent>("md_read_file", {
+      sourceKind: args.sourceKind,
+      docId: args.docId ?? null,
+      repoId: args.repoId ?? null,
+      relPath: args.relPath ?? null,
+    }),
+  writeFile: (args: {
+    sourceKind: MdSourceKind;
+    docId?: string | null;
+    repoId?: string | null;
+    relPath?: string | null;
+    content: string;
+    expectedMtimeMs?: number | null;
+  }) =>
+    invoke<MdWriteResult>("md_write_file", {
+      sourceKind: args.sourceKind,
+      docId: args.docId ?? null,
+      repoId: args.repoId ?? null,
+      relPath: args.relPath ?? null,
+      content: args.content,
+      expectedMtimeMs: args.expectedMtimeMs ?? null,
+    }),
+  getFilePref: (repoId: string, relPath: string) =>
+    invoke<MdFilePref>("md_get_file_pref", { repoId, relPath }),
+  setFileAutosave: (repoId: string, relPath: string, autosave: boolean) =>
+    invoke<MdFilePref>("md_set_file_autosave", { repoId, relPath, autosave }),
   loadOpenTabs: () => invoke<MdOpenTab[]>("md_load_open_tabs"),
   saveOpenTabs: (tabs: MdOpenTab[]) => invoke<void>("md_save_open_tabs", { tabs }),
   getSettings: () => invoke<MdSetting[]>("md_get_settings"),
   setSetting: (key: string, value: string) =>
     invoke<MdSetting>("md_set_setting", { key, value }),
   listSnippets: () => invoke<MdSnippet[]>("md_list_snippets"),
+  upsertSnippet: (input: MdUpsertSnippetInput) =>
+    invoke<MdSnippet>("md_upsert_snippet", { input }),
+  deleteSnippet: (id: string) => invoke<void>("md_delete_snippet", { id }),
+  toggleSnippet: (id: string, isEnabled: boolean) =>
+    invoke<void>("md_toggle_snippet", { id, isEnabled }),
+  bumpSnippetUse: (id: string) => invoke<void>("md_bump_snippet_use", { id }),
+  exportSnippets: () => invoke<string>("md_export_snippets"),
+  importSnippets: (json: string) => invoke<number>("md_import_snippets", { json }),
 };
-

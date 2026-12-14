@@ -47,6 +47,7 @@ impl MarkdownState {
         .map_err(|e| format!("PRAGMA: {e}"))?;
         conn.execute_batch(MIGRATION_005)
             .map_err(|e| format!("migration 005: {e}"))?;
+        seed_builtin_snippets(&conn)?;
 
         Ok(Self {
             db: Mutex::new(conn),
@@ -54,6 +55,28 @@ impl MarkdownState {
             assets_dir,
         })
     }
+}
+
+fn seed_builtin_snippets(conn: &Connection) -> Result<(), String> {
+    let now = now_ms();
+    let builtins: &[(&str, &str, &str, &str)] = &[
+        ("builtin-date", "date", "text", "{date}"),
+        ("builtin-time", "time", "text", "{time}"),
+        ("builtin-datetime", "datetime", "text", "{datetime}"),
+        ("builtin-todo", "todo", "text", "- [ ] {cursor}"),
+        ("builtin-math", "math", "command", "open_math_editor"),
+        ("builtin-table", "table", "command", "open_table_picker"),
+    ];
+    for (id, keyword, kind, body) in builtins {
+        conn.execute(
+            "INSERT OR IGNORE INTO md_snippets
+                (id, keyword, kind, body, allow_in_code, is_enabled, is_builtin, use_count, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 0, 1, 1, 0, ?5, ?5)",
+            rusqlite::params![id, keyword, kind, body, now],
+        )
+        .map_err(|e| format!("seed builtin snippets: {e}"))?;
+    }
+    Ok(())
 }
 
 /// Thời gian hiện tại theo mili-giây Unix (khớp các cột `*_at INTEGER`).

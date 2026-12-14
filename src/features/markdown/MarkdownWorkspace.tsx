@@ -1,22 +1,30 @@
-// Entry point chính của phân hệ Markdown (P0: Layout Sidebar + TabBar + Editor/Preview + StatusBar).
+// Entry point chính của phân hệ Markdown:
+// P1 hoàn thiện: CodeMirror 6 + Live Preview (GFM/KaTeX/Frontmatter) + Split/Toggle View + Sync Scroll 2 chiều
+// + Outline TOC + Auto-save theo từng file + Màu chữ/nền + Lưới bảng & TableToolbar + MathEditorPopup + Snippets.
 
-import { useEffect } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   FileCode2,
+  FilePlus2,
   Files,
   GitBranch,
   ListTree,
   PanelLeftClose,
   PanelLeftOpen,
+  RefreshCw,
   Search,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useMarkdownStore } from "@/store/useMarkdownStore";
-import { CodeMirrorEditor } from "./editor/CodeMirrorEditor";
+import { createAutosaveScheduler } from "./editor/autosave";
+import { CodeMirrorEditor, type MarkdownEditorHandle } from "./editor/CodeMirrorEditor";
 import { EditorToolbar } from "./editor/EditorToolbar";
 import { ImageViewer } from "./editor/ImageViewer";
+import { MathEditorPopup } from "./editor/MathEditorPopup";
 import { OutlinePanel } from "./editor/OutlinePanel";
+import { TableToolbar } from "./editor/TableToolbar";
 import { MarkdownPreviewPane } from "./preview/MarkdownPreviewPane";
+import { SnippetSettings } from "./settings/SnippetSettings";
 import { GitPanel } from "./sidebar/GitPanel";
 import { RepoSearchPanel } from "./sidebar/RepoSearchPanel";
 import { RepoTree } from "./sidebar/RepoTree";
@@ -30,14 +38,39 @@ export default function MarkdownWorkspace() {
     sidebarTab,
     sidebarOpen,
     outlineOpen,
+    syncScroll,
     error,
     initialized,
     bootstrap,
     setSidebarTab,
     toggleSidebar,
     toggleOutline,
+    createStandaloneDoc,
+    setTabViewMode,
+    updateTabContent,
+    updateTabCursor,
+    saveTab,
+    toggleTabAutosave,
     clearError,
   } = useMarkdownStore();
+
+  const editorRef = useRef<MarkdownEditorHandle | null>(null);
+  const [cursorInTable, setCursorInTable] = useState(false);
+  const [tablePickerOpen, setTablePickerOpen] = useState(false);
+  const [editorScrollLine, setEditorScrollLine] = useState<number | null>(null);
+  const [splitRatio, setSplitRatio] = useState(50);
+
+  const [mathPopup, setMathPopup] = useState<{
+    open: boolean;
+    initialLatex: string;
+    displayMode: boolean;
+    replaceRange: { from: number; to: number } | null;
+  }>({
+    open: false,
+    initialLatex: "",
+    displayMode: true,
+    replaceRange: null,
+  });
 
   useEffect(() => {
     if (!initialized) {
@@ -47,9 +80,105 @@ export default function MarkdownWorkspace() {
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
 
+  // Auto-save debounce 1500 ms cho tab đang bật autosave (tạm dừng nếu có xung đột ngoài)
+  const autosaveRef = useRef(
+    createAutosaveScheduler({
+      onSave: async () => {
+        const s = useMarkdownStore.getState();
+        const cur = s.tabs.find((t) => t.id === s.activeTabId);
+        if (cur && cur.isDirty && cur.autosave && !cur.hasConflict) {
+          await s.saveTab(cur.id);
+        }
+      },
+    }),
+  );
+
+  useEffect(() => {
+    const scheduler = autosaveRef.current;
+    if (activeTab?.hasConflict) {
+      scheduler.pause();
+    } else {
+      scheduler.resume();
+    }
+    return () => scheduler.cancel();
+  }, [activeTab?.id, activeTab?.hasConflict]);
+
+  // Phím tắt toàn cục trong không gian Markdown: Ctrl+N, Ctrl+\, Ctrl+Shift+V, Alt+T
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+        e.preventDefault();
+        void createStandaloneDoc();
+        return;
+      }
+      if (!activeTab) return;
+      if (mod && !e.shiftKey && e.key === "\\") {
+        e.preventDefault();
+        setTabViewMode(activeTab.id, activeTab.viewMode === "split" ? "editor" : "split");
+        return;
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === "v") {
+        e.preventDefault();
+        setTabViewMode(activeTab.id, activeTab.viewMode === "preview" ? "editor" : "preview");
+        return;
+      }
+      if (e.altKey && !mod && e.key.toLowerCase() === "t") {
+        e.preventDefault();
+        setTablePickerOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeTab, createStandaloneDoc, setTabViewMode]);
+
+  const stats = useMemo(() => {
+    if (!activeTab || activeTab.isImage) return null;
+    const text = activeTab.content.trim();
+    const words = text ? text.split(/\s+/).length : 0;
+    const chars = activeTab.content.length;
+    const minutes = Math.max(1, Math.ceil(words / 220));
+    return { words, chars, minutes };
+  }, [activeTab]);
+
+  const openMathPopupAtCursor = () => {
+    const existing = editorRef.current?.openMathAtCursor() ?? null;
+    if (existing) {
+      setMathPopup({
+        open: true,
+        initialLatex: existing.latex,
+        displayMode: existing.displayMode,
+        replaceRange: { from: existing.from, to: existing.to },
+      });
+    } else {
+      setMathPopup({
+        open: true,
+        initialLatex: "",
+        displayMode: true,
+        replaceRange: null,
+      });
+    }
+  };
+
+  const startSplitResize = (e: React.MouseEvent<HTMLDivElement>) => {
+    const container = e.currentTarget.parentElement;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const onMove = (ev: MouseEvent) => {
+      const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+      setSplitRatio(Math.max(25, Math.min(75, pct)));
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
   return (
     <div className="-m-6 flex h-[calc(100%+3rem)] w-[calc(100%+3rem)] overflow-hidden bg-background text-foreground">
-      {/* Sidebar trái: Files (Vault/Link + Repos) / Git / Search */}
+      {/* Sidebar trái: Kho tài liệu + Dự án & Git / Git / Search */}
       {sidebarOpen && (
         <aside className="flex w-72 shrink-0 flex-col border-r bg-card/60">
           <div className="flex items-center justify-between border-b px-2 py-1.5">
@@ -59,7 +188,7 @@ export default function MarkdownWorkspace() {
                 size="sm"
                 className="h-7 gap-1.5 px-2 text-xs"
                 onClick={() => setSidebarTab("files")}
-                title="Tài liệu & Repo"
+                title="Kho tài liệu & Dự án"
               >
                 <Files className="h-3.5 w-3.5" />
                 Tệp
@@ -109,7 +238,7 @@ export default function MarkdownWorkspace() {
         </aside>
       )}
 
-      {/* Vùng làm việc chính: TabBar + Toolbar + Editor/Preview + Outline + StatusBar */}
+      {/* Vùng làm việc chính: TabBar + Toolbar + TableToolbar + Editor/Preview + Outline + StatusBar */}
       <section className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-center border-b bg-muted/20">
           {!sidebarOpen && (
@@ -148,7 +277,25 @@ export default function MarkdownWorkspace() {
 
         {activeTab ? (
           <>
-            {!activeTab.isImage && <EditorToolbar tab={activeTab} />}
+            {!activeTab.isImage && (
+              <>
+                <EditorToolbar
+                  tab={activeTab}
+                  tablePickerOpen={tablePickerOpen}
+                  onSetTablePickerOpen={setTablePickerOpen}
+                  onAction={(action) => editorRef.current?.runAction(action)}
+                  onApplyColor={(mode, color) => editorRef.current?.applyColor(mode, color)}
+                  onInsertTable={(rows, cols) => editorRef.current?.insertTable(rows, cols)}
+                  onOpenMathPopup={openMathPopupAtCursor}
+                  onSave={() => void saveTab(activeTab.id)}
+                />
+                <TableToolbar
+                  visible={cursorInTable && activeTab.viewMode !== "preview"}
+                  onAction={(action) => editorRef.current?.runTableAction(action)}
+                />
+              </>
+            )}
+
             <div className="flex min-h-0 flex-1 overflow-hidden">
               {activeTab.isImage ? (
                 <ImageViewer tab={activeTab} />
@@ -156,35 +303,90 @@ export default function MarkdownWorkspace() {
                 <>
                   {(activeTab.viewMode === "editor" || activeTab.viewMode === "split") && (
                     <div
-                      className={`min-w-0 flex-1 overflow-hidden ${
-                        activeTab.viewMode === "split" ? "border-r" : ""
-                      }`}
+                      style={
+                        activeTab.viewMode === "split"
+                          ? { width: `${splitRatio}%` }
+                          : { flex: 1 }
+                      }
+                      className="min-w-0 shrink-0 overflow-hidden"
                     >
-                      <CodeMirrorEditor tab={activeTab} />
+                      <CodeMirrorEditor
+                        ref={editorRef}
+                        tab={activeTab}
+                        onContentChange={(next) => {
+                          updateTabContent(activeTab.id, next);
+                          if (activeTab.autosave && !activeTab.hasConflict) {
+                            autosaveRef.current.schedule();
+                          }
+                        }}
+                        onCursorChange={(line, col, inTable) => {
+                          updateTabCursor(activeTab.id, line, col);
+                          setCursorInTable(inTable);
+                        }}
+                        onScrollLine={(line) => setEditorScrollLine(line)}
+                        onSaveShortcut={() => void saveTab(activeTab.id)}
+                        onOpenMathPopup={openMathPopupAtCursor}
+                        onOpenTablePicker={() => setTablePickerOpen(true)}
+                      />
                     </div>
                   )}
+
+                  {activeTab.viewMode === "split" && (
+                    <div
+                      onMouseDown={startSplitResize}
+                      className="w-1 shrink-0 cursor-col-resize bg-border/70 transition-colors hover:bg-primary/60"
+                      title="Kéo để thay đổi tỉ lệ Soạn thảo / Xem trước"
+                    />
+                  )}
+
                   {(activeTab.viewMode === "preview" || activeTab.viewMode === "split") && (
                     <div className="min-w-0 flex-1 overflow-hidden">
-                      <MarkdownPreviewPane tab={activeTab} />
+                      <MarkdownPreviewPane
+                        tab={activeTab}
+                        syncScroll={syncScroll}
+                        editorScrollLine={editorScrollLine}
+                        onPreviewScrollLine={(line) => {
+                          if (activeTab.viewMode === "split") {
+                            editorRef.current?.jumpToLine(line);
+                          }
+                        }}
+                        onToggleTaskLine={(line, checked) =>
+                          editorRef.current?.toggleTaskAtLine(line, checked)
+                        }
+                      />
                     </div>
                   )}
                 </>
               )}
-              {outlineOpen && !activeTab.isImage && <OutlinePanel content={activeTab.content} />}
+
+              {outlineOpen && !activeTab.isImage && (
+                <OutlinePanel
+                  content={activeTab.content}
+                  onJumpToLine={(line) => editorRef.current?.jumpToLine(line)}
+                />
+              )}
             </div>
           </>
         ) : (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center text-muted-foreground">
+          <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center text-muted-foreground">
             <FileCode2 className="h-10 w-10 opacity-40" />
             <div className="space-y-1">
               <p className="text-sm font-medium text-foreground">
-                Không gian soạn thảo Markdown &amp; Git Repo
+                Không gian soạn thảo Markdown &amp; Dự án Git
               </p>
               <p className="max-w-md text-xs">
-                Chọn một tài liệu trong kho Vault/Link hoặc gắn một thư mục Repo ở thanh bên trái để
-                bắt đầu soạn thảo.
+                Tạo tài liệu mới trong Kho tài liệu (<code>Ctrl+N</code>) hoặc chọn một tài liệu
+                ở thanh bên trái để bắt đầu.
               </p>
             </div>
+            <Button
+              size="sm"
+              className="gap-1.5 text-xs"
+              onClick={() => void createStandaloneDoc()}
+            >
+              <FilePlus2 className="h-3.5 w-3.5" />
+              Tạo tài liệu mới
+            </Button>
           </div>
         )}
 
@@ -193,8 +395,13 @@ export default function MarkdownWorkspace() {
           <div className="flex items-center gap-3">
             <span className="inline-flex items-center gap-1">
               <GitBranch className="h-3 w-3" />
-              Chưa chọn repo
+              {activeTab?.sourceKind === "repo" ? "Dự án Git" : "Kho tài liệu"}
             </span>
+            {stats && (
+              <span>
+                {stats.words} từ · {stats.chars} ký tự · ~{stats.minutes} phút đọc
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-3">
             {activeTab ? (
@@ -202,16 +409,42 @@ export default function MarkdownWorkspace() {
                 <span>
                   Ln {activeTab.cursorLine}, Col {activeTab.cursorCol}
                 </span>
-                <span>{activeTab.autosave ? "Auto-save: Bật" : "Lưu thủ công (Ctrl+S)"}</span>
-                <span>{activeTab.isDirty ? "Chưa lưu" : "Đã lưu"}</span>
+                <button
+                  type="button"
+                  onClick={() => void toggleTabAutosave(activeTab.id)}
+                  className="inline-flex items-center gap-1 hover:text-foreground"
+                  title="Bật/tắt Auto-save riêng cho file này"
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 ${activeTab.autosave ? "text-emerald-500" : "opacity-50"}`}
+                  />
+                  {activeTab.autosave ? "Auto-save: Bật" : "Lưu thủ công (Ctrl+S)"}
+                </button>
+                <span className={activeTab.isDirty ? "text-amber-600 dark:text-amber-400" : ""}>
+                  {activeTab.isDirty ? "Chưa lưu" : "Đã lưu"}
+                </span>
               </>
             ) : (
-              <span>Sẵn sàng · Markdown P0</span>
+              <span>Sẵn sàng · Markdown P1</span>
             )}
           </div>
         </footer>
       </section>
+
+      {/* Cửa sổ nổi nhập công thức toán kiểu MathType (mục 3.7.3) */}
+      <MathEditorPopup
+        open={mathPopup.open}
+        initialLatex={mathPopup.initialLatex}
+        initialDisplayMode={mathPopup.displayMode}
+        isEditing={mathPopup.replaceRange !== null}
+        onInsert={(latex, displayMode) =>
+          editorRef.current?.insertMath(latex, displayMode, mathPopup.replaceRange)
+        }
+        onClose={() => setMathPopup((s) => ({ ...s, open: false }))}
+      />
+
+      {/* Hộp thoại Cài đặt viết tắt (mục 3.8) */}
+      <SnippetSettings />
     </div>
   );
 }
-

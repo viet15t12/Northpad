@@ -1,0 +1,183 @@
+/* Kiểu typography sạch cho khung xem trước Markdown (hỗ trợ cả Light & Dark theme) */
+
+.md-preview-body {
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--foreground);
+  word-wrap: break-word;
+}
+
+.md-preview-body h1,
+.md-preview-body h2,
+.md-preview-body h3,
+.md-preview-body h4,
+.md-preview-body h5,
+.md-preview-body h6 {
+  font-weight: 600;
+  line-height: 1.3;
+  margin-top: 1.4em;
+  margin-bottom: 0.6em;
+  scroll-margin-top: 1rem;
+}
+
+.md-preview-body h1 {
+  font-size: 1.85em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--border);
+}
+
+.md-preview-body h2 {
+  font-size: 1.45em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--border);
+}
+
+.md-preview-body h3 {
+  font-size: 1.2em;
+}
+
+.md-preview-body p {
+  margin: 0.75em 0;
+}
+
+.md-preview-body a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.md-preview-body ul,
+.md-preview-body ol {
+  margin: 0.6em 0;
+  padding-left: 1.6em;
+}
+
+.md-preview-body ul {
+  list-style-type: disc;
+}
+
+.md-preview-body ol {
+  list-style-type: decimal;
+}
+
+.md-preview-body li.task-list-item {
+  list-style-type: none;
+  margin-left: -1.3em;
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+}
+
+.md-preview-body li.task-list-item input[type="checkbox"] {
+  cursor: pointer;
+  accent-color: var(--primary);
+}
+
+.md-preview-body blockquote {
+  margin: 0.9em 0;
+  padding: 0.4em 1em;
+  border-left: 3px solid var(--primary);
+  background: color-mix(in oklab, var(--muted) 45%, transparent);
+  color: var(--muted-foreground);
+  border-radius: 0 6px 6px 0;
+}
+
+.md-preview-body code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.88em;
+  padding: 0.15em 0.35em;
+  border-radius: 4px;
+  background: var(--muted);
+}
+
+.md-preview-body pre {
+  margin: 1em 0;
+  padding: 0.9em 1em;
+  overflow-x: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: color-mix(in oklab, var(--muted) 65%, transparent);
+}
+
+.md-preview-body pre code {
+  padding: 0;
+  background: transparent;
+  font-size: 0.86em;
+  line-height: 1.55;
+}
+
+.md-preview-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1em 0;
+  font-size: 0.92em;
+}
+
+.md-preview-body th,
+.md-preview-body td {
+  border: 1px solid var(--border);
+  padding: 0.45em 0.75em;
+}
+
+.md-preview-body th {
+  background: color-mix(in oklab, var(--muted) 60%, transparent);
+  font-weight: 600;
+}
+
+.md-preview-body tr:nth-child(even) td {
+  background: color-mix(in oklab, var(--muted) 22%, transparent);
+}
+
+.md-preview-body hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 1.4em 0;
+}
+
+.md-preview-body img {
+  max-width: 100%;
+  border-radius: 6px;
+}
+
+.md-preview-body mark {
+  padding: 0.05em 0.2em;
+  border-radius: 3px;
+  color: inherit;
+}
+
+/* Tô màu cú pháp highlight.js nhẹ, tự thích ứng Light/Dark */
+.md-preview-body .hljs-keyword,
+.md-preview-body .hljs-selector-tag {
+  color: #c678dd;
+}
+.md-preview-body .hljs-string,
+.md-preview-body .hljs-attr {
+  color: #16a34a;
+}
+.dark .md-preview-body .hljs-string,
+.dark .md-preview-body .hljs-attr {
+  color: #98c379;
+}
+.md-preview-body .hljs-number,
+.md-preview-body .hljs-literal {
+  color: #d97706;
+}
+.md-preview-body .hljs-title,
+.md-preview-body .hljs-function {
+  color: #2563eb;
+}
+.dark .md-preview-body .hljs-title,
+.dark .md-preview-body .hljs-function {
+  color: #61afef;
+}
+.md-preview-body .hljs-comment {
+  color: var(--muted-foreground);
+  font-style: italic;
+}
+
+/* KaTeX display block */
+.md-preview-body .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.4em 0;
+}

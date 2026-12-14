@@ -198,11 +198,22 @@ pub fn run() {
             commands::checklist::cl_restore_task,
             commands::checklist::cl_purge_history,
             commands::markdown::md_list_workspace,
+            commands::markdown::md_create_doc,
+            commands::markdown::md_read_file,
+            commands::markdown::md_write_file,
+            commands::markdown::md_get_file_pref,
+            commands::markdown::md_set_file_autosave,
             commands::markdown::md_load_open_tabs,
             commands::markdown::md_save_open_tabs,
             commands::markdown::md_get_settings,
             commands::markdown::md_set_setting,
             commands::markdown::md_list_snippets,
+            commands::markdown::md_upsert_snippet,
+            commands::markdown::md_delete_snippet,
+            commands::markdown::md_toggle_snippet,
+            commands::markdown::md_bump_snippet_use,
+            commands::markdown::md_export_snippets,
+            commands::markdown::md_import_snippets,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Northpad Tauri application");

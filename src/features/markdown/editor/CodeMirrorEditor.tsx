@@ -1,16 +1,388 @@
-// Component CodeMirror 6 + extensions + keymaps (triển khai lõi CM6 ở P1).
+// Component CodeMirror 6 đầy đủ cho P1:
+// - Cú pháp Markdown/GFM + nhận diện ngôn ngữ bên trong fenced code block
+// - Tìm & Thay thế (Ctrl+F / Ctrl+H), phím tắt Markdown (Ctrl+B, Ctrl+I, Ctrl+K, Ctrl+Shift+X, Ctrl+E, Alt+Shift+F)
+// - Smart List Enter & Smart Paste (URL + bảng Excel/HTML)
+// - Extension viết tắt (Text Expansion)
+// - Decoration tô màu trực tiếp thẻ <span style="color:..."> và <mark style="background-color:..."> trong Editor
+// - Đồng bộ cuộn 2 chiều & nhảy tới dòng từ Outline.
 
-import type { MdTabState } from "@/store/useMarkdownStore";
+import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { languages } from "@codemirror/language-data";
+import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
+import { EditorState, RangeSetBuilder } from "@codemirror/state";
+import {
+  Decoration,
+  type DecorationSet,
+  EditorView,
+  ViewPlugin,
+  type ViewUpdate,
+  drawSelection,
+  highlightActiveLine,
+  keymap,
+  lineNumbers,
+} from "@codemirror/view";
+import { tags } from "@lezer/highlight";
+import { useMarkdownStore, type MdTabState } from "@/store/useMarkdownStore";
+import { sanitizeInlineColorStyle } from "../preview/markdownRenderer";
+import {
+  applyColorToSelection,
+  findMathAtCursor,
+  handleSmartPaste,
+  insertGfmTable,
+  insertOrUpdateMath,
+  isCursorInGfmTable,
+  runMarkdownAction,
+  runTableAction,
+  smartMarkdownEnter,
+  type MarkdownInlineAction,
+} from "./markdownActions";
+import { createSnippetExtension } from "./snippetExpansion";
+import type { TableToolbarAction } from "./TableToolbar";
+
+export interface MarkdownEditorHandle {
+  runAction: (action: MarkdownInlineAction) => void;
+  applyColor: (mode: "text" | "highlight", color: string | null) => void;
+  insertTable: (rows: number, cols: number) => void;
+  runTableAction: (action: TableToolbarAction) => void;
+  openMathAtCursor: () => {
+    from: number;
+    to: number;
+    latex: string;
+    displayMode: boolean;
+  } | null;
+  insertMath: (
+    latex: string,
+    displayMode: boolean,
+    replaceRange?: { from: number; to: number } | null,
+  ) => void;
+  jumpToLine: (lineNumber: number) => void;
+  toggleTaskAtLine: (lineNumber: number, checked: boolean) => void;
+  focus: () => void;
+}
 
 export interface CodeMirrorEditorProps {
   tab: MdTabState;
+  onContentChange: (nextContent: string) => void;
+  onCursorChange: (line: number, col: number, inTable: boolean) => void;
+  onScrollLine?: (line: number) => void;
+  onSaveShortcut?: () => void;
+  onOpenMathPopup?: () => void;
+  onOpenTablePicker?: () => void;
 }
 
-export function CodeMirrorEditor({ tab }: CodeMirrorEditorProps) {
-  return (
-    <div className="flex h-full w-full flex-col bg-background p-4 font-mono text-xs text-muted-foreground">
-      <p>CodeMirror 6 Editor placeholder — {tab.title} (P1)</p>
-    </div>
-  );
+const markdownHighlightStyle = HighlightStyle.define([
+  { tag: tags.heading1, fontSize: "1.45em", fontWeight: "700" },
+  { tag: tags.heading2, fontSize: "1.25em", fontWeight: "700" },
+  { tag: tags.heading3, fontSize: "1.1em", fontWeight: "600" },
+  { tag: tags.strong, fontWeight: "700" },
+  { tag: tags.emphasis, fontStyle: "italic" },
+  { tag: tags.strikethrough, textDecoration: "line-through" },
+  { tag: tags.link, color: "#2563eb", textDecoration: "underline" },
+  { tag: tags.url, color: "#0284c7" },
+  { tag: tags.monospace, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" },
+  { tag: tags.keyword, color: "#9333ea" },
+  { tag: tags.string, color: "#16a34a" },
+  { tag: tags.comment, color: "#64748b", fontStyle: "italic" },
+  { tag: tags.number, color: "#d97706" },
+  { tag: tags.quote, color: "#64748b", fontStyle: "italic" },
+]);
+
+const northpadEditorTheme = EditorView.theme({
+  "&": {
+    height: "100%",
+    fontSize: "14px",
+    backgroundColor: "var(--background)",
+    color: "var(--foreground)",
+  },
+  ".cm-scroller": {
+    overflow: "auto",
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+    lineHeight: "1.65",
+  },
+  ".cm-content": {
+    padding: "16px 20px",
+    caretColor: "var(--foreground)",
+  },
+  ".cm-gutters": {
+    backgroundColor: "var(--background)",
+    color: "var(--muted-foreground)",
+    borderRight: "1px solid var(--border)",
+    fontSize: "12px",
+  },
+  ".cm-activeLine": {
+    backgroundColor: "color-mix(in oklab, var(--muted) 45%, transparent)",
+  },
+  ".cm-activeLineGutter": {
+    backgroundColor: "color-mix(in oklab, var(--muted) 60%, transparent)",
+  },
+  ".cm-cursor": {
+    borderLeftColor: "var(--foreground)",
+  },
+  ".cm-selectionBackground, ::selection": {
+    backgroundColor: "color-mix(in oklab, var(--primary) 26%, transparent) !important",
+  },
+  ".cm-panels": {
+    backgroundColor: "var(--card)",
+    color: "var(--foreground)",
+    borderBottom: "1px solid var(--border)",
+  },
+  ".cm-tooltip.cm-tooltip-autocomplete": {
+    backgroundColor: "var(--popover)",
+    color: "var(--popover-foreground)",
+    border: "1px solid var(--border)",
+    borderRadius: "6px",
+  },
+});
+
+// Decoration hiển thị trực tiếp màu chữ/nền của <span style="color:..."> và <mark style="background-color:..."> trong Editor
+function buildInlineColorDecorations(view: EditorView): DecorationSet {
+  const builder = new RangeSetBuilder<Decoration>();
+  const re = /<(span|mark)\s+style="([^"]+)">([\s\S]*?)<\/\1>/gi;
+  for (const { from, to } of view.visibleRanges) {
+    const slice = view.state.sliceDoc(from, to);
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(slice)) !== null) {
+      const safe = sanitizeInlineColorStyle(m[2]);
+      if (!safe) continue;
+      const openLen = m[0].indexOf(">") + 1;
+      const innerStart = from + m.index + openLen;
+      const innerEnd = innerStart + m[3].length;
+      if (innerEnd > innerStart) {
+        builder.add(
+          innerStart,
+          innerEnd,
+          Decoration.mark({ attributes: { style: safe } }),
+        );
+      }
+    }
+  }
+  return builder.finish();
 }
 
+const inlineColorPlugin = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = buildInlineColorDecorations(view);
+    }
+    update(update: ViewUpdate) {
+      if (update.docChanged || update.viewportChanged) {
+        this.decorations = buildInlineColorDecorations(update.view);
+      }
+    }
+  },
+  { decorations: (v) => v.decorations },
+);
+
+export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEditorProps>(
+  function CodeMirrorEditor(
+    {
+      tab,
+      onContentChange,
+      onCursorChange,
+      onScrollLine,
+      onSaveShortcut,
+      onOpenMathPopup,
+      onOpenTablePicker,
+    },
+    ref,
+  ) {
+    const hostRef = useRef<HTMLDivElement | null>(null);
+    const viewRef = useRef<EditorView | null>(null);
+    const callbacksRef = useRef({
+      onContentChange,
+      onCursorChange,
+      onScrollLine,
+      onSaveShortcut,
+      onOpenMathPopup,
+      onOpenTablePicker,
+      title: tab.title,
+    });
+    callbacksRef.current = {
+      onContentChange,
+      onCursorChange,
+      onScrollLine,
+      onSaveShortcut,
+      onOpenMathPopup,
+      onOpenTablePicker,
+      title: tab.title,
+    };
+
+    useImperativeHandle(ref, () => ({
+      runAction: (action) => {
+        if (viewRef.current) runMarkdownAction(viewRef.current, action);
+      },
+      applyColor: (mode, color) => {
+        if (viewRef.current) applyColorToSelection(viewRef.current, mode, color);
+      },
+      insertTable: (rows, cols) => {
+        if (viewRef.current) insertGfmTable(viewRef.current, rows, cols);
+      },
+      runTableAction: (action) => {
+        if (viewRef.current) runTableAction(viewRef.current, action);
+      },
+      openMathAtCursor: () => {
+        return viewRef.current ? findMathAtCursor(viewRef.current) : null;
+      },
+      insertMath: (latex, displayMode, replaceRange) => {
+        if (viewRef.current) insertOrUpdateMath(viewRef.current, latex, displayMode, replaceRange);
+      },
+      jumpToLine: (lineNumber) => {
+        const view = viewRef.current;
+        if (!view) return;
+        const clamped = Math.max(1, Math.min(view.state.doc.lines, lineNumber));
+        const line = view.state.doc.line(clamped);
+        view.dispatch({
+          selection: { anchor: line.from },
+          effects: EditorView.scrollIntoView(line.from, { y: "start", yMargin: 24 }),
+        });
+        view.focus();
+      },
+      toggleTaskAtLine: (lineNumber, checked) => {
+        const view = viewRef.current;
+        if (!view) return;
+        const clamped = Math.max(1, Math.min(view.state.doc.lines, lineNumber));
+        const line = view.state.doc.line(clamped);
+        const match = /^(\s*[-*+]\s+\[)([ xX])(\])/.exec(line.text);
+        if (!match) return;
+        const boxPos = line.from + match[1].length;
+        view.dispatch({
+          changes: { from: boxPos, to: boxPos + 1, insert: checked ? "x" : " " },
+        });
+      },
+      focus: () => {
+        viewRef.current?.focus();
+      },
+    }));
+
+    // Khởi tạo EditorView mới khi đổi tab
+    useEffect(() => {
+      const host = hostRef.current;
+      if (!host) return;
+
+      const state = EditorState.create({
+        doc: tab.content,
+        extensions: [
+          lineNumbers(),
+          highlightActiveLine(),
+          drawSelection(),
+          history(),
+          search({ top: true }),
+          highlightSelectionMatches(),
+          EditorView.lineWrapping,
+          markdown({ base: markdownLanguage, codeLanguages: languages }),
+          syntaxHighlighting(markdownHighlightStyle),
+          northpadEditorTheme,
+          inlineColorPlugin,
+          createSnippetExtension({
+            getSnippets: () => useMarkdownStore.getState().snippets,
+            getPrefix: () => useMarkdownStore.getState().settings["snippet.prefix"] || "/",
+            getFilename: () => callbacksRef.current.title,
+            onCommandSnippet: (cmd) => {
+              if (cmd === "open_math_editor") callbacksRef.current.onOpenMathPopup?.();
+              if (cmd === "open_table_picker") callbacksRef.current.onOpenTablePicker?.();
+            },
+            onSnippetUsed: (id) => useMarkdownStore.getState().bumpSnippetUse(id),
+          }),
+          keymap.of([
+            {
+              key: "Mod-s",
+              run: () => {
+                callbacksRef.current.onSaveShortcut?.();
+                return true;
+              },
+            },
+            {
+              key: "Mod-b",
+              run: (v) => runMarkdownAction(v, "bold"),
+            },
+            {
+              key: "Mod-i",
+              run: (v) => runMarkdownAction(v, "italic"),
+            },
+            {
+              key: "Mod-k",
+              run: (v) => runMarkdownAction(v, "link"),
+            },
+            {
+              key: "Mod-Shift-x",
+              run: (v) => runMarkdownAction(v, "strikethrough"),
+            },
+            {
+              key: "Mod-e",
+              run: (v) => runMarkdownAction(v, "inlineCode"),
+            },
+            {
+              key: "Mod-m",
+              run: () => {
+                callbacksRef.current.onOpenMathPopup?.();
+                return true;
+              },
+            },
+            {
+              key: "Alt-Shift-f",
+              run: (v) => runTableAction(v, "format"),
+            },
+            {
+              key: "Enter",
+              run: smartMarkdownEnter,
+            },
+            indentWithTab,
+            ...searchKeymap,
+            ...defaultKeymap,
+            ...historyKeymap,
+          ]),
+          EditorView.domEventHandlers({
+            paste: (event, view) => handleSmartPaste(view, event),
+            scroll: (_event, view) => {
+              if (!callbacksRef.current.onScrollLine) return;
+              const topBlock = view.lineBlockAtHeight(view.scrollDOM.scrollTop + 12);
+              const line = view.state.doc.lineAt(topBlock.from).number;
+              callbacksRef.current.onScrollLine(line);
+            },
+          }),
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged) {
+              callbacksRef.current.onContentChange(update.state.doc.toString());
+            }
+            if (update.selectionSet || update.docChanged) {
+              const head = update.state.selection.main.head;
+              const line = update.state.doc.lineAt(head);
+              callbacksRef.current.onCursorChange(
+                line.number,
+                head - line.from + 1,
+                isCursorInGfmTable(update.view),
+              );
+            }
+          }),
+        ],
+      });
+
+      const view = new EditorView({ state, parent: host });
+      viewRef.current = view;
+
+      return () => {
+        view.destroy();
+        viewRef.current = null;
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [tab.id]);
+
+    // Đồng bộ nếu nội dung nạp bất đồng bộ từ đĩa sau khi tab mở
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      const currentDoc = view.state.doc.toString();
+      if (currentDoc !== tab.content) {
+        view.dispatch({
+          changes: { from: 0, to: currentDoc.length, insert: tab.content },
+        });
+      }
+    }, [tab.content]);
+
+    return <div ref={hostRef} className="h-full w-full overflow-hidden" />;
+  },
+);
