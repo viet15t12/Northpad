@@ -4,6 +4,7 @@ pub mod commands;
 pub mod db;
 pub mod epub;
 pub mod error;
+pub mod markdown;
 pub mod pdf;
 pub mod sync;
 
@@ -43,6 +44,10 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol(pdf::protocol::SCHEME, pdf::protocol::handler)
+        .register_asynchronous_uri_scheme_protocol(
+            markdown::protocol::SCHEME,
+            markdown::protocol::handler,
+        )
         .setup(|app| {
             let app_data_dir = app
                 .path()
@@ -71,6 +76,12 @@ pub fn run() {
             pdf::vault::cleanup_tmp(&pdf_state.vault_dir);
             pdf::vault::cleanup_tmp(&pdf_state.thumbs_dir);
             app.manage(pdf_state);
+
+            let md_state = markdown::MarkdownState::init(&db_path, &app_data_dir)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            markdown::vault::cleanup_tmp(&md_state.vault_dir);
+            markdown::vault::cleanup_tmp(&md_state.assets_dir);
+            app.manage(md_state);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -186,6 +197,12 @@ pub fn run() {
             commands::checklist::cl_get_history,
             commands::checklist::cl_restore_task,
             commands::checklist::cl_purge_history,
+            commands::markdown::md_list_workspace,
+            commands::markdown::md_load_open_tabs,
+            commands::markdown::md_save_open_tabs,
+            commands::markdown::md_get_settings,
+            commands::markdown::md_set_setting,
+            commands::markdown::md_list_snippets,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Northpad Tauri application");

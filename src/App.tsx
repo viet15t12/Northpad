@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import {
   BookMarked,
   CheckSquare,
+  FileCode2,
   FileText,
   Library,
   Monitor,
@@ -26,9 +27,14 @@ import {
   type ThemeMode,
 } from "@/store/useAppStore";
 
+const MarkdownWorkspace = lazy(
+  () => import("@/features/markdown/MarkdownWorkspace"),
+);
+
 const NAV_ITEMS: { id: NavSection; label: string; icon: typeof Library }[] = [
   { id: "library", label: "Thư viện", icon: Library },
   { id: "pdf", label: "Tài liệu PDF", icon: FileText },
+  { id: "markdown", label: "Markdown", icon: FileCode2 },
   { id: "notes", label: "Ghi chú", icon: BookMarked },
   { id: "checklist", label: "Checklist", icon: CheckSquare },
   { id: "settings", label: "Cài đặt", icon: Settings },
@@ -247,6 +253,17 @@ export default function App() {
         )}
         {activeSection === "library" && <LibraryView />}
         {activeSection === "pdf" && <PdfWorkspace />}
+        {activeSection === "markdown" && (
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+                Đang mở không gian Markdown…
+              </div>
+            }
+          >
+            <MarkdownWorkspace />
+          </Suspense>
+        )}
         {activeSection === "notes" && <NotesView />}
         {activeSection === "checklist" && <ChecklistPage />}
         {activeSection === "settings" && <SettingsView />}
