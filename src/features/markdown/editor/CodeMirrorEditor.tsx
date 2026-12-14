@@ -6,7 +6,7 @@
 // - Decoration tô màu trực tiếp thẻ <span style="color:..."> và <mark style="background-color:..."> trong Editor
 // - Đồng bộ cuộn 2 chiều & nhảy tới dòng từ Outline.
 
-import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
@@ -29,6 +29,7 @@ import { isTauriRuntime } from "@/lib/api";
 import { markdownApi } from "@/lib/markdownApi";
 import { useAppStore } from "@/store/useAppStore";
 import { useMarkdownStore, type MdTabState } from "@/store/useMarkdownStore";
+import { MdContextMenu, type MdContextMenuItem } from "../components/MdContextMenu";
 import { sanitizeInlineColorStyle } from "../preview/markdownRenderer";
 import {
   applyColorToSelection,
@@ -246,6 +247,11 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
   ) {
     const hostRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
+    const [ctxMenu, setCtxMenu] = useState<{
+      x: number;
+      y: number;
+      items: MdContextMenuItem[];
+    } | null>(null);
     const appTheme = useAppStore((s) => s.theme);
     const isDark =
       appTheme === "dark" ||
@@ -479,6 +485,94 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       }
     }, [tab.content]);
 
-    return <div ref={hostRef} className="h-full w-full overflow-hidden" />;
+    const openEditorContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const view = viewRef.current;
+      if (!view) return;
+      const { from, to } = view.state.selection.main;
+      const hasSel = from !== to;
+      const inTable = isCursorInGfmTable(view);
+      const items: MdContextMenuItem[] = [
+        {
+          label: "Cắt",
+          shortcut: "Ctrl+X",
+          disabled: !hasSel,
+          onClick: () => {
+            const text = view.state.sliceDoc(from, to);
+            void navigator.clipboard.writeText(text);
+            view.dispatch({ changes: { from, to, insert: "" } });
+            view.focus();
+          },
+        },
+        {
+          label: "Sao chép",
+          shortcut: "Ctrl+C",
+          disabled: !hasSel,
+          onClick: () => {
+            const text = view.state.sliceDoc(from, to);
+            void navigator.clipboard.writeText(text);
+            view.focus();
+          },
+        },
+        {
+          label: "Dán",
+          shortcut: "Ctrl+V",
+          onClick: () => {
+            void navigator.clipboard.readText().then((text) => {
+              if (!text) return;
+              view.dispatch({ changes: { from, to, insert: text } });
+              view.focus();
+            });
+          },
+        },
+        { type: "separator" },
+        { label: "Đậm", shortcut: "Ctrl+B", onClick: () => runMarkdownAction(view, "bold") },
+        { label: "Nghiêng", shortcut: "Ctrl+I", onClick: () => runMarkdownAction(view, "italic") },
+        {
+          label: "Inline Code",
+          shortcut: "Ctrl+E",
+          onClick: () => runMarkdownAction(view, "inlineCode"),
+        },
+        {
+          label: "Chèn liên kết",
+          shortcut: "Ctrl+K",
+          onClick: () => runMarkdownAction(view, "link"),
+        },
+        {
+          label: "Chèn / sửa công thức toán",
+          shortcut: "Ctrl+M",
+          onClick: () => callbacksRef.current.onOpenMathPopup?.(),
+        },
+      ];
+      if (inTable) {
+        items.push(
+          { type: "separator" },
+          {
+            label: "Căn thẳng bảng GFM",
+            shortcut: "Alt+Shift+F",
+            onClick: () => runTableAction(view, "format"),
+          },
+        );
+      }
+      setCtxMenu({ x: e.clientX, y: e.clientY, items });
+    };
+
+    return (
+      <div
+        ref={hostRef}
+        onContextMenu={openEditorContextMenu}
+        className="h-full w-full overflow-hidden"
+      >
+        {ctxMenu && (
+          <MdContextMenu
+            x={ctxMenu.x}
+            y={ctxMenu.y}
+            items={ctxMenu.items}
+            onClose={() => setCtxMenu(null)}
+          />
+        )}
+      </div>
+    );
   },
 );

@@ -25,8 +25,9 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isTauriRuntime } from "@/lib/api";
-import type { MdRepo, MdRepoEntry } from "@/lib/markdownApi";
+import { markdownApi, type MdRepo, type MdRepoEntry } from "@/lib/markdownApi";
 import { useMarkdownStore } from "@/store/useMarkdownStore";
+import { MdContextMenu, type MdContextMenuItem } from "../components/MdContextMenu";
 
 export function RepoTree() {
   const {
@@ -45,6 +46,8 @@ export function RepoTree() {
     renameRepoEntry,
     deleteRepoEntry,
     openRepoFile,
+    openGitDiff,
+    refreshGitInfo,
   } = useMarkdownStore();
 
   const [sectionOpen, setSectionOpen] = useState(true);
@@ -59,6 +62,11 @@ export function RepoTree() {
     repoId: string;
     relPath: string;
     value: string;
+  } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{
+    x: number;
+    y: number;
+    items: MdContextMenuItem[];
   } | null>(null);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
@@ -181,6 +189,119 @@ export function RepoTree() {
                     if (entry.isImage) {
                       e.dataTransfer.setData("text/plain", `![](${entry.relPath})`);
                     }
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const items: MdContextMenuItem[] = [];
+                    if (entry.isDir) {
+                      items.push(
+                        {
+                          label: "Tạo file mới trong thư mục",
+                          onClick: () => {
+                            setExpandedDirs((m) => ({ ...m, [dirKey]: true }));
+                            setCreating({
+                              repoId: repo.id,
+                              parentRel: entry.relPath,
+                              kind: "file",
+                              value: "",
+                            });
+                          },
+                        },
+                        {
+                          label: "Tạo thư mục con",
+                          onClick: () => {
+                            setExpandedDirs((m) => ({ ...m, [dirKey]: true }));
+                            setCreating({
+                              repoId: repo.id,
+                              parentRel: entry.relPath,
+                              kind: "dir",
+                              value: "",
+                            });
+                          },
+                        },
+                        { type: "separator" },
+                      );
+                    } else {
+                      items.push({
+                        label: "Mở tệp",
+                        onClick: () => void openRepoFile(repo.id, entry.relPath),
+                      });
+                      if (repo.isGit && gitStatus) {
+                        items.push({ type: "separator" });
+                        items.push({
+                          label: "Xem Diff (Git)",
+                          onClick: () =>
+                            void openGitDiff(repo.id, entry.relPath, Boolean(gitStatus.staged && !gitStatus.unstaged)),
+                        });
+                        if (gitStatus.unstaged || gitStatus.untracked) {
+                          items.push({
+                            label: "Stage thay đổi",
+                            onClick: () =>
+                              void markdownApi
+                                .gitStage(repo.id, [entry.relPath])
+                                .then(() => refreshGitInfo(repo.id)),
+                          });
+                        }
+                        if (gitStatus.staged) {
+                          items.push({
+                            label: "Unstage thay đổi",
+                            onClick: () =>
+                              void markdownApi
+                                .gitUnstage(repo.id, [entry.relPath])
+                                .then(() => refreshGitInfo(repo.id)),
+                          });
+                        }
+                        if (gitStatus.unstaged || gitStatus.untracked) {
+                          items.push({
+                            label: "Huỷ thay đổi (Discard)",
+                            danger: true,
+                            onClick: () => {
+                              if (
+                                window.confirm(
+                                  `Bỏ thay đổi của "${entry.relPath}"? Không thể hoàn tác.`,
+                                )
+                              ) {
+                                void markdownApi
+                                  .gitDiscard(repo.id, entry.relPath, gitStatus.untracked)
+                                  .then(() => refreshGitInfo(repo.id));
+                              }
+                            },
+                          });
+                        }
+                      }
+                      items.push({ type: "separator" });
+                    }
+                    items.push(
+                      {
+                        label: "Sao chép đường dẫn tương đối",
+                        onClick: () => void navigator.clipboard.writeText(entry.relPath),
+                      },
+                      {
+                        label: "Đổi tên",
+                        onClick: () =>
+                          setRenaming({
+                            repoId: repo.id,
+                            relPath: entry.relPath,
+                            value: entry.name,
+                          }),
+                      },
+                      { type: "separator" },
+                      {
+                        label: "Xoá khỏi đĩa",
+                        danger: true,
+                        onClick: () => {
+                          if (
+                            window.confirm(
+                              `Xoá vĩnh viễn "${entry.relPath}" khỏi ổ đĩa? Hành động này không thể hoàn tác.`,
+                            )
+                          ) {
+                            void deleteRepoEntry(repo.id, entry.relPath);
+                          }
+                        },
+                      },
+                    );
+                    setCtxMenu({ x: e.clientX, y: e.clientY, items });
                   }}
                   style={{ paddingLeft: `${depth * 12 + 6}px` }}
                   className={`group flex items-center gap-1 rounded py-1 pr-1 text-xs transition-colors ${
@@ -466,6 +587,14 @@ export function RepoTree() {
             ))
           )}
         </div>
+      )}
+      {ctxMenu && (
+        <MdContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          items={ctxMenu.items}
+          onClose={() => setCtxMenu(null)}
+        />
       )}
     </div>
   );

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SettingsTab as ChecklistSettingsSection } from "@/features/checklist/tabs/SettingsTab";
+import { SnippetSettings as MarkdownSnippetSettingsSection } from "@/features/markdown/settings/SnippetSettings";
 import { api, isTauriRuntime } from "@/lib/api";
 import { useAppStore, type ThemeMode } from "@/store/useAppStore";
 
@@ -114,6 +115,11 @@ export function SettingsView() {
       {/* Checklist & Reminder Settings */}
       <div className="rounded-lg border bg-card/50 p-5">
         <ChecklistSettingsSection />
+      </div>
+
+      {/* Markdown & Snippets Settings */}
+      <div className="rounded-lg border bg-card/50 p-5">
+        <MarkdownSnippetSettingsSection embedded />
       </div>
 
       {/* Local Backup & Restore (.zip) */}

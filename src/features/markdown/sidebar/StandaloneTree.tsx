@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { isTauriRuntime } from "@/lib/api";
 import type { MdDocument, MdFolder } from "@/lib/markdownApi";
 import { useMarkdownStore, type MdStandaloneFilter } from "@/store/useMarkdownStore";
+import { MdContextMenu, type MdContextMenuItem } from "../components/MdContextMenu";
 
 export function StandaloneTree() {
   const {
@@ -64,6 +65,11 @@ export function StandaloneTree() {
     value: string;
   } | null>(null);
   const [dragOverFolderId, setDragOverFolderId] = useState<string | "root" | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{
+    x: number;
+    y: number;
+    items: MdContextMenuItem[];
+  } | null>(null);
 
   const activeDocId = tabs.find((t) => t.id === activeTabId)?.docId ?? null;
 
@@ -188,6 +194,46 @@ export function StandaloneTree() {
             }}
             onDragLeave={() => setDragOverFolderId(null)}
             onDrop={(e) => void handleDropOnFolder(e, folder.id)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setCtxMenu({
+                x: e.clientX,
+                y: e.clientY,
+                items: [
+                  {
+                    label: "Tạo tài liệu mới trong thư mục",
+                    onClick: () => void createStandaloneDoc(undefined, folder.id),
+                  },
+                  {
+                    label: "Tạo thư mục con",
+                    onClick: () => {
+                      setCreatingFolderParent(folder.id);
+                      setExpandedFolders((m) => ({ ...m, [folder.id]: true }));
+                    },
+                  },
+                  { type: "separator" },
+                  {
+                    label: "Đổi tên thư mục",
+                    onClick: () =>
+                      setEditingTarget({ kind: "folder", id: folder.id, value: folder.name }),
+                  },
+                  {
+                    label: "Xoá thư mục",
+                    danger: true,
+                    onClick: () => {
+                      if (
+                        window.confirm(
+                          `Xoá thư mục "${folder.name}"? Tài liệu bên trong sẽ chuyển về Chưa phân loại.`,
+                        )
+                      ) {
+                        void deleteFolder(folder.id);
+                      }
+                    },
+                  },
+                ],
+              });
+            }}
             style={{ paddingLeft: `${depth * 12 + 4}px` }}
             className={`group flex items-center gap-1 rounded py-1 pr-1 text-xs transition-colors ${
               dragOverFolderId === folder.id
@@ -472,6 +518,50 @@ export function StandaloneTree() {
                         JSON.stringify({ kind: "doc", id: doc.id }),
                       )
                     }
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const items: MdContextMenuItem[] = [
+                        {
+                          label: "Mở tài liệu",
+                          disabled: missing,
+                          onClick: () => void openStandaloneDoc(doc.id),
+                        },
+                        {
+                          label: doc.isFavorite ? "Bỏ yêu thích" : "Đánh dấu yêu thích",
+                          onClick: () => void toggleFavoriteDoc(doc.id),
+                        },
+                        { type: "separator" },
+                        {
+                          label: "Đổi tên",
+                          onClick: () =>
+                            setEditingTarget({ kind: "doc", id: doc.id, value: doc.title }),
+                        },
+                        {
+                          label: "Sao chép đường dẫn",
+                          onClick: () => void navigator.clipboard.writeText(doc.filePath),
+                        },
+                      ];
+                      if (missing) {
+                        items.push({
+                          label: "Định vị lại file (Relink)",
+                          onClick: () => void handleRelinkClick(doc),
+                        });
+                      }
+                      items.push(
+                        { type: "separator" },
+                        {
+                          label: "Xoá tài liệu",
+                          danger: true,
+                          onClick: () => {
+                            if (window.confirm(`Xoá tài liệu "${doc.title}"?`)) {
+                              void deleteStandaloneDoc(doc.id);
+                            }
+                          },
+                        },
+                      );
+                      setCtxMenu({ x: e.clientX, y: e.clientY, items });
+                    }}
                     className={`group flex items-center gap-1 rounded px-1.5 py-1 text-xs transition-colors ${
                       isActive
                         ? "bg-secondary font-medium text-foreground"
@@ -573,6 +663,14 @@ export function StandaloneTree() {
             )}
           </div>
         </div>
+      )}
+      {ctxMenu && (
+        <MdContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          items={ctxMenu.items}
+          onClose={() => setCtxMenu(null)}
+        />
       )}
     </div>
   );

@@ -1,10 +1,23 @@
-// Thanh Multi-tab cho phân hệ Markdown (dirty dot, auto-save indicator, đóng tab, sắp xếp kéo thả).
+// Thanh Multi-tab cho phân hệ Markdown (dirty dot, auto-save indicator, đóng tab, click chuột giữa, menu chuột phải).
 
+import { useState } from "react";
 import { FileText, Image as ImageIcon, RefreshCw, X } from "lucide-react";
-import { useMarkdownStore } from "@/store/useMarkdownStore";
+import { useMarkdownStore, type MdTabState } from "@/store/useMarkdownStore";
+import { MdContextMenu, type MdContextMenuItem } from "../components/MdContextMenu";
 
 export function MarkdownTabBar() {
-  const { tabs, activeTabId, setActiveTab, closeTab } = useMarkdownStore();
+  const {
+    tabs,
+    documents,
+    activeTabId,
+    setActiveTab,
+    closeTab,
+    closeOtherTabs,
+    closeTabsToRight,
+    toggleTabAutosave,
+  } = useMarkdownStore();
+
+  const [menu, setMenu] = useState<{ x: number; y: number; tab: MdTabState } | null>(null);
 
   if (tabs.length === 0) {
     return (
@@ -13,6 +26,45 @@ export function MarkdownTabBar() {
       </div>
     );
   }
+
+  const buildMenuItems = (tab: MdTabState): MdContextMenuItem[] => {
+    const idx = tabs.findIndex((t) => t.id === tab.id);
+    const copyPath = () => {
+      if (tab.sourceKind === "repo" && tab.relPath) {
+        void navigator.clipboard.writeText(tab.relPath);
+      } else if (tab.sourceKind === "standalone" && tab.docId) {
+        const doc = documents.find((d) => d.id === tab.docId);
+        if (doc) void navigator.clipboard.writeText(doc.filePath);
+      }
+    };
+    return [
+      {
+        label: "Đóng tab này",
+        shortcut: "Ctrl+W",
+        onClick: () => closeTab(tab.id),
+      },
+      {
+        label: "Đóng các tab khác",
+        disabled: tabs.length <= 1,
+        onClick: () => closeOtherTabs(tab.id),
+      },
+      {
+        label: "Đóng các tab bên phải",
+        disabled: idx === -1 || idx >= tabs.length - 1,
+        onClick: () => closeTabsToRight(tab.id),
+      },
+      { type: "separator" },
+      {
+        label: tab.autosave ? "Tắt Auto-save file này" : "Bật Auto-save file này",
+        disabled: tab.isImage,
+        onClick: () => void toggleTabAutosave(tab.id),
+      },
+      {
+        label: "Sao chép đường dẫn",
+        onClick: copyPath,
+      },
+    ];
+  };
 
   return (
     <div className="flex h-9 items-center overflow-x-auto">
@@ -24,6 +76,17 @@ export function MarkdownTabBar() {
             role="tab"
             aria-selected={active}
             onClick={() => setActiveTab(tab.id)}
+            onAuxClick={(e) => {
+              if (e.button === 1) {
+                e.preventDefault();
+                closeTab(tab.id);
+              }
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setMenu({ x: e.clientX, y: e.clientY, tab });
+            }}
             className={`group flex h-full max-w-[220px] shrink-0 cursor-pointer items-center gap-1.5 border-r px-3 text-xs transition-colors ${
               active
                 ? "bg-background font-medium text-foreground"
@@ -62,7 +125,15 @@ export function MarkdownTabBar() {
           </div>
         );
       })}
+
+      {menu && (
+        <MdContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={buildMenuItems(menu.tab)}
+          onClose={() => setMenu(null)}
+        />
+      )}
     </div>
   );
 }
-

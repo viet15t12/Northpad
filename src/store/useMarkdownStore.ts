@@ -174,6 +174,8 @@ interface MarkdownStoreState {
   stopBrowserPreview: (tabId: string) => Promise<void>;
   setActiveTab: (tabId: string | null) => void;
   closeTab: (tabId: string) => void;
+  closeOtherTabs: (tabId: string) => void;
+  closeTabsToRight: (tabId: string) => void;
   setTabViewMode: (tabId: string, viewMode: MdViewMode) => void;
   updateTabContent: (tabId: string, content: string) => void;
   updateTabCursor: (tabId: string, line: number, col: number) => void;
@@ -1108,6 +1110,37 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
     if (state.activeTabId === tabId) {
       nextActive = nextTabs[Math.min(idx, nextTabs.length - 1)]?.id ?? null;
     }
+    set({ tabs: nextTabs, activeTabId: nextActive });
+    void get().persistOpenTabs();
+  },
+
+  closeOtherTabs: (tabId) => {
+    const state = get();
+    const keep = state.tabs.find((t) => t.id === tabId);
+    if (!keep) return;
+    for (const t of state.tabs) {
+      if (t.id !== tabId && state.browserPreviewByTab[t.id]) {
+        void get().stopBrowserPreview(t.id);
+      }
+    }
+    set({ tabs: [keep], activeTabId: keep.id });
+    void get().persistOpenTabs();
+  },
+
+  closeTabsToRight: (tabId) => {
+    const state = get();
+    const idx = state.tabs.findIndex((t) => t.id === tabId);
+    if (idx === -1) return;
+    const removed = state.tabs.slice(idx + 1);
+    for (const t of removed) {
+      if (state.browserPreviewByTab[t.id]) {
+        void get().stopBrowserPreview(t.id);
+      }
+    }
+    const nextTabs = state.tabs.slice(0, idx + 1);
+    const nextActive = nextTabs.some((t) => t.id === state.activeTabId)
+      ? state.activeTabId
+      : tabId;
     set({ tabs: nextTabs, activeTabId: nextActive });
     void get().persistOpenTabs();
   },
