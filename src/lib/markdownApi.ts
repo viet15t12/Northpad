@@ -191,6 +191,13 @@ export interface MdRepoFsEvent {
   relPaths: string[];
 }
 
+export interface MdBrowserPreviewSession {
+  tabId: string;
+  url: string;
+  port: number;
+  token: string;
+}
+
 export function buildMdAssetUrl(scopeId: string, relPath: string): string {
   const cleaned = relPath.replace(/^\.\//, "").replace(/^\/+/, "");
   return convertFileSrc(`asset/${scopeId}/${cleaned}`, "esach-md");
@@ -325,6 +332,32 @@ export const markdownApi = {
     invoke<void>("md_git_resolve_conflict", { repoId, relPath, strategy }),
   gitAbortOperation: (repoId: string) =>
     invoke<string>("md_git_abort_operation", { repoId }),
+  browserPreviewStart: (args: {
+    tabId: string;
+    sourceKind: MdSourceKind;
+    docId?: string | null;
+    repoId?: string | null;
+    title: string;
+    html: string;
+    theme: "light" | "dark";
+  }) =>
+    invoke<MdBrowserPreviewSession>("md_browser_preview_start", {
+      tabId: args.tabId,
+      sourceKind: args.sourceKind,
+      docId: args.docId ?? null,
+      repoId: args.repoId ?? null,
+      title: args.title,
+      html: args.html,
+      theme: args.theme,
+    }),
+  browserPreviewPush: (args: {
+    tabId: string;
+    title: string;
+    html: string;
+    theme: "light" | "dark";
+  }) => invoke<void>("md_browser_preview_push", args),
+  browserPreviewStop: (tabId: string) =>
+    invoke<void>("md_browser_preview_stop", { tabId }),
   readFile: (args: {
     sourceKind: MdSourceKind;
     docId?: string | null;

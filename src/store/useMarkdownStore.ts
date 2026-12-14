@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { isTauriRuntime } from "@/lib/api";
 import {
   markdownApi,
+  type MdBrowserPreviewSession,
   type MdDocument,
   type MdFolder,
   type MdGitRepoInfo,
@@ -122,6 +123,7 @@ interface MarkdownStoreState {
   settings: Record<string, string>;
   snippets: MdSnippet[];
   gitInfoByRepo: Record<string, MdGitRepoInfo>;
+  browserPreviewByTab: Record<string, MdBrowserPreviewSession>;
   activeDiff: MdActiveDiff | null;
   loading: boolean;
   initialized: boolean;
@@ -168,6 +170,8 @@ interface MarkdownStoreState {
   openGitDiff: (repoId: string, relPath: string, staged?: boolean) => Promise<void>;
   openCommitFileDiff: (repoId: string, commitHash: string, relPath: string) => Promise<void>;
   closeGitDiff: () => void;
+  setBrowserPreviewSession: (tabId: string, session: MdBrowserPreviewSession | null) => void;
+  stopBrowserPreview: (tabId: string) => Promise<void>;
   setActiveTab: (tabId: string | null) => void;
   closeTab: (tabId: string) => void;
   setTabViewMode: (tabId: string, viewMode: MdViewMode) => void;
@@ -241,6 +245,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
   settings: {},
   snippets: DEFAULT_BROWSER_SNIPPETS,
   gitInfoByRepo: {},
+  browserPreviewByTab: {},
   activeDiff: null,
   loading: false,
   initialized: false,
@@ -924,6 +929,26 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
 
   closeGitDiff: () => set({ activeDiff: null }),
 
+  setBrowserPreviewSession: (tabId, session) => {
+    set((s) => {
+      const next = { ...s.browserPreviewByTab };
+      if (session) next[tabId] = session;
+      else delete next[tabId];
+      return { browserPreviewByTab: next };
+    });
+  },
+
+  stopBrowserPreview: async (tabId) => {
+    if (isTauriRuntime()) {
+      try {
+        await markdownApi.browserPreviewStop(tabId);
+      } catch {
+        // ignore
+      }
+    }
+    get().setBrowserPreviewSession(tabId, null);
+  },
+
   createStandaloneDoc: async (title, folderId = null) => {
     const defaultTitle =
       title?.trim() || `Ghi chú ${new Date().toLocaleDateString("vi-VN")}`;
@@ -1076,6 +1101,9 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
     const idx = state.tabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
     const nextTabs = state.tabs.filter((t) => t.id !== tabId);
+    if (state.browserPreviewByTab[tabId]) {
+      void get().stopBrowserPreview(tabId);
+    }
     let nextActive = state.activeTabId;
     if (state.activeTabId === tabId) {
       nextActive = nextTabs[Math.min(idx, nextTabs.length - 1)]?.id ?? null;

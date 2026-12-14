@@ -30,6 +30,7 @@
     "foliate-js": "github:johnfactotum/foliate-js",
     "katex": "^0.19.1",
     "lucide-react": "^0.511.0",
+    "mermaid": "^12.4.1",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
     "react": "^19.1.0",

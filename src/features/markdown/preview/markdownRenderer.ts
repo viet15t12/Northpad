@@ -17,6 +17,7 @@ import { visit } from "unist-util-visit";
 
 export interface RenderMarkdownOptions {
   resolveAssetUrl?: (relPath: string) => string;
+  isDark?: boolean;
 }
 
 export interface RenderedMarkdown {
@@ -404,6 +405,58 @@ const baseProcessor = unified()
   .use(rehypeStrictColorStyle)
   .use(rehypeStringify);
 
+let mermaidCounter = 0;
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'");
+}
+
+/** E4: Lazy-load Mermaid chỉ khi HTML thực sự chứa block ```mermaid, render SVG an toàn (securityLevel: strict). */
+async function renderMermaidBlocksInHtml(html: string, isDark: boolean): Promise<string> {
+  if (!html.includes("language-mermaid")) return html;
+  const mermaidMod = await import("mermaid");
+  const mermaid = mermaidMod.default;
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: "strict",
+    theme: isDark ? "dark" : "default",
+  });
+
+  const blockRe =
+    /<pre(?:\s+[^>]*)?>\s*<code[^>]*class="[^"]*language-mermaid[^"]*"[^>]*>([\s\S]*?)<\/code>\s*<\/pre>/gi;
+
+  const matches = Array.from(html.matchAll(blockRe));
+  if (matches.length === 0) return html;
+
+  let result = "";
+  let lastIndex = 0;
+  for (const m of matches) {
+    const start = m.index ?? 0;
+    result += html.slice(lastIndex, start);
+    lastIndex = start + m[0].length;
+    const code = decodeHtmlEntities(m[1]).trim();
+    const id = `np-mermaid-${++mermaidCounter}`;
+    try {
+      const { svg } = await mermaid.render(id, code);
+      result += `<div class="md-mermaid-diagram">${svg}</div>`;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const safeMsg = msg
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;");
+      result += `<div class="md-mermaid-error"><strong>Lỗi cú pháp Mermaid:</strong> ${safeMsg}</div>`;
+    }
+  }
+  result += html.slice(lastIndex);
+  return result;
+}
+
 export async function renderMarkdown(
   source: string,
   options: RenderMarkdownOptions = {},
@@ -413,7 +466,7 @@ export async function renderMarkdown(
     await ensureKatexCss();
   }
   const { frontmatter } = parseSimpleYamlFrontmatter(source);
-  const html = options.resolveAssetUrl
+  let html = options.resolveAssetUrl
     ? String(
         await unified()
           .use(remarkParse)
@@ -434,6 +487,9 @@ export async function renderMarkdown(
           .process(source),
       )
     : String(await baseProcessor.process(source));
+
+  html = await renderMermaidBlocksInHtml(html, Boolean(options.isDark));
+
   return {
     html,
     frontmatter,

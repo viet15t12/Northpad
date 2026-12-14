@@ -28,6 +28,7 @@ pub struct MarkdownState {
     pub vault_dir: PathBuf,
     pub assets_dir: PathBuf,
     pub watchers: Mutex<watcher::RepoWatcherManager>,
+    pub preview_server: Mutex<preview_server::BrowserPreviewManager>,
 }
 
 impl MarkdownState {
@@ -55,6 +56,7 @@ impl MarkdownState {
             vault_dir,
             assets_dir,
             watchers: Mutex::new(watcher::RepoWatcherManager::default()),
+            preview_server: Mutex::new(preview_server::BrowserPreviewManager::default()),
         })
     }
 }

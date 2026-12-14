@@ -13,6 +13,7 @@ use crate::markdown::{
         GitUserConfig,
     },
     now_ms,
+    preview_server::{open_in_default_browser, BrowserPreviewSession},
     repo::{
         detect_git_repo, list_dir_entries, read_image_info, resolve_new_within_root,
         resolve_within_root, search_in_repo, MdImageInfo, MdRepoEntry, MdRepoSearchHit,
@@ -1756,4 +1757,74 @@ pub async fn md_git_abort_operation(
 ) -> Result<String, String> {
     let root = get_repo_root(&state, &repo_id)?;
     run_blocking(move || git::git_abort_operation(&root)).await
+}
+
+// ============================================================================
+// P5: Browser Live Preview (Local HTTP + SSE on-demand)
+// ============================================================================
+
+#[tauri::command]
+pub fn md_browser_preview_start(
+    state: State<'_, MarkdownState>,
+    tab_id: String,
+    source_kind: String,
+    doc_id: Option<String>,
+    repo_id: Option<String>,
+    title: String,
+    html: String,
+    theme: String,
+) -> Result<BrowserPreviewSession, String> {
+    let asset_root: Option<PathBuf> = match source_kind.as_str() {
+        "standalone" => {
+            if let Some(id) = doc_id.as_deref() {
+                let db = state.db.lock().map_err(|e| e.to_string())?;
+                let row = db
+                    .query_row(
+                        "SELECT storage_mode, file_path FROM md_documents WHERE id = ?1",
+                        [id],
+                        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                    )
+                    .ok();
+                row.and_then(|(mode, fp)| {
+                    if mode == "vault" {
+                        Some(state.assets_dir.join(id))
+                    } else {
+                        Path::new(&fp).parent().map(Path::to_path_buf)
+                    }
+                })
+            } else {
+                None
+            }
+        }
+        "repo" => repo_id
+            .as_deref()
+            .and_then(|rid| get_repo_root(&state, rid).ok()),
+        _ => None,
+    };
+
+    let mut srv = state.preview_server.lock().map_err(|e| e.to_string())?;
+    let session = srv.start_session(tab_id, title, html, theme, asset_root)?;
+    let _ = open_in_default_browser(&session.url);
+    Ok(session)
+}
+
+#[tauri::command]
+pub fn md_browser_preview_push(
+    state: State<'_, MarkdownState>,
+    tab_id: String,
+    title: String,
+    html: String,
+    theme: String,
+) -> Result<(), String> {
+    let srv = state.preview_server.lock().map_err(|e| e.to_string())?;
+    srv.push_update(&tab_id, title, html, theme)
+}
+
+#[tauri::command]
+pub fn md_browser_preview_stop(
+    state: State<'_, MarkdownState>,
+    tab_id: String,
+) -> Result<(), String> {
+    let mut srv = state.preview_server.lock().map_err(|e| e.to_string())?;
+    srv.stop_session(&tab_id)
 }

@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { isTauriRuntime } from "@/lib/api";
 import { buildMdAssetUrl } from "@/lib/markdownApi";
+import { useAppStore } from "@/store/useAppStore";
 import type { MdTabState } from "@/store/useMarkdownStore";
 import { renderMarkdown } from "./markdownRenderer";
 import { interpolateScrollTop, type SourceLineAnchor } from "./scrollSync";
@@ -31,6 +32,12 @@ export function MarkdownPreviewPane({
 
   const [html, setHtml] = useState("");
   const [frontmatter, setFrontmatter] = useState<Record<string, string> | null>(null);
+  const appTheme = useAppStore((s) => s.theme);
+  const isDark =
+    appTheme === "dark" ||
+    (appTheme === "system" &&
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches);
 
   // Render debounce 120 ms (đạt KPI 100–150 ms, không chặn luồng gõ)
   useEffect(() => {
@@ -41,7 +48,7 @@ export function MarkdownPreviewPane({
         ? (relPath: string) => buildMdAssetUrl(scopeId, relPath)
         : undefined;
     const timer = setTimeout(() => {
-      void renderMarkdown(tab.content, { resolveAssetUrl }).then((res) => {
+      void renderMarkdown(tab.content, { resolveAssetUrl, isDark }).then((res) => {
         if (cancelled) return;
         setHtml(res.html);
         setFrontmatter(res.frontmatter);
@@ -51,7 +58,7 @@ export function MarkdownPreviewPane({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [tab.content, tab.sourceKind, tab.docId, tab.repoId]);
+  }, [tab.content, tab.sourceKind, tab.docId, tab.repoId, isDark]);
 
   // Xây bảng ánh xạ `data-source-line` -> offsetTop sau mỗi lần render
   useEffect(() => {

@@ -20,7 +20,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isTauriRuntime } from "@/lib/api";
-import type { MdRepoFsEvent } from "@/lib/markdownApi";
+import { markdownApi, type MdRepoFsEvent } from "@/lib/markdownApi";
+import { useAppStore } from "@/store/useAppStore";
 import { useMarkdownStore } from "@/store/useMarkdownStore";
 import { createAutosaveScheduler } from "./editor/autosave";
 import { CodeMirrorEditor, type MarkdownEditorHandle } from "./editor/CodeMirrorEditor";
@@ -31,6 +32,7 @@ import { MathEditorPopup } from "./editor/MathEditorPopup";
 import { OutlinePanel } from "./editor/OutlinePanel";
 import { TableToolbar } from "./editor/TableToolbar";
 import { MarkdownPreviewPane } from "./preview/MarkdownPreviewPane";
+import { renderMarkdown } from "./preview/markdownRenderer";
 import { SnippetSettings } from "./settings/SnippetSettings";
 import { GitPanel } from "./sidebar/GitPanel";
 import { RepoSearchPanel } from "./sidebar/RepoSearchPanel";
@@ -44,6 +46,7 @@ export default function MarkdownWorkspace() {
     activeTabId,
     activeDiff,
     gitInfoByRepo,
+    browserPreviewByTab,
     repos,
     pendingJumpLine,
     sidebarTab,
@@ -66,8 +69,19 @@ export default function MarkdownWorkspace() {
     dismissTabConflict,
     consumePendingJumpLine,
     closeGitDiff,
+    setBrowserPreviewSession,
+    stopBrowserPreview,
     clearError,
   } = useMarkdownStore();
+
+  const appTheme = useAppStore((s) => s.theme);
+  const resolvedTheme: "light" | "dark" =
+    appTheme === "dark" ||
+    (appTheme === "system" &&
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-color-scheme: dark)").matches)
+      ? "dark"
+      : "light";
 
   const editorRef = useRef<MarkdownEditorHandle | null>(null);
   const [cursorInTable, setCursorInTable] = useState(false);
@@ -146,6 +160,71 @@ export default function MarkdownWorkspace() {
   }, [pendingJumpLine, activeTabId, consumePendingJumpLine]);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+  const activeBrowserSession = activeTab ? browserPreviewByTab[activeTab.id] ?? null : null;
+
+  const toggleBrowserPreview = async () => {
+    if (!activeTab || activeTab.isImage || !isTauriRuntime()) return;
+    if (activeBrowserSession) {
+      await stopBrowserPreview(activeTab.id);
+      return;
+    }
+    try {
+      const initial = await renderMarkdown(activeTab.content, {
+        isDark: resolvedTheme === "dark",
+      });
+      const session = await markdownApi.browserPreviewStart({
+        tabId: activeTab.id,
+        sourceKind: activeTab.sourceKind,
+        docId: activeTab.docId,
+        repoId: activeTab.repoId,
+        title: activeTab.title,
+        html: initial.html,
+        theme: resolvedTheme,
+      });
+      setBrowserPreviewSession(activeTab.id, session);
+      // Push lại bản HTML có đường dẫn ảnh tương đối đã gắn token server
+      const withAssets = await renderMarkdown(activeTab.content, {
+        isDark: resolvedTheme === "dark",
+        resolveAssetUrl: (rel) =>
+          `/assets/${activeTab.id}/${encodeURI(rel.replace(/^\.\//, ""))}?token=${session.token}`,
+      });
+      await markdownApi.browserPreviewPush({
+        tabId: activeTab.id,
+        title: activeTab.title,
+        html: withAssets.html,
+        theme: resolvedTheme,
+      });
+    } catch (err) {
+      useMarkdownStore.setState({ error: String(err) });
+    }
+  };
+
+  // Đẩy cập nhật HTML qua SSE (debounce 120 ms) khi đang bật Browser Live Preview
+  useEffect(() => {
+    if (!activeTab || !activeBrowserSession || !isTauriRuntime()) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void renderMarkdown(activeTab.content, {
+        isDark: resolvedTheme === "dark",
+        resolveAssetUrl: (rel) =>
+          `/assets/${activeTab.id}/${encodeURI(rel.replace(/^\.\//, ""))}?token=${activeBrowserSession.token}`,
+      }).then((res) => {
+        if (cancelled) return;
+        void markdownApi
+          .browserPreviewPush({
+            tabId: activeTab.id,
+            title: activeTab.title,
+            html: res.html,
+            theme: resolvedTheme,
+          })
+          .catch(() => {});
+      });
+    }, 120);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [activeTab?.id, activeTab?.title, activeTab?.content, activeBrowserSession, resolvedTheme]);
 
   // Auto-save debounce 1500 ms cho tab đang bật autosave (tạm dừng nếu có xung đột ngoài)
   const autosaveRef = useRef(
@@ -187,6 +266,11 @@ export default function MarkdownWorkspace() {
       if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === "g") {
         e.preventDefault();
         setSidebarTab("git");
+        return;
+      }
+      if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        void toggleBrowserPreview();
         return;
       }
       if (!activeTab) return;
@@ -404,11 +488,13 @@ export default function MarkdownWorkspace() {
                 <EditorToolbar
                   tab={activeTab}
                   tablePickerOpen={tablePickerOpen}
+                  browserPreviewActive={Boolean(activeBrowserSession)}
                   onSetTablePickerOpen={setTablePickerOpen}
                   onAction={(action) => editorRef.current?.runAction(action)}
                   onApplyColor={(mode, color) => editorRef.current?.applyColor(mode, color)}
                   onInsertTable={(rows, cols) => editorRef.current?.insertTable(rows, cols)}
                   onOpenMathPopup={openMathPopupAtCursor}
+                  onToggleBrowserPreview={() => void toggleBrowserPreview()}
                   onSave={() => void saveTab(activeTab.id)}
                 />
                 <TableToolbar

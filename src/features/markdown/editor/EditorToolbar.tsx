@@ -37,22 +37,26 @@ import { TableGridPicker } from "./TableGridPicker";
 export interface EditorToolbarProps {
   tab: MdTabState;
   tablePickerOpen: boolean;
+  browserPreviewActive: boolean;
   onSetTablePickerOpen: (open: boolean) => void;
   onAction: (action: MarkdownInlineAction) => void;
   onApplyColor: (mode: "text" | "highlight", color: string | null) => void;
   onInsertTable: (rows: number, cols: number) => void;
   onOpenMathPopup: () => void;
+  onToggleBrowserPreview: () => void;
   onSave: () => void;
 }
 
 export function EditorToolbar({
   tab,
   tablePickerOpen,
+  browserPreviewActive,
   onSetTablePickerOpen,
   onAction,
   onApplyColor,
   onInsertTable,
   onOpenMathPopup,
+  onToggleBrowserPreview,
   onSave,
 }: EditorToolbarProps) {
   const {
@@ -376,14 +380,18 @@ export function EditorToolbar({
           Xem trước
         </Button>
         <Button
-          variant="ghost"
+          variant={browserPreviewActive ? "secondary" : "ghost"}
           size="sm"
-          className="h-7 gap-1 px-2 text-xs"
-          title="Mở trên trình duyệt ngoài (P5 · Ctrl+Shift+B)"
-          disabled
+          className={`h-7 gap-1 px-2 text-xs ${browserPreviewActive ? "text-emerald-600 dark:text-emerald-400" : ""}`}
+          title={
+            browserPreviewActive
+              ? "Đang phát trên trình duyệt — bấm để dừng (Ctrl+Shift+B)"
+              : "Mở trên trình duyệt ngoài (Ctrl+Shift+B)"
+          }
+          onClick={onToggleBrowserPreview}
         >
           <Globe className="h-3.5 w-3.5" />
-          Trình duyệt
+          {browserPreviewActive ? "Dừng phát" : "Trình duyệt"}
         </Button>
       </div>
     </div>

@@ -87,6 +87,11 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { .. } = event {
                 let app = window.app_handle();
+                if let Some(md) = app.try_state::<markdown::MarkdownState>() {
+                    if let Ok(mut srv) = md.preview_server.lock() {
+                        srv.shutdown_all();
+                    }
+                }
                 if let (Some(db), Some(sidecar)) = (
                     app.try_state::<Database>(),
                     app.try_state::<Arc<ChecklistSidecar>>(),
@@ -248,6 +253,9 @@ pub fn run() {
             commands::markdown::md_git_config_user_set,
             commands::markdown::md_git_resolve_conflict,
             commands::markdown::md_git_abort_operation,
+            commands::markdown::md_browser_preview_start,
+            commands::markdown::md_browser_preview_push,
+            commands::markdown::md_browser_preview_stop,
             commands::markdown::md_read_file,
             commands::markdown::md_write_file,
             commands::markdown::md_get_file_pref,
