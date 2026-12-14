@@ -2,6 +2,8 @@
 // + click trực tiếp checkbox task list + đồng bộ cuộn 2 chiều theo `data-source-line`.
 
 import { useEffect, useRef, useState } from "react";
+import { isTauriRuntime } from "@/lib/api";
+import { buildMdAssetUrl } from "@/lib/markdownApi";
 import type { MdTabState } from "@/store/useMarkdownStore";
 import { renderMarkdown } from "./markdownRenderer";
 import { interpolateScrollTop, type SourceLineAnchor } from "./scrollSync";
@@ -33,8 +35,13 @@ export function MarkdownPreviewPane({
   // Render debounce 120 ms (đạt KPI 100–150 ms, không chặn luồng gõ)
   useEffect(() => {
     let cancelled = false;
+    const scopeId = tab.sourceKind === "standalone" ? tab.docId : tab.repoId;
+    const resolveAssetUrl =
+      scopeId && isTauriRuntime()
+        ? (relPath: string) => buildMdAssetUrl(scopeId, relPath)
+        : undefined;
     const timer = setTimeout(() => {
-      void renderMarkdown(tab.content).then((res) => {
+      void renderMarkdown(tab.content, { resolveAssetUrl }).then((res) => {
         if (cancelled) return;
         setHtml(res.html);
         setFrontmatter(res.frontmatter);
@@ -44,7 +51,7 @@ export function MarkdownPreviewPane({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [tab.content]);
+  }, [tab.content, tab.sourceKind, tab.docId, tab.repoId]);
 
   // Xây bảng ánh xạ `data-source-line` -> offsetTop sau mỗi lần render
   useEffect(() => {

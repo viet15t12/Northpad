@@ -25,6 +25,8 @@ import {
   lineNumbers,
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
+import { isTauriRuntime } from "@/lib/api";
+import { markdownApi } from "@/lib/markdownApi";
 import { useMarkdownStore, type MdTabState } from "@/store/useMarkdownStore";
 import { sanitizeInlineColorStyle } from "../preview/markdownRenderer";
 import {
@@ -336,7 +338,30 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
             ...historyKeymap,
           ]),
           EditorView.domEventHandlers({
-            paste: (event, view) => handleSmartPaste(view, event),
+            paste: (event, view) =>
+              handleSmartPaste(view, event, async (bytes, ext) => {
+                if (!isTauriRuntime()) {
+                  return URL.createObjectURL(
+                    new Blob([new Uint8Array(bytes)], { type: `image/${ext}` }),
+                  );
+                }
+                const curTab = useMarkdownStore
+                  .getState()
+                  .tabs.find((t) => t.id === tab.id);
+                if (!curTab) return null;
+                try {
+                  return await markdownApi.savePastedImage({
+                    sourceKind: curTab.sourceKind,
+                    docId: curTab.docId,
+                    repoId: curTab.repoId,
+                    relPath: curTab.relPath,
+                    bytes: Array.from(bytes),
+                    ext,
+                  });
+                } catch {
+                  return null;
+                }
+              }),
             scroll: (_event, view) => {
               if (!callbacksRef.current.onScrollLine) return;
               const topBlock = view.lineBlockAtHeight(view.scrollDOM.scrollTop + 12);

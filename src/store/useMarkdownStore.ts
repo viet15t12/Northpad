@@ -10,11 +10,13 @@ import {
   type MdOpenTab,
   type MdRepo,
   type MdSnippet,
+  type MdStorageMode,
   type MdUpsertSnippetInput,
   type MdViewMode,
 } from "@/lib/markdownApi";
 
 export type MdSidebarTab = "files" | "git" | "search";
+export type MdStandaloneFilter = "all" | "recent" | "favorites" | "uncategorized" | "folder";
 
 export interface MdTabState extends MdOpenTab {
   title: string;
@@ -97,6 +99,9 @@ interface MarkdownStoreState {
   tabs: MdTabState[];
   activeTabId: string | null;
   sidebarTab: MdSidebarTab;
+  standaloneFilter: MdStandaloneFilter;
+  activeFolderId: string | null;
+  importMode: MdStorageMode;
   sidebarOpen: boolean;
   outlineOpen: boolean;
   syncScroll: boolean;
@@ -110,12 +115,25 @@ interface MarkdownStoreState {
 
   bootstrap: () => Promise<void>;
   setSidebarTab: (tab: MdSidebarTab) => void;
+  setStandaloneFilter: (filter: MdStandaloneFilter, folderId?: string | null) => void;
+  setImportMode: (mode: MdStorageMode) => void;
   toggleSidebar: () => void;
   toggleOutline: () => void;
   toggleSyncScroll: () => void;
   setSnippetModalOpen: (open: boolean) => void;
 
+  createFolder: (name: string, parentId?: string | null) => Promise<MdFolder | null>;
+  renameFolder: (id: string, name: string) => Promise<void>;
+  moveFolder: (id: string, parentId: string | null) => Promise<void>;
+  deleteFolder: (id: string) => Promise<void>;
+
   createStandaloneDoc: (title?: string, folderId?: string | null) => Promise<void>;
+  importStandaloneDocs: (paths: string[], folderId?: string | null, mode?: MdStorageMode) => Promise<void>;
+  renameStandaloneDoc: (id: string, title: string) => Promise<void>;
+  moveStandaloneDoc: (id: string, folderId: string | null) => Promise<void>;
+  toggleFavoriteDoc: (id: string) => Promise<void>;
+  deleteStandaloneDoc: (id: string) => Promise<void>;
+  relinkStandaloneDoc: (id: string, newPath: string) => Promise<void>;
   openStandaloneDoc: (docId: string) => Promise<void>;
   setActiveTab: (tabId: string | null) => void;
   closeTab: (tabId: string) => void;
@@ -178,6 +196,9 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
   tabs: [],
   activeTabId: null,
   sidebarTab: "files",
+  standaloneFilter: "all",
+  activeFolderId: null,
+  importMode: "vault",
   sidebarOpen: true,
   outlineOpen: false,
   syncScroll: true,
@@ -278,10 +299,193 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
   },
 
   setSidebarTab: (sidebarTab) => set({ sidebarTab, sidebarOpen: true }),
+  setStandaloneFilter: (standaloneFilter, folderId = null) =>
+    set({
+      standaloneFilter,
+      activeFolderId: standaloneFilter === "folder" ? folderId : null,
+    }),
+  setImportMode: (importMode) => set({ importMode }),
   toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
   toggleOutline: () => set((s) => ({ outlineOpen: !s.outlineOpen })),
   toggleSyncScroll: () => set((s) => ({ syncScroll: !s.syncScroll })),
   setSnippetModalOpen: (snippetModalOpen) => set({ snippetModalOpen }),
+
+  createFolder: async (name, parentId = null) => {
+    const trimmed = name.trim();
+    if (!trimmed) return null;
+    if (!isTauriRuntime()) {
+      const now = Date.now();
+      const folder: MdFolder = {
+        id: crypto.randomUUID(),
+        name: trimmed,
+        parentId,
+        sort: 0,
+        createdAt: now,
+        updatedAt: now,
+      };
+      set((s) => ({ folders: [...s.folders, folder] }));
+      return folder;
+    }
+    try {
+      const created = await markdownApi.createFolder(trimmed, parentId);
+      set((s) => ({ folders: [...s.folders, created] }));
+      return created;
+    } catch (err) {
+      set({ error: String(err) });
+      return null;
+    }
+  },
+
+  renameFolder: async (id, name) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    if (isTauriRuntime()) {
+      try {
+        await markdownApi.renameFolder(id, trimmed);
+      } catch (err) {
+        set({ error: String(err) });
+        return;
+      }
+    }
+    set((s) => ({
+      folders: s.folders.map((f) =>
+        f.id === id ? { ...f, name: trimmed, updatedAt: Date.now() } : f,
+      ),
+    }));
+  },
+
+  moveFolder: async (id, parentId) => {
+    if (id === parentId) return;
+    if (isTauriRuntime()) {
+      try {
+        await markdownApi.moveFolder(id, parentId);
+      } catch (err) {
+        set({ error: String(err) });
+        return;
+      }
+    }
+    set((s) => ({
+      folders: s.folders.map((f) =>
+        f.id === id ? { ...f, parentId, updatedAt: Date.now() } : f,
+      ),
+    }));
+  },
+
+  deleteFolder: async (id) => {
+    if (isTauriRuntime()) {
+      try {
+        await markdownApi.deleteFolder(id);
+      } catch (err) {
+        set({ error: String(err) });
+        return;
+      }
+    }
+    set((s) => ({
+      folders: s.folders.filter((f) => f.id !== id && f.parentId !== id),
+      documents: s.documents.map((d) => (d.folderId === id ? { ...d, folderId: null } : d)),
+      activeFolderId: s.activeFolderId === id ? null : s.activeFolderId,
+      standaloneFilter: s.activeFolderId === id ? "all" : s.standaloneFilter,
+    }));
+  },
+
+  importStandaloneDocs: async (paths, folderId, mode) => {
+    if (paths.length === 0 || !isTauriRuntime()) return;
+    const targetFolder = folderId !== undefined ? folderId : get().activeFolderId;
+    const storageMode = mode ?? get().importMode;
+    try {
+      const imported = await markdownApi.importDocs(paths, targetFolder, storageMode);
+      set((s) => ({ documents: [...imported, ...s.documents] }));
+      if (imported.length === 1) {
+        await get().openStandaloneDoc(imported[0].id);
+      }
+    } catch (err) {
+      set({ error: String(err) });
+    }
+  },
+
+  renameStandaloneDoc: async (id, title) => {
+    const trimmed = title.trim();
+    if (!trimmed) return;
+    if (isTauriRuntime()) {
+      try {
+        await markdownApi.renameDoc(id, trimmed);
+      } catch (err) {
+        set({ error: String(err) });
+        return;
+      }
+    }
+    set((s) => ({
+      documents: s.documents.map((d) =>
+        d.id === id ? { ...d, title: trimmed, updatedAt: Date.now() } : d,
+      ),
+      tabs: s.tabs.map((t) =>
+        t.sourceKind === "standalone" && t.docId === id ? { ...t, title: trimmed } : t,
+      ),
+    }));
+  },
+
+  moveStandaloneDoc: async (id, folderId) => {
+    if (isTauriRuntime()) {
+      try {
+        await markdownApi.moveDoc(id, folderId);
+      } catch (err) {
+        set({ error: String(err) });
+        return;
+      }
+    }
+    set((s) => ({
+      documents: s.documents.map((d) =>
+        d.id === id ? { ...d, folderId, updatedAt: Date.now() } : d,
+      ),
+    }));
+  },
+
+  toggleFavoriteDoc: async (id) => {
+    const doc = get().documents.find((d) => d.id === id);
+    if (!doc) return;
+    const next = !doc.isFavorite;
+    if (isTauriRuntime()) {
+      try {
+        await markdownApi.toggleFavorite(id, next);
+      } catch (err) {
+        set({ error: String(err) });
+        return;
+      }
+    }
+    set((s) => ({
+      documents: s.documents.map((d) => (d.id === id ? { ...d, isFavorite: next } : d)),
+    }));
+  },
+
+  deleteStandaloneDoc: async (id) => {
+    if (isTauriRuntime()) {
+      try {
+        await markdownApi.deleteDoc(id);
+      } catch (err) {
+        set({ error: String(err) });
+        return;
+      }
+    }
+    const tab = get().tabs.find((t) => t.sourceKind === "standalone" && t.docId === id);
+    if (tab) {
+      get().closeTab(tab.id);
+    }
+    set((s) => ({
+      documents: s.documents.filter((d) => d.id !== id),
+    }));
+  },
+
+  relinkStandaloneDoc: async (id, newPath) => {
+    if (!isTauriRuntime()) return;
+    try {
+      const updated = await markdownApi.relinkDoc(id, newPath);
+      set((s) => ({
+        documents: s.documents.map((d) => (d.id === id ? updated : d)),
+      }));
+    } catch (err) {
+      set({ error: String(err) });
+    }
+  },
 
   createStandaloneDoc: async (title, folderId = null) => {
     const defaultTitle =
@@ -297,6 +501,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
         title: defaultTitle,
         storageMode: "vault",
         filePath: `md_vault/${id}.md`,
+        fileExists: true,
         isFavorite: false,
         wordCount: 2,
         createdAt: now,

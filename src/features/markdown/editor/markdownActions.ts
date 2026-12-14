@@ -384,10 +384,40 @@ export const smartMarkdownEnter: StateCommand = ({ state, dispatch }) => {
   return false;
 };
 
-/** Xử lý Smart Paste: bôi đen + dán URL -> `[text](url)`, hoặc dán bảng từ Excel/HTML -> bảng GFM. */
-export function handleSmartPaste(view: EditorView, event: ClipboardEvent): boolean {
+/** Xử lý Smart Paste: ảnh clipboard -> lưu vào assets/ và chèn `![](...)`; bôi đen + dán URL -> `[text](url)`; bảng Excel/HTML -> bảng GFM. */
+export function handleSmartPaste(
+  view: EditorView,
+  event: ClipboardEvent,
+  onPasteImage?: (bytes: Uint8Array, ext: string) => Promise<string | null>,
+): boolean {
   const dt = event.clipboardData;
   if (!dt) return false;
+
+  // 0. Dán ảnh chụp màn hình / ảnh từ clipboard
+  if (onPasteImage && dt.items) {
+    const imgItem = Array.from(dt.items).find((item) => item.type.startsWith("image/"));
+    if (imgItem) {
+      const file = imgItem.getAsFile();
+      if (file) {
+        event.preventDefault();
+        const ext = file.type.split("/")[1]?.replace("jpeg", "jpg") || "png";
+        const pos = view.state.selection.main.from;
+        const to = view.state.selection.main.to;
+        void file.arrayBuffer().then(async (buf) => {
+          const relPath = await onPasteImage(new Uint8Array(buf), ext);
+          if (!relPath) return;
+          const insert = `![](${relPath})`;
+          view.dispatch({
+            changes: { from: pos, to, insert },
+            selection: EditorSelection.cursor(pos + insert.length),
+          });
+          view.focus();
+        });
+        return true;
+      }
+    }
+  }
+
   const plain = dt.getData("text/plain") ?? "";
   const html = dt.getData("text/html") ?? "";
 

@@ -1,15 +1,21 @@
 //! Custom URI protocol `esach-md://` — phục vụ ảnh cục bộ trong Vault và Repo an toàn.
 //!
-//! Route dự kiến:
+//! Route:
 //! - `/asset/<scope_id>/<relative_path>`
+//!   - Nếu `scope_id` là `doc_id` trong `md_documents`:
+//!     - `storage_mode == 'vault'`: tìm trong `md_vault/assets/<doc_id>/` (chấp nhận cả `assets/<file>` hoặc `<file>`).
+//!     - `storage_mode == 'link'`: tìm tương đối so với thư mục chứa file gốc.
+//!   - Nếu `scope_id` là `repo_id` trong `md_repos`: tìm tương đối trong `root_path` của repo.
 //! Kiểm tra `canonicalize().starts_with(root)` để chống path traversal.
 //! Riêng file `.svg` luôn trả kèm `Content-Security-Policy: sandbox; default-src 'none'`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tauri::{
     http::{Request, Response},
-    Runtime, UriSchemeContext, UriSchemeResponder,
+    Manager, Runtime, UriSchemeContext, UriSchemeResponder,
 };
+
+use super::{repo::resolve_within_root, MarkdownState};
 
 pub const SCHEME: &str = "esach-md";
 
@@ -24,24 +30,122 @@ pub fn handler<R: Runtime>(
     request: Request<Vec<u8>>,
     responder: UriSchemeResponder,
 ) {
-    let _app = ctx.app_handle().clone();
+    let app = ctx.app_handle().clone();
     std::thread::spawn(move || {
-        let response = respond(&request);
+        let response = respond(&app, &request);
         responder.respond(response);
     });
 }
 
-fn respond(request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+fn respond<R: Runtime>(app: &tauri::AppHandle<R>, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     if request.method() == "OPTIONS" {
         return text_response(204, "");
     }
 
-    match parse_route(request.uri().path()) {
-        Some(MdRoute::Asset { .. }) => {
-            // P2/P3 sẽ resolve scope_id (doc_id/repo_id) từ MarkdownState + kiểm tra resolve_within_root.
-            text_response(404, "asset resolver pending P2/P3")
+    let raw_path = request.uri().path();
+    let decoded = percent_decode(raw_path);
+    match parse_route(&decoded) {
+        Some(MdRoute::Asset { scope_id, rel_path }) => {
+            let Some(path) = resolve_asset_path(app, scope_id, rel_path) else {
+                return text_response(404, "asset not found");
+            };
+            let Ok(bytes) = std::fs::read(&path) else {
+                return text_response(404, "asset unreadable");
+            };
+            let (content_type, is_svg) = content_type_for_path(&path);
+            let mut builder = Response::builder()
+                .status(200)
+                .header("Content-Type", content_type)
+                .header("Content-Length", bytes.len().to_string())
+                .header("Cache-Control", "public, max-age=3600")
+                .header("Access-Control-Allow-Origin", "*");
+            if is_svg {
+                builder = builder.header("Content-Security-Policy", "sandbox; default-src 'none'");
+            }
+            builder.body(bytes).unwrap_or_else(|_| {
+                Response::builder()
+                    .status(500)
+                    .body(Vec::new())
+                    .expect("static")
+            })
         }
         None => text_response(400, "bad esach-md path"),
+    }
+}
+
+fn resolve_asset_path<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    scope_id: &str,
+    rel_path: &str,
+) -> Option<PathBuf> {
+    let state = app.try_state::<MarkdownState>()?;
+    let db = state.db.lock().ok()?;
+
+    // 1. Thử tra cứu như doc_id trong md_documents
+    let doc_row = db
+        .query_row(
+            "SELECT storage_mode, file_path FROM md_documents WHERE id = ?1 AND deleted_at IS NULL",
+            [scope_id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .ok();
+
+    if let Some((storage_mode, file_path)) = doc_row {
+        let cleaned = rel_path.trim_start_matches("./").trim_start_matches('/');
+        if storage_mode == "vault" {
+            let doc_assets_root = state.assets_dir.join(scope_id);
+            let stripped = cleaned.strip_prefix("assets/").unwrap_or(cleaned);
+            if let Ok(resolved) = resolve_within_root(&doc_assets_root, stripped) {
+                return Some(resolved);
+            }
+            return resolve_within_root(&state.vault_dir, cleaned).ok();
+        } else {
+            let parent = Path::new(&file_path).parent()?;
+            return resolve_within_root(parent, cleaned).ok();
+        }
+    }
+
+    // 2. Thử tra cứu như repo_id trong md_repos
+    let repo_root: Option<String> = db
+        .query_row(
+            "SELECT root_path FROM md_repos WHERE id = ?1 AND deleted_at IS NULL",
+            [scope_id],
+            |r| r.get(0),
+        )
+        .ok();
+
+    if let Some(root) = repo_root {
+        let cleaned = rel_path.trim_start_matches("./").trim_start_matches('/');
+        return resolve_within_root(Path::new(&root), cleaned).ok();
+    }
+
+    None
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push((hi << 4) | lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
     }
 }
 
@@ -86,7 +190,7 @@ fn text_response(status: u16, msg: &str) -> Response<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_route, MdRoute};
+    use super::{parse_route, percent_decode, MdRoute};
 
     #[test]
     fn accepts_valid_asset_route() {
@@ -107,5 +211,12 @@ mod tests {
         assert_eq!(parse_route("/asset/abc/"), None);
         assert_eq!(parse_route("/other/abc/a.png"), None);
     }
-}
 
+    #[test]
+    fn decodes_percent_encoded_slashes() {
+        assert_eq!(
+            percent_decode("/asset%2F123%2Fimg%201.png"),
+            "/asset/123/img 1.png"
+        );
+    }
+}

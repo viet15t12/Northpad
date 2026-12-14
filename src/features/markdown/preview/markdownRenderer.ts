@@ -16,7 +16,7 @@ import rehypeStringify from "rehype-stringify";
 import { visit } from "unist-util-visit";
 
 export interface RenderMarkdownOptions {
-  assetBaseUrl?: string;
+  resolveAssetUrl?: (relPath: string) => string;
 }
 
 export interface RenderedMarkdown {
@@ -236,6 +236,158 @@ const SANITIZE_SCHEMA = {
   },
 };
 
+const EMOJI_MAP: Record<string, string> = {
+  smile: "😄",
+  grin: "😁",
+  joy: "😂",
+  wink: "😉",
+  heart: "❤️",
+  fire: "🔥",
+  rocket: "🚀",
+  sparkles: "✨",
+  star: "⭐",
+  tada: "🎉",
+  bulb: "💡",
+  memo: "📝",
+  book: "📖",
+  books: "📚",
+  bookmark: "🔖",
+  check: "✅",
+  white_check_mark: "✅",
+  heavy_check_mark: "✔️",
+  x: "❌",
+  warning: "⚠️",
+  info: "ℹ️",
+  question: "❓",
+  exclamation: "❗",
+  bug: "🐛",
+  wrench: "🔧",
+  hammer: "🔨",
+  gear: "⚙️",
+  lock: "🔒",
+  key: "🔑",
+  pin: "📌",
+  pushpin: "📌",
+  calendar: "📅",
+  clock: "🕒",
+  hourglass: "⏳",
+  thumbsup: "👍",
+  "+1": "👍",
+  thumbsdown: "👎",
+  "-1": "👎",
+  clap: "👏",
+  eyes: "👀",
+  "100": "💯",
+  zap: "⚡",
+  package: "📦",
+  folder: "📁",
+  page_facing_up: "📄",
+  link: "🔗",
+};
+
+const EMOJI_RE = /:([a-z0-9_+-]+):/gi;
+
+const CALLOUT_META: Record<string, { label: string; icon: string }> = {
+  note: { label: "Ghi chú", icon: "ℹ️" },
+  tip: { label: "Mẹo", icon: "💡" },
+  important: { label: "Quan trọng", icon: "📌" },
+  warning: { label: "Cảnh báo", icon: "⚠️" },
+  caution: { label: "Lưu ý rủi ro", icon: "🛑" },
+};
+
+/** Plugin rehype E3: chuyển blockquote `> [!NOTE]` / `[!WARNING]`... thành Callout chuẩn GitHub. */
+function rehypeGithubCallouts() {
+  return (tree: unknown) => {
+    visit(tree as Parameters<typeof visit>[0], "element", (node: unknown) => {
+      const el = node as {
+        tagName?: string;
+        properties?: Record<string, unknown>;
+        children?: Array<{
+          type?: string;
+          tagName?: string;
+          value?: string;
+          properties?: Record<string, unknown>;
+          children?: Array<{ type?: string; value?: string; tagName?: string }>;
+        }>;
+      };
+      if (el.tagName !== "blockquote" || !Array.isArray(el.children)) return;
+      const firstP = el.children.find((c) => c.type === "element" && c.tagName === "p");
+      if (!firstP || !Array.isArray(firstP.children) || firstP.children.length === 0) return;
+      const firstChild = firstP.children[0];
+      if (firstChild.type !== "text" || typeof firstChild.value !== "string") return;
+
+      const match = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\r?\n|\s+|$)/i.exec(
+        firstChild.value,
+      );
+      if (!match) return;
+
+      const kind = match[1].toLowerCase();
+      const meta = CALLOUT_META[kind];
+      if (!meta) return;
+
+      firstChild.value = firstChild.value.slice(match[0].length);
+      if (firstChild.value === "" && firstP.children.length === 1) {
+        el.children = el.children.filter((c) => c !== firstP);
+      }
+
+      if (!el.properties) el.properties = {};
+      el.properties.className = ["md-callout", `md-callout-${kind}`];
+      el.children.unshift({
+        type: "element",
+        tagName: "div",
+        properties: { className: ["md-callout-title"] },
+        children: [{ type: "text", value: `${meta.icon} ${meta.label}` }],
+      });
+    });
+  };
+}
+
+/** Plugin rehype E3: thay thế emoji shortcode `:smile:` trong text node (bỏ qua code/pre/math). */
+function rehypeEmojiShortcodes() {
+  return (tree: unknown) => {
+    const walk = (node: unknown, inCode: boolean) => {
+      if (!node || typeof node !== "object") return;
+      const n = node as {
+        type?: string;
+        tagName?: string;
+        value?: string;
+        children?: unknown[];
+      };
+      const nextInCode =
+        inCode || n.tagName === "code" || n.tagName === "pre" || n.tagName === "math";
+      if (n.type === "text" && !nextInCode && typeof n.value === "string" && n.value.includes(":")) {
+        n.value = n.value.replace(EMOJI_RE, (full, code: string) => {
+          return EMOJI_MAP[code.toLowerCase()] ?? full;
+        });
+      }
+      if (Array.isArray(n.children)) {
+        for (const child of n.children) walk(child, nextInCode);
+      }
+    };
+    walk(tree, false);
+  };
+}
+
+/** Plugin rehype: rewrite đường dẫn ảnh tương đối sang `esach-md://` hoặc URL của Browser Preview. */
+function rehypeRewriteRelativeImages(resolveAssetUrl?: (relPath: string) => string) {
+  return (tree: unknown) => {
+    if (!resolveAssetUrl) return;
+    visit(tree as Parameters<typeof visit>[0], "element", (node: unknown) => {
+      const el = node as { tagName?: string; properties?: Record<string, unknown> };
+      if (el.tagName !== "img" || !el.properties) return;
+      const src = typeof el.properties.src === "string" ? el.properties.src.trim() : "";
+      if (
+        !src ||
+        /^(https?:|data:|blob:|esach-md:|asset:)/i.test(src) ||
+        src.startsWith("//")
+      ) {
+        return;
+      }
+      el.properties.src = resolveAssetUrl(src);
+    });
+  };
+}
+
 const baseProcessor = unified()
   .use(remarkParse)
   .use(remarkFrontmatter, ["yaml"])
@@ -244,6 +396,8 @@ const baseProcessor = unified()
   .use(remarkRehype, { allowDangerousHtml: true })
   .use(rehypeRaw)
   .use(rehypeSourceLinesAndAnchors)
+  .use(rehypeGithubCallouts)
+  .use(rehypeEmojiShortcodes)
   .use(rehypeKatex, { strict: false, throwOnError: false })
   .use(rehypeHighlight, { detect: false, ignoreMissing: true })
   .use(rehypeSanitize, SANITIZE_SCHEMA)
@@ -252,16 +406,36 @@ const baseProcessor = unified()
 
 export async function renderMarkdown(
   source: string,
-  _options: RenderMarkdownOptions = {},
+  options: RenderMarkdownOptions = {},
 ): Promise<RenderedMarkdown> {
   const hasMath = /\$[^$\n]+\$|\$\$[\s\S]+?\$\$/.test(source);
   if (hasMath) {
     await ensureKatexCss();
   }
   const { frontmatter } = parseSimpleYamlFrontmatter(source);
-  const file = await baseProcessor.process(source);
+  const html = options.resolveAssetUrl
+    ? String(
+        await unified()
+          .use(remarkParse)
+          .use(remarkFrontmatter, ["yaml"])
+          .use(remarkGfm)
+          .use(remarkMath)
+          .use(remarkRehype, { allowDangerousHtml: true })
+          .use(rehypeRaw)
+          .use(rehypeSourceLinesAndAnchors)
+          .use(rehypeGithubCallouts)
+          .use(rehypeEmojiShortcodes)
+          .use(rehypeKatex, { strict: false, throwOnError: false })
+          .use(rehypeHighlight, { detect: false, ignoreMissing: true })
+          .use(rehypeSanitize, SANITIZE_SCHEMA)
+          .use(rehypeStrictColorStyle)
+          .use(() => rehypeRewriteRelativeImages(options.resolveAssetUrl))
+          .use(rehypeStringify)
+          .process(source),
+      )
+    : String(await baseProcessor.process(source));
   return {
-    html: String(file),
+    html,
     frontmatter,
     hasMath,
   };

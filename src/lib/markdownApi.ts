@@ -1,6 +1,6 @@
 // Wrapper Tauri IPC & kiểu dữ liệu TypeScript cho phân hệ Markdown độc lập.
 
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
 export type MdStorageMode = "vault" | "link";
 export type MdSourceKind = "standalone" | "repo";
@@ -22,6 +22,7 @@ export interface MdDocument {
   title: string;
   storageMode: MdStorageMode;
   filePath: string;
+  fileExists: boolean;
   isFavorite: boolean;
   wordCount: number;
   createdAt: number;
@@ -127,13 +128,60 @@ export interface MdGitRepoInfo {
   files: MdGitFileStatus[];
 }
 
+export function buildMdAssetUrl(scopeId: string, relPath: string): string {
+  const cleaned = relPath.replace(/^\.\//, "").replace(/^\/+/, "");
+  return convertFileSrc(`asset/${scopeId}/${cleaned}`, "esach-md");
+}
+
 export const markdownApi = {
   listWorkspace: () => invoke<MdWorkspaceSnapshot>("md_list_workspace"),
+  createFolder: (name: string, parentId: string | null = null) =>
+    invoke<MdFolder>("md_create_folder", { name, parentId }),
+  renameFolder: (id: string, name: string) =>
+    invoke<void>("md_rename_folder", { id, name }),
+  moveFolder: (id: string, parentId: string | null) =>
+    invoke<void>("md_move_folder", { id, parentId }),
+  deleteFolder: (id: string) => invoke<void>("md_delete_folder", { id }),
   createDoc: (title: string, folderId: string | null = null, initialContent?: string) =>
     invoke<MdDocument>("md_create_doc", {
       title,
       folderId,
       initialContent: initialContent ?? null,
+    }),
+  importDocs: (
+    paths: string[],
+    folderId: string | null,
+    storageMode: MdStorageMode,
+  ) =>
+    invoke<MdDocument[]>("md_import_docs", {
+      paths,
+      folderId,
+      storageMode,
+    }),
+  renameDoc: (id: string, title: string) =>
+    invoke<void>("md_rename_doc", { id, title }),
+  moveDoc: (id: string, folderId: string | null) =>
+    invoke<void>("md_move_doc", { id, folderId }),
+  deleteDoc: (id: string) => invoke<void>("md_delete_doc", { id }),
+  relinkDoc: (id: string, newPath: string) =>
+    invoke<MdDocument>("md_relink_doc", { id, newPath }),
+  toggleFavorite: (id: string, isFavorite: boolean) =>
+    invoke<void>("md_toggle_favorite", { id, isFavorite }),
+  savePastedImage: (args: {
+    sourceKind: MdSourceKind;
+    docId?: string | null;
+    repoId?: string | null;
+    relPath?: string | null;
+    bytes: number[];
+    ext: string;
+  }) =>
+    invoke<string>("md_save_pasted_image", {
+      sourceKind: args.sourceKind,
+      docId: args.docId ?? null,
+      repoId: args.repoId ?? null,
+      relPath: args.relPath ?? null,
+      bytes: args.bytes,
+      ext: args.ext,
     }),
   readFile: (args: {
     sourceKind: MdSourceKind;

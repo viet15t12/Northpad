@@ -7,7 +7,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use tauri::State;
 
-use crate::markdown::{now_ms, repo::resolve_within_root, vault::write_atomic, MarkdownState};
+use crate::markdown::{
+    now_ms,
+    repo::resolve_within_root,
+    vault::{save_image_bytes, write_atomic},
+    MarkdownState,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,6 +33,7 @@ pub struct MdDocument {
     pub title: String,
     pub storage_mode: String,
     pub file_path: String,
+    pub file_exists: bool,
     pub is_favorite: bool,
     pub word_count: i64,
     pub created_at: i64,
@@ -232,7 +238,11 @@ pub fn md_list_workspace(state: State<'_, MarkdownState>) -> Result<MdWorkspaceS
                 folder_id: row.get(1)?,
                 title: row.get(2)?,
                 storage_mode: row.get(3)?,
-                file_path: row.get(4)?,
+                file_path: {
+                    let p: String = row.get(4)?;
+                    p
+                },
+                file_exists: Path::new(&row.get::<_, String>(4)?).exists(),
                 is_favorite: row.get::<_, i64>(5)? != 0,
                 word_count: row.get(6)?,
                 created_at: row.get(7)?,
@@ -317,6 +327,7 @@ pub fn md_create_doc(
         title: final_title,
         storage_mode: "vault".to_string(),
         file_path: path_str,
+        file_exists: true,
         is_favorite: false,
         word_count: wc,
         created_at: now,
@@ -783,4 +794,382 @@ pub fn md_import_snippets(
         }
     }
     Ok(imported)
+}
+
+// ============================================================================
+// P2: Kho tài liệu độc lập (Cây thư mục ảo, Vault/Link, Import, Relink, Dán ảnh)
+// ============================================================================
+
+#[tauri::command]
+pub fn md_create_folder(
+    state: State<'_, MarkdownState>,
+    name: String,
+    parent_id: Option<String>,
+) -> Result<MdFolder, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Tên thư mục không được để trống".to_string());
+    }
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = now_ms();
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.execute(
+        "INSERT INTO md_folders (id, name, parent_id, sort, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 0, ?4, ?4)",
+        params![id, trimmed, parent_id, now],
+    )
+    .map_err(|e| e.to_string())?;
+
+    Ok(MdFolder {
+        id,
+        name: trimmed.to_string(),
+        parent_id,
+        sort: 0,
+        created_at: now,
+        updated_at: now,
+    })
+}
+
+#[tauri::command]
+pub fn md_rename_folder(
+    state: State<'_, MarkdownState>,
+    id: String,
+    name: String,
+) -> Result<(), String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("Tên thư mục không được để trống".to_string());
+    }
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.execute(
+        "UPDATE md_folders SET name = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL",
+        params![trimmed, now_ms(), id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn md_move_folder(
+    state: State<'_, MarkdownState>,
+    id: String,
+    parent_id: Option<String>,
+) -> Result<(), String> {
+    if parent_id.as_deref() == Some(id.as_str()) {
+        return Err("Không thể di chuyển thư mục vào chính nó".to_string());
+    }
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+
+    // Chặn vòng lặp: kiểm tra parent_id không phải con cháu của id
+    let mut cursor = parent_id.clone();
+    while let Some(curr_id) = cursor {
+        if curr_id == id {
+            return Err("Không thể di chuyển thư mục vào thư mục con của chính nó".to_string());
+        }
+        cursor = db
+            .query_row(
+                "SELECT parent_id FROM md_folders WHERE id = ?1",
+                [&curr_id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .ok()
+            .flatten();
+    }
+
+    db.execute(
+        "UPDATE md_folders SET parent_id = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL",
+        params![parent_id, now_ms(), id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn md_delete_folder(state: State<'_, MarkdownState>, id: String) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    // Đưa các tài liệu bên trong về Chưa phân loại trước khi xoá thư mục
+    db.execute(
+        "UPDATE md_documents SET folder_id = NULL, updated_at = ?1 WHERE folder_id = ?2",
+        params![now_ms(), id],
+    )
+    .map_err(|e| e.to_string())?;
+    db.execute("DELETE FROM md_folders WHERE id = ?1", [&id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn md_rename_doc(
+    state: State<'_, MarkdownState>,
+    id: String,
+    title: String,
+) -> Result<(), String> {
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return Err("Tên tài liệu không được để trống".to_string());
+    }
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.execute(
+        "UPDATE md_documents SET title = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL",
+        params![trimmed, now_ms(), id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn md_move_doc(
+    state: State<'_, MarkdownState>,
+    id: String,
+    folder_id: Option<String>,
+) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.execute(
+        "UPDATE md_documents SET folder_id = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL",
+        params![folder_id, now_ms(), id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn md_toggle_favorite(
+    state: State<'_, MarkdownState>,
+    id: String,
+    is_favorite: bool,
+) -> Result<(), String> {
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.execute(
+        "UPDATE md_documents SET is_favorite = ?1, updated_at = ?2 WHERE id = ?3 AND deleted_at IS NULL",
+        params![if is_favorite { 1 } else { 0 }, now_ms(), id],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn md_delete_doc(state: State<'_, MarkdownState>, id: String) -> Result<(), String> {
+    let (storage_mode, file_path): (String, String) = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        db.query_row(
+            "SELECT storage_mode, file_path FROM md_documents WHERE id = ?1",
+            [&id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|e| format!("Không tìm thấy tài liệu: {e}"))?
+    };
+
+    if storage_mode == "vault" {
+        let _ = fs::remove_file(&file_path);
+        let doc_assets = state.assets_dir.join(&id);
+        if doc_assets.exists() {
+            let _ = fs::remove_dir_all(doc_assets);
+        }
+    }
+
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.execute("DELETE FROM md_open_tabs WHERE doc_id = ?1", [&id])
+        .map_err(|e| e.to_string())?;
+    db.execute("DELETE FROM md_documents WHERE id = ?1", [&id])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn md_relink_doc(
+    state: State<'_, MarkdownState>,
+    id: String,
+    new_path: String,
+) -> Result<MdDocument, String> {
+    let path = Path::new(&new_path);
+    if !path.is_file() {
+        return Err("Đường dẫn mới không phải file hợp lệ".to_string());
+    }
+    let content = fs::read_to_string(path).unwrap_or_default();
+    let wc = count_words(&content);
+    let now = now_ms();
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+    db.execute(
+        "UPDATE md_documents SET file_path = ?1, word_count = ?2, updated_at = ?3 WHERE id = ?4",
+        params![new_path, wc, now, id],
+    )
+    .map_err(|e| e.to_string())?;
+
+    db.query_row(
+        "SELECT id, folder_id, title, storage_mode, file_path, is_favorite, word_count,
+                created_at, last_opened_at, updated_at
+         FROM md_documents WHERE id = ?1",
+        [&id],
+        |row| {
+            let fp: String = row.get(4)?;
+            let exists = Path::new(&fp).exists();
+            Ok(MdDocument {
+                id: row.get(0)?,
+                folder_id: row.get(1)?,
+                title: row.get(2)?,
+                storage_mode: row.get(3)?,
+                file_path: fp,
+                file_exists: exists,
+                is_favorite: row.get::<_, i64>(5)? != 0,
+                word_count: row.get(6)?,
+                created_at: row.get(7)?,
+                last_opened_at: row.get(8)?,
+                updated_at: row.get(9)?,
+            })
+        },
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn collect_md_files(path: &Path, out: &mut Vec<PathBuf>) {
+    if path.is_file() {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.to_ascii_lowercase());
+        if matches!(ext.as_deref(), Some("md") | Some("mdx") | Some("txt")) {
+            out.push(path.to_path_buf());
+        }
+    } else if path.is_dir() {
+        if let Ok(entries) = fs::read_dir(path) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                    if name.starts_with('.') || name == "node_modules" {
+                        continue;
+                    }
+                }
+                collect_md_files(&p, out);
+            }
+        }
+    }
+}
+
+#[tauri::command]
+pub fn md_import_docs(
+    state: State<'_, MarkdownState>,
+    paths: Vec<String>,
+    folder_id: Option<String>,
+    storage_mode: String,
+) -> Result<Vec<MdDocument>, String> {
+    let mode = if storage_mode == "link" {
+        "link"
+    } else {
+        "vault"
+    };
+    let mut files = Vec::new();
+    for raw in &paths {
+        collect_md_files(Path::new(raw), &mut files);
+    }
+    if files.is_empty() {
+        return Err("Không tìm thấy file Markdown (.md/.mdx/.txt) nào để nhập".to_string());
+    }
+
+    let mut imported = Vec::new();
+    let now = now_ms();
+    let db = state.db.lock().map_err(|e| e.to_string())?;
+
+    for src in files {
+        let Ok(content) = fs::read_to_string(&src) else {
+            continue;
+        };
+        let title = src
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Tài liệu")
+            .to_string();
+        let id = uuid::Uuid::new_v4().to_string();
+        let wc = count_words(&content);
+
+        let final_path = if mode == "vault" {
+            let dest = state.vault_dir.join(format!("{id}.md"));
+            write_atomic(&dest, content.as_bytes())?;
+            dest.to_string_lossy().to_string()
+        } else {
+            src.to_string_lossy().to_string()
+        };
+
+        db.execute(
+            "INSERT INTO md_documents (
+                id, folder_id, title, storage_mode, file_path, is_favorite,
+                word_count, created_at, last_opened_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, NULL, ?7)",
+            params![id, folder_id, title, mode, final_path, wc, now],
+        )
+        .map_err(|e| e.to_string())?;
+
+        imported.push(MdDocument {
+            id,
+            folder_id: folder_id.clone(),
+            title,
+            storage_mode: mode.to_string(),
+            file_path: final_path,
+            file_exists: true,
+            is_favorite: false,
+            word_count: wc,
+            created_at: now,
+            last_opened_at: None,
+            updated_at: now,
+        });
+    }
+
+    Ok(imported)
+}
+
+#[tauri::command]
+pub fn md_save_pasted_image(
+    state: State<'_, MarkdownState>,
+    source_kind: String,
+    doc_id: Option<String>,
+    repo_id: Option<String>,
+    rel_path: Option<String>,
+    bytes: Vec<u8>,
+    ext: String,
+) -> Result<String, String> {
+    match source_kind.as_str() {
+        "standalone" => {
+            let id = doc_id.ok_or_else(|| "Thiếu docId".to_string())?;
+            let (storage_mode, file_path): (String, String) = {
+                let db = state.db.lock().map_err(|e| e.to_string())?;
+                db.query_row(
+                    "SELECT storage_mode, file_path FROM md_documents WHERE id = ?1 AND deleted_at IS NULL",
+                    [&id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .map_err(|e| format!("Không tìm thấy tài liệu: {e}"))?
+            };
+
+            let target_dir = if storage_mode == "vault" {
+                state.assets_dir.join(&id)
+            } else {
+                Path::new(&file_path)
+                    .parent()
+                    .ok_or_else(|| "Không xác định được thư mục chứa file liên kết".to_string())?
+                    .join("assets")
+            };
+            let (_full, filename) = save_image_bytes(&target_dir, &bytes, &ext)?;
+            Ok(format!("./assets/{filename}"))
+        }
+        "repo" => {
+            let rid = repo_id.ok_or_else(|| "Thiếu repoId".to_string())?;
+            let rel = rel_path.ok_or_else(|| "Thiếu relPath".to_string())?;
+            let root: String = {
+                let db = state.db.lock().map_err(|e| e.to_string())?;
+                db.query_row(
+                    "SELECT root_path FROM md_repos WHERE id = ?1 AND deleted_at IS NULL",
+                    [&rid],
+                    |r| r.get(0),
+                )
+                .map_err(|e| format!("Không tìm thấy repo: {e}"))?
+            };
+            let doc_full = resolve_within_root(Path::new(&root), &rel)?;
+            let parent = doc_full
+                .parent()
+                .ok_or_else(|| "Không xác định được thư mục cha".to_string())?;
+            let target_dir = parent.join("assets");
+            let (_full, filename) = save_image_bytes(&target_dir, &bytes, &ext)?;
+            Ok(format!("./assets/{filename}"))
+        }
+        _ => Err(format!("Loại nguồn không hợp lệ: {source_kind}")),
+    }
 }

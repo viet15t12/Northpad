@@ -1,10 +1,7 @@
 //! Quản lý `md_vault/`, lưu ảnh clipboard và ghi file nguyên tử (atomic write).
-//!
-//! P0: Cung cấp các helper an toàn (`write_atomic`, `cleanup_tmp`).
-//! P2: Bổ sung CRUD file trong vault, relink file ngoài và lưu ảnh dán từ clipboard.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Ghi file nguyên tử bằng cách ghi ra file tạm cùng thư mục rồi `rename`.
 pub fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -44,3 +41,35 @@ pub fn cleanup_tmp(dir: &Path) {
     }
 }
 
+/// Chuẩn hoá phần mở rộng ảnh cho phép khi dán từ clipboard.
+pub fn normalize_image_ext(ext: &str) -> &'static str {
+    match ext.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
+        "jpg" | "jpeg" => "jpg",
+        "webp" => "webp",
+        "gif" => "gif",
+        "avif" => "avif",
+        "bmp" => "bmp",
+        _ => "png",
+    }
+}
+
+/// Lưu ảnh dán từ clipboard vào thư mục đích và trả về `(đường dẫn đầy đủ, tên file)`.
+pub fn save_image_bytes(
+    target_dir: &Path,
+    bytes: &[u8],
+    ext: &str,
+) -> Result<(PathBuf, String), String> {
+    if bytes.is_empty() {
+        return Err("Dữ liệu ảnh trống".to_string());
+    }
+    if bytes.len() > 25 * 1024 * 1024 {
+        return Err("Ảnh vượt quá giới hạn 25 MB".to_string());
+    }
+    let clean_ext = normalize_image_ext(ext);
+    let short_id = &uuid::Uuid::new_v4().to_string()[..8];
+    let ts = super::now_ms();
+    let filename = format!("img-{ts}-{short_id}.{clean_ext}");
+    let full_path = target_dir.join(&filename);
+    write_atomic(&full_path, bytes)?;
+    Ok((full_path, filename))
+}

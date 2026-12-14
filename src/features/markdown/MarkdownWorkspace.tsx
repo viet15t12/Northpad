@@ -3,6 +3,7 @@
 // + Outline TOC + Auto-save theo từng file + Màu chữ/nền + Lưới bảng & TableToolbar + MathEditorPopup + Snippets.
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   FileCode2,
   FilePlus2,
@@ -13,8 +14,10 @@ import {
   PanelLeftOpen,
   RefreshCw,
   Search,
+  Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { isTauriRuntime } from "@/lib/api";
 import { useMarkdownStore } from "@/store/useMarkdownStore";
 import { createAutosaveScheduler } from "./editor/autosave";
 import { CodeMirrorEditor, type MarkdownEditorHandle } from "./editor/CodeMirrorEditor";
@@ -59,6 +62,7 @@ export default function MarkdownWorkspace() {
   const [tablePickerOpen, setTablePickerOpen] = useState(false);
   const [editorScrollLine, setEditorScrollLine] = useState<number | null>(null);
   const [splitRatio, setSplitRatio] = useState(50);
+  const [osDragging, setOsDragging] = useState(false);
 
   const [mathPopup, setMathPopup] = useState<{
     open: boolean;
@@ -77,6 +81,32 @@ export default function MarkdownWorkspace() {
       void bootstrap();
     }
   }, [initialized, bootstrap]);
+
+  // Lắng nghe kéo thả file/thư mục .md từ hệ điều hành vào Kho tài liệu
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | undefined;
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (event.payload.type === "over") {
+          setOsDragging(true);
+        } else if (event.payload.type === "drop") {
+          setOsDragging(false);
+          const paths = event.payload.paths;
+          if (paths.length > 0) {
+            void useMarkdownStore.getState().importStandaloneDocs(paths);
+          }
+        } else {
+          setOsDragging(false);
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
 
@@ -177,7 +207,15 @@ export default function MarkdownWorkspace() {
   };
 
   return (
-    <div className="-m-6 flex h-[calc(100%+3rem)] w-[calc(100%+3rem)] overflow-hidden bg-background text-foreground">
+    <div className="relative -m-6 flex h-[calc(100%+3rem)] w-[calc(100%+3rem)] overflow-hidden bg-background text-foreground">
+      {osDragging && (
+        <div className="pointer-events-none absolute inset-0 z-50 flex items-center justify-center bg-primary/10 backdrop-blur-[1px]">
+          <div className="flex flex-col items-center gap-2 rounded-xl border-2 border-dashed border-primary bg-background/95 px-8 py-6 shadow-xl">
+            <Upload className="h-8 w-8 text-primary" />
+            <p className="text-sm font-semibold">Thả tệp Markdown (.md) để nhập vào Kho tài liệu</p>
+          </div>
+        </div>
+      )}
       {/* Sidebar trái: Kho tài liệu + Dự án & Git / Git / Search */}
       {sidebarOpen && (
         <aside className="flex w-72 shrink-0 flex-col border-r bg-card/60">
