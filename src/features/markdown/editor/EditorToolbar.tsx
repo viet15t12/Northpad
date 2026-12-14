@@ -369,7 +369,11 @@ export function EditorToolbar({
             variant={syncScroll ? "secondary" : "ghost"}
             size="icon"
             className="h-7 w-7"
-            title={syncScroll ? "Đang đồng bộ cuộn 2 chiều" : "Đã tắt đồng bộ cuộn"}
+            title={
+              syncScroll
+                ? "Đang tự cuộn Xem trước tới vị trí đang soạn (2 bên vẫn kéo độc lập)"
+                : "Đã tắt tự cuộn Xem trước khi soạn"
+            }
             onClick={toggleSyncScroll}
           >
             {syncScroll ? <Link2 className="h-3.5 w-3.5" /> : <Link2Off className="h-3.5 w-3.5" />}

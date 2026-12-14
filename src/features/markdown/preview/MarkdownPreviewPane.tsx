@@ -12,23 +12,21 @@ import "./markdownPreview.css";
 
 export interface MarkdownPreviewPaneProps {
   tab: MdTabState;
-  syncScroll: boolean;
-  editorScrollLine?: number | null;
-  onPreviewScrollLine?: (line: number) => void;
+  followEdit: boolean;
+  editTarget?: { line: number; seq: number } | null;
   onToggleTaskLine?: (lineNumber: number, checked: boolean) => void;
 }
 
 export function MarkdownPreviewPane({
   tab,
-  syncScroll,
-  editorScrollLine,
-  onPreviewScrollLine,
+  followEdit,
+  editTarget,
   onToggleTaskLine,
 }: MarkdownPreviewPaneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const anchorsRef = useRef<SourceLineAnchor[]>([]);
-  const ignoringScrollRef = useRef(false);
+  const lastScrolledSeqRef = useRef<number>(0);
 
   const [html, setHtml] = useState("");
   const [frontmatter, setFrontmatter] = useState<Record<string, string> | null>(null);
@@ -74,35 +72,29 @@ export function MarkdownPreviewPane({
     });
     list.sort((a, b) => a.line - b.line);
     anchorsRef.current = list;
-  }, [html]);
 
-  // Đồng bộ cuộn từ Editor -> Preview
-  useEffect(() => {
-    if (!syncScroll || !editorScrollLine || !containerRef.current) return;
-    const top = interpolateScrollTop(anchorsRef.current, editorScrollLine);
-    ignoringScrollRef.current = true;
-    containerRef.current.scrollTop = Math.max(0, top - 24);
-    const t = setTimeout(() => {
-      ignoringScrollRef.current = false;
-    }, 80);
-    return () => clearTimeout(t);
-  }, [editorScrollLine, syncScroll]);
-
-  // Đồng bộ cuộn từ Preview -> Editor
-  const handleScroll = () => {
-    if (!syncScroll || ignoringScrollRef.current || !containerRef.current || !onPreviewScrollLine) {
-      return;
+    // Sau khi render xong HTML mới: chỉ cuộn Preview tới dòng đang soạn nếu dòng đó nằm ngoài khung nhìn
+    if (
+      followEdit &&
+      editTarget &&
+      editTarget.seq !== lastScrolledSeqRef.current &&
+      containerRef.current &&
+      list.length > 0
+    ) {
+      lastScrolledSeqRef.current = editTarget.seq;
+      const elScroll = containerRef.current;
+      const targetTop = interpolateScrollTop(list, editTarget.line);
+      const viewTop = elScroll.scrollTop;
+      const viewBottom = viewTop + elScroll.clientHeight;
+      const margin = 72;
+      if (targetTop < viewTop + margin || targetTop > viewBottom - margin) {
+        elScroll.scrollTo({
+          top: Math.max(0, targetTop - elScroll.clientHeight * 0.35),
+          behavior: "smooth",
+        });
+      }
     }
-    const scrollTop = containerRef.current.scrollTop + 24;
-    const anchors = anchorsRef.current;
-    if (anchors.length === 0) return;
-    let best = anchors[0];
-    for (const a of anchors) {
-      if (a.offsetTop <= scrollTop) best = a;
-      else break;
-    }
-    onPreviewScrollLine(best.line);
-  };
+  }, [html, followEdit, editTarget]);
 
   // Click trực tiếp vào checkbox task list trong Preview -> cập nhật `- [ ]` <-> `- [x]` ở file gốc
   const handleContentChange = (e: React.ChangeEvent<HTMLDivElement>) => {
@@ -119,7 +111,6 @@ export function MarkdownPreviewPane({
   return (
     <div
       ref={containerRef}
-      onScroll={handleScroll}
       className="h-full w-full overflow-y-auto bg-background px-8 py-6"
     >
       <div className="mx-auto max-w-3xl">

@@ -86,7 +86,7 @@ export default function MarkdownWorkspace() {
   const editorRef = useRef<MarkdownEditorHandle | null>(null);
   const [cursorInTable, setCursorInTable] = useState(false);
   const [tablePickerOpen, setTablePickerOpen] = useState(false);
-  const [editorScrollLine, setEditorScrollLine] = useState<number | null>(null);
+  const [editTarget, setEditTarget] = useState<{ line: number; seq: number } | null>(null);
   const [splitRatio, setSplitRatio] = useState(50);
   const [osDragging, setOsDragging] = useState(false);
 
@@ -253,6 +253,7 @@ export default function MarkdownWorkspace() {
   useEffect(() => {
     setCursorInTable(false);
     setTablePickerOpen(false);
+    setEditTarget(null);
   }, [activeTabId]);
 
   // Phím tắt toàn cục trong không gian Markdown: Ctrl+N, Ctrl+W, Ctrl+Tab, Ctrl+\, Ctrl+Shift+V/F/G/B, Alt+T
@@ -541,8 +542,12 @@ export default function MarkdownWorkspace() {
                       <CodeMirrorEditor
                         ref={editorRef}
                         tab={activeTab}
-                        onContentChange={(next) => {
+                        onContentChange={(next, editLine) => {
                           updateTabContent(activeTab.id, next);
+                          setEditTarget((prev) => ({
+                            line: editLine,
+                            seq: (prev?.seq ?? 0) + 1,
+                          }));
                           if (activeTab.autosave && !activeTab.hasConflict) {
                             autosaveRef.current.schedule();
                           }
@@ -551,7 +556,6 @@ export default function MarkdownWorkspace() {
                           updateTabCursor(activeTab.id, line, col);
                           setCursorInTable(inTable);
                         }}
-                        onScrollLine={(line) => setEditorScrollLine(line)}
                         onSaveShortcut={() => void saveTab(activeTab.id)}
                         onOpenMathPopup={openMathPopupAtCursor}
                         onOpenTablePicker={() => setTablePickerOpen(true)}
@@ -571,13 +575,8 @@ export default function MarkdownWorkspace() {
                     <div className="min-w-0 flex-1 overflow-hidden">
                       <MarkdownPreviewPane
                         tab={activeTab}
-                        syncScroll={syncScroll}
-                        editorScrollLine={editorScrollLine}
-                        onPreviewScrollLine={(line) => {
-                          if (activeTab.viewMode === "split") {
-                            editorRef.current?.scrollToLine(line);
-                          }
-                        }}
+                        followEdit={syncScroll}
+                        editTarget={editTarget}
                         onToggleTaskLine={(line, checked) =>
                           editorRef.current?.toggleTaskAtLine(line, checked)
                         }

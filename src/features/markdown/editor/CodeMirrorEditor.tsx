@@ -70,9 +70,8 @@ export interface MarkdownEditorHandle {
 
 export interface CodeMirrorEditorProps {
   tab: MdTabState;
-  onContentChange: (nextContent: string) => void;
+  onContentChange: (nextContent: string, editLine: number) => void;
   onCursorChange: (line: number, col: number, inTable: boolean) => void;
-  onScrollLine?: (line: number) => void;
   onSaveShortcut?: () => void;
   onOpenMathPopup?: () => void;
   onOpenTablePicker?: () => void;
@@ -239,7 +238,6 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       tab,
       onContentChange,
       onCursorChange,
-      onScrollLine,
       onSaveShortcut,
       onOpenMathPopup,
       onOpenTablePicker,
@@ -248,7 +246,6 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
   ) {
     const hostRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
-    const ignoringScrollRef = useRef(false);
     const [ctxMenu, setCtxMenu] = useState<{
       x: number;
       y: number;
@@ -263,7 +260,6 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
     const callbacksRef = useRef({
       onContentChange,
       onCursorChange,
-      onScrollLine,
       onSaveShortcut,
       onOpenMathPopup,
       onOpenTablePicker,
@@ -272,7 +268,6 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
     callbacksRef.current = {
       onContentChange,
       onCursorChange,
-      onScrollLine,
       onSaveShortcut,
       onOpenMathPopup,
       onOpenTablePicker,
@@ -315,11 +310,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
         const clamped = Math.max(1, Math.min(view.state.doc.lines, lineNumber));
         const line = view.state.doc.line(clamped);
         const block = view.lineBlockAt(line.from);
-        ignoringScrollRef.current = true;
         view.scrollDOM.scrollTop = Math.max(0, block.top - 16);
-        setTimeout(() => {
-          ignoringScrollRef.current = false;
-        }, 100);
       },
       toggleTaskAtLine: (lineNumber, checked) => {
         const view = viewRef.current;
@@ -442,16 +433,12 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
                   return null;
                 }
               }),
-            scroll: (_event, view) => {
-              if (ignoringScrollRef.current || !callbacksRef.current.onScrollLine) return;
-              const topBlock = view.lineBlockAtHeight(view.scrollDOM.scrollTop + 12);
-              const line = view.state.doc.lineAt(topBlock.from).number;
-              callbacksRef.current.onScrollLine(line);
-            },
           }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
-              callbacksRef.current.onContentChange(update.state.doc.toString());
+              const head = update.state.selection.main.head;
+              const editLine = update.state.doc.lineAt(head).number;
+              callbacksRef.current.onContentChange(update.state.doc.toString(), editLine);
             }
             if (update.selectionSet || update.docChanged) {
               const head = update.state.selection.main.head;
