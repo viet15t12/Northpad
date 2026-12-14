@@ -115,6 +115,9 @@ export interface MdGitFileStatus {
   relPath: string;
   indexStatus: string;
   worktreeStatus: string;
+  staged: boolean;
+  unstaged: boolean;
+  untracked: boolean;
   isConflict: boolean;
 }
 
@@ -125,7 +128,40 @@ export interface MdGitRepoInfo {
   ahead: number;
   behind: number;
   detached: boolean;
+  inMergeOrRebase: boolean;
   files: MdGitFileStatus[];
+}
+
+export interface MdGitDiffPayload {
+  original: string;
+  modified: string;
+  isBinary: boolean;
+}
+
+export interface MdGitBranchItem {
+  name: string;
+  isCurrent: boolean;
+  isRemote: boolean;
+}
+
+export interface MdGitCommitItem {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  author: string;
+  relativeDate: string;
+  files: string[];
+}
+
+export interface MdGitStashEntry {
+  index: number;
+  reference: string;
+  message: string;
+}
+
+export interface MdGitUserConfig {
+  name: string;
+  email: string;
 }
 
 export interface MdRepoEntry {
@@ -236,6 +272,59 @@ export const markdownApi = {
     invoke<MdRepoSearchHit[]>("md_search_in_repo", { repoId, query, caseSensitive }),
   imageInfo: (repoId: string, relPath: string) =>
     invoke<MdImageInfo>("md_image_info", { repoId, relPath }),
+  gitInfo: (repoId: string) => invoke<MdGitRepoInfo>("md_git_info", { repoId }),
+  gitDiff: (repoId: string, relPath: string, staged: boolean) =>
+    invoke<MdGitDiffPayload>("md_git_diff", { repoId, relPath, staged }),
+  gitStage: (repoId: string, paths: string[]) =>
+    invoke<void>("md_git_stage", { repoId, paths }),
+  gitUnstage: (repoId: string, paths: string[]) =>
+    invoke<void>("md_git_unstage", { repoId, paths }),
+  gitDiscard: (repoId: string, relPath: string, untracked: boolean) =>
+    invoke<void>("md_git_discard", { repoId, relPath, untracked }),
+  gitCommit: (repoId: string, message: string, amend = false) =>
+    invoke<string>("md_git_commit", { repoId, message, amend }),
+  gitUndoLastCommit: (repoId: string) =>
+    invoke<void>("md_git_undo_last_commit", { repoId }),
+  gitFetch: (repoId: string) => invoke<string>("md_git_fetch", { repoId }),
+  gitPull: (repoId: string) => invoke<string>("md_git_pull", { repoId }),
+  gitPush: (repoId: string, setUpstream = false) =>
+    invoke<string>("md_git_push", { repoId, setUpstream }),
+  gitBranches: (repoId: string) => invoke<MdGitBranchItem[]>("md_git_branches", { repoId }),
+  gitCheckout: (repoId: string, branch: string) =>
+    invoke<string>("md_git_checkout", { repoId, branch }),
+  gitCreateBranch: (repoId: string, name: string, checkout = true) =>
+    invoke<string>("md_git_create_branch", { repoId, name, checkout }),
+  gitLog: (repoId: string, limit = 50, relPath?: string | null) =>
+    invoke<MdGitCommitItem[]>("md_git_log", {
+      repoId,
+      limit,
+      relPath: relPath ?? null,
+    }),
+  gitShowFileAt: (repoId: string, commit: string, relPath: string) =>
+    invoke<string>("md_git_show_file_at", { repoId, commit, relPath }),
+  gitInit: (repoId: string) => invoke<string>("md_git_init", { repoId }),
+  gitStash: (repoId: string, message?: string | null, includeUntracked = true) =>
+    invoke<string>("md_git_stash", {
+      repoId,
+      message: message ?? null,
+      includeUntracked,
+    }),
+  gitStashList: (repoId: string) => invoke<MdGitStashEntry[]>("md_git_stash_list", { repoId }),
+  gitStashPop: (repoId: string, index?: number | null) =>
+    invoke<string>("md_git_stash_pop", { repoId, index: index ?? null }),
+  gitStashDrop: (repoId: string, index: number) =>
+    invoke<string>("md_git_stash_drop", { repoId, index }),
+  gitRemoteGet: (repoId: string) => invoke<string | null>("md_git_remote_get", { repoId }),
+  gitRemoteSet: (repoId: string, url: string) =>
+    invoke<void>("md_git_remote_set", { repoId, url }),
+  gitConfigUserGet: (repoId: string) =>
+    invoke<MdGitUserConfig>("md_git_config_user_get", { repoId }),
+  gitConfigUserSet: (repoId: string, name: string, email: string, global: boolean) =>
+    invoke<void>("md_git_config_user_set", { repoId, name, email, global }),
+  gitResolveConflict: (repoId: string, relPath: string, strategy: "ours" | "theirs" | "both") =>
+    invoke<void>("md_git_resolve_conflict", { repoId, relPath, strategy }),
+  gitAbortOperation: (repoId: string) =>
+    invoke<string>("md_git_abort_operation", { repoId }),
   readFile: (args: {
     sourceKind: MdSourceKind;
     docId?: string | null;

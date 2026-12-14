@@ -8,6 +8,10 @@ use std::path::{Path, PathBuf};
 use tauri::{AppHandle, State};
 
 use crate::markdown::{
+    git::{
+        self, GitBranchItem, GitCommitItem, GitDiffPayload, GitRepoInfo, GitStashEntry,
+        GitUserConfig,
+    },
     now_ms,
     repo::{
         detect_git_repo, list_dir_entries, read_image_info, resolve_new_within_root,
@@ -1470,4 +1474,286 @@ pub fn md_image_info(
     let root = get_repo_root(&state, &repo_id)?;
     let target = resolve_within_root(&root, &rel_path)?;
     read_image_info(&target)
+}
+
+// ============================================================================
+// P4: Tích hợp Git (chạy async trên worker thread qua spawn_blocking)
+// ============================================================================
+
+async fn run_blocking<T, F>(f: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| format!("Lỗi worker thread Git: {e}"))?
+}
+
+#[tauri::command]
+pub async fn md_git_info(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+) -> Result<GitRepoInfo, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || Ok(git::git_info(&root))).await
+}
+
+#[tauri::command]
+pub async fn md_git_diff(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    rel_path: String,
+    staged: bool,
+) -> Result<GitDiffPayload, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_diff_contents(&root, &rel_path, staged)).await
+}
+
+#[tauri::command]
+pub async fn md_git_stage(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    paths: Vec<String>,
+) -> Result<(), String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_stage(&root, &paths)).await
+}
+
+#[tauri::command]
+pub async fn md_git_unstage(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    paths: Vec<String>,
+) -> Result<(), String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_unstage(&root, &paths)).await
+}
+
+#[tauri::command]
+pub async fn md_git_discard(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    rel_path: String,
+    untracked: bool,
+) -> Result<(), String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_discard(&root, &rel_path, untracked)).await
+}
+
+#[tauri::command]
+pub async fn md_git_commit(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    message: String,
+    amend: bool,
+) -> Result<String, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_commit(&root, &message, amend)).await
+}
+
+#[tauri::command]
+pub async fn md_git_undo_last_commit(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+) -> Result<(), String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_undo_last_commit(&root)).await
+}
+
+#[tauri::command]
+pub async fn md_git_fetch(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+) -> Result<String, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_fetch(&root)).await
+}
+
+#[tauri::command]
+pub async fn md_git_pull(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+) -> Result<String, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_pull(&root)).await
+}
+
+#[tauri::command]
+pub async fn md_git_push(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    set_upstream: bool,
+) -> Result<String, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_push(&root, set_upstream)).await
+}
+
+#[tauri::command]
+pub async fn md_git_branches(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+) -> Result<Vec<GitBranchItem>, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_branches(&root)).await
+}
+
+#[tauri::command]
+pub async fn md_git_checkout(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    branch: String,
+) -> Result<String, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_checkout(&root, &branch)).await
+}
+
+#[tauri::command]
+pub async fn md_git_create_branch(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    name: String,
+    checkout: bool,
+) -> Result<String, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_create_branch(&root, &name, checkout)).await
+}
+
+#[tauri::command]
+pub async fn md_git_log(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    limit: Option<usize>,
+    rel_path: Option<String>,
+) -> Result<Vec<GitCommitItem>, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    let lim = limit.unwrap_or(50);
+    run_blocking(move || git::git_log(&root, lim, rel_path.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn md_git_show_file_at(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    commit: String,
+    rel_path: String,
+) -> Result<String, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_show_file_at(&root, &commit, &rel_path)).await
+}
+
+#[tauri::command]
+pub async fn md_git_init(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+) -> Result<String, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    let out = run_blocking(move || git::git_init(&root)).await?;
+    if let Ok(db) = state.db.lock() {
+        let _ = db.execute(
+            "UPDATE md_repos SET is_git = 1, updated_at = ?1 WHERE id = ?2",
+            params![now_ms(), repo_id],
+        );
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn md_git_stash(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    message: Option<String>,
+    include_untracked: bool,
+) -> Result<String, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_stash(&root, message.as_deref(), include_untracked)).await
+}
+
+#[tauri::command]
+pub async fn md_git_stash_list(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+) -> Result<Vec<GitStashEntry>, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_stash_list(&root)).await
+}
+
+#[tauri::command]
+pub async fn md_git_stash_pop(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    index: Option<usize>,
+) -> Result<String, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_stash_pop(&root, index)).await
+}
+
+#[tauri::command]
+pub async fn md_git_stash_drop(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    index: usize,
+) -> Result<String, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_stash_drop(&root, index)).await
+}
+
+#[tauri::command]
+pub async fn md_git_remote_get(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+) -> Result<Option<String>, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_remote_get(&root)).await
+}
+
+#[tauri::command]
+pub async fn md_git_remote_set(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    url: String,
+) -> Result<(), String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_remote_set(&root, &url)).await
+}
+
+#[tauri::command]
+pub async fn md_git_config_user_get(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+) -> Result<GitUserConfig, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || Ok(git::git_config_user_get(&root))).await
+}
+
+#[tauri::command]
+pub async fn md_git_config_user_set(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    name: String,
+    email: String,
+    global: bool,
+) -> Result<(), String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_config_user_set(&root, &name, &email, global)).await
+}
+
+#[tauri::command]
+pub async fn md_git_resolve_conflict(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    rel_path: String,
+    strategy: String,
+) -> Result<(), String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_resolve_conflict(&root, &rel_path, &strategy)).await
+}
+
+#[tauri::command]
+pub async fn md_git_abort_operation(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+) -> Result<String, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    run_blocking(move || git::git_abort_operation(&root)).await
 }

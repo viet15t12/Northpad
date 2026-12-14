@@ -32,6 +32,7 @@ export function RepoTree() {
   const {
     repos,
     repoTreeCache,
+    gitInfoByRepo,
     tabs,
     activeTabId,
     addRepo,
@@ -157,6 +158,20 @@ export function RepoTree() {
               activeTab.relPath === entry.relPath;
             const isRenaming =
               renaming?.repoId === repo.id && renaming.relPath === entry.relPath;
+            const gitStatus = !entry.isDir
+              ? gitInfoByRepo[repo.id]?.files.find((f) => f.relPath === entry.relPath)
+              : undefined;
+            const gitBadge = gitStatus
+              ? gitStatus.isConflict
+                ? { ch: "!", cls: "text-orange-500" }
+                : gitStatus.untracked
+                  ? { ch: "U", cls: "text-sky-500" }
+                  : gitStatus.worktreeStatus === "D" || gitStatus.indexStatus === "D"
+                    ? { ch: "D", cls: "text-red-500" }
+                    : gitStatus.indexStatus === "A"
+                      ? { ch: "A", cls: "text-emerald-500" }
+                      : { ch: "M", cls: "text-amber-500" }
+              : null;
 
             return (
               <div key={entry.relPath}>
@@ -216,6 +231,14 @@ export function RepoTree() {
                         <FileText className="ml-4 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                       )}
                       <span className="truncate">{entry.name}</span>
+                      {gitBadge && (
+                        <span
+                          className={`ml-auto shrink-0 pr-1 font-mono text-[10px] font-bold ${gitBadge.cls}`}
+                          title={`Git: ${gitBadge.ch}`}
+                        >
+                          {gitBadge.ch}
+                        </span>
+                      )}
                     </button>
                   )}
 

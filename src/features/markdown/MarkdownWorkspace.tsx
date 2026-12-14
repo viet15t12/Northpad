@@ -25,6 +25,7 @@ import { useMarkdownStore } from "@/store/useMarkdownStore";
 import { createAutosaveScheduler } from "./editor/autosave";
 import { CodeMirrorEditor, type MarkdownEditorHandle } from "./editor/CodeMirrorEditor";
 import { EditorToolbar } from "./editor/EditorToolbar";
+import { GitDiffView } from "./editor/GitDiffView";
 import { ImageViewer } from "./editor/ImageViewer";
 import { MathEditorPopup } from "./editor/MathEditorPopup";
 import { OutlinePanel } from "./editor/OutlinePanel";
@@ -41,6 +42,9 @@ export default function MarkdownWorkspace() {
   const {
     tabs,
     activeTabId,
+    activeDiff,
+    gitInfoByRepo,
+    repos,
     pendingJumpLine,
     sidebarTab,
     sidebarOpen,
@@ -61,6 +65,7 @@ export default function MarkdownWorkspace() {
     reloadTabFromDisk,
     dismissTabConflict,
     consumePendingJumpLine,
+    closeGitDiff,
     clearError,
   } = useMarkdownStore();
 
@@ -177,6 +182,11 @@ export default function MarkdownWorkspace() {
       if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         setSidebarTab("search");
+        return;
+      }
+      if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === "g") {
+        e.preventDefault();
+        setSidebarTab("git");
         return;
       }
       if (!activeTab) return;
@@ -385,7 +395,9 @@ export default function MarkdownWorkspace() {
           </div>
         )}
 
-        {activeTab ? (
+        {activeDiff ? (
+          <GitDiffView diff={activeDiff} onClose={closeGitDiff} />
+        ) : activeTab ? (
           <>
             {!activeTab.isImage && (
               <>
@@ -503,10 +515,38 @@ export default function MarkdownWorkspace() {
         {/* Thanh trạng thái đáy (Status Bar) */}
         <footer className="flex h-7 shrink-0 items-center justify-between border-t bg-muted/30 px-3 text-[11px] text-muted-foreground">
           <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-1">
-              <GitBranch className="h-3 w-3" />
-              {activeTab?.sourceKind === "repo" ? "Dự án Git" : "Kho tài liệu"}
-            </span>
+            {(() => {
+              const statusRepoId =
+                activeTab?.sourceKind === "repo" ? activeTab.repoId : repos[0]?.id ?? null;
+              const gitInfo = statusRepoId ? gitInfoByRepo[statusRepoId] : undefined;
+              if (gitInfo?.isRepo) {
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setSidebarTab("git")}
+                    className="inline-flex items-center gap-1.5 font-mono hover:text-foreground"
+                    title="Mở Source Control (Ctrl+Shift+G)"
+                  >
+                    <GitBranch className="h-3 w-3 text-primary" />
+                    <span>{gitInfo.branch ?? "HEAD"}</span>
+                    <span>
+                      ↑{gitInfo.ahead} ↓{gitInfo.behind}
+                    </span>
+                    {gitInfo.files.length > 0 && (
+                      <span className="rounded bg-amber-500/20 px-1 text-[10px] text-amber-600 dark:text-amber-400">
+                        {gitInfo.files.length}
+                      </span>
+                    )}
+                  </button>
+                );
+              }
+              return (
+                <span className="inline-flex items-center gap-1">
+                  <GitBranch className="h-3 w-3" />
+                  {activeTab?.sourceKind === "repo" ? "Dự án & Git" : "Kho tài liệu"}
+                </span>
+              );
+            })()}
             {stats && (
               <span>
                 {stats.words} từ · {stats.chars} ký tự · ~{stats.minutes} phút đọc
@@ -514,7 +554,9 @@ export default function MarkdownWorkspace() {
             )}
           </div>
           <div className="flex items-center gap-3">
-            {activeTab ? (
+            {activeDiff ? (
+          <GitDiffView diff={activeDiff} onClose={closeGitDiff} />
+        ) : activeTab ? (
               <>
                 <span>
                   Ln {activeTab.cursorLine}, Col {activeTab.cursorCol}

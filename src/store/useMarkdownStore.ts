@@ -93,6 +93,16 @@ const DEFAULT_BROWSER_SNIPPETS: MdSnippet[] = [
   },
 ];
 
+export interface MdActiveDiff {
+  repoId: string;
+  relPath: string;
+  staged: boolean;
+  original: string;
+  modified: string;
+  isBinary: boolean;
+  title?: string;
+}
+
 interface MarkdownStoreState {
   folders: MdFolder[];
   documents: MdDocument[];
@@ -112,6 +122,7 @@ interface MarkdownStoreState {
   settings: Record<string, string>;
   snippets: MdSnippet[];
   gitInfoByRepo: Record<string, MdGitRepoInfo>;
+  activeDiff: MdActiveDiff | null;
   loading: boolean;
   initialized: boolean;
   error: string | null;
@@ -153,6 +164,10 @@ interface MarkdownStoreState {
   reloadTabFromDisk: (tabId: string) => Promise<void>;
   dismissTabConflict: (tabId: string) => void;
   handleRepoFsChange: (repoId: string, relPaths: string[]) => Promise<void>;
+  refreshGitInfo: (repoId: string) => Promise<void>;
+  openGitDiff: (repoId: string, relPath: string, staged?: boolean) => Promise<void>;
+  openCommitFileDiff: (repoId: string, commitHash: string, relPath: string) => Promise<void>;
+  closeGitDiff: () => void;
   setActiveTab: (tabId: string | null) => void;
   closeTab: (tabId: string) => void;
   setTabViewMode: (tabId: string, viewMode: MdViewMode) => void;
@@ -226,6 +241,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
   settings: {},
   snippets: DEFAULT_BROWSER_SNIPPETS,
   gitInfoByRepo: {},
+  activeDiff: null,
   loading: false,
   initialized: false,
   error: null,
@@ -290,12 +306,13 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
         initialized: true,
       });
 
-      // Khởi động File Watcher cho các repo đã gắn và nạp cấp gốc của các repo đang mở rộng
+      // Khởi động File Watcher cho các repo đã gắn, nạp cấp gốc và trạng thái Git
       void markdownApi.startRepoWatchers().catch(() => {});
       for (const repo of workspace.repos) {
         if (repo.expanded) {
           void get().loadRepoDir(repo.id, "");
         }
+        void get().refreshGitInfo(repo.id);
       }
 
       // Nạp nội dung tab đang active ngay sau khi khôi phục
@@ -523,6 +540,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
         repos: s.repos.some((r) => r.id === repo.id) ? s.repos : [...s.repos, repo],
       }));
       await get().loadRepoDir(repo.id, "");
+      await get().refreshGitInfo(repo.id);
       return repo;
     } catch (err) {
       set({ error: String(err) });
@@ -842,7 +860,69 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
         // File có thể đã bị xoá ngoài OS
       }
     }
+
+    // 3. Làm mới trạng thái Git của repo
+    void get().refreshGitInfo(repoId);
   },
+
+  refreshGitInfo: async (repoId) => {
+    if (!isTauriRuntime()) return;
+    try {
+      const info = await markdownApi.gitInfo(repoId);
+      set((s) => ({
+        gitInfoByRepo: { ...s.gitInfoByRepo, [repoId]: info },
+        repos: s.repos.map((r) =>
+          r.id === repoId ? { ...r, isGit: info.isRepo } : r,
+        ),
+      }));
+    } catch {
+      // ignore transient git errors
+    }
+  },
+
+  openGitDiff: async (repoId, relPath, staged = false) => {
+    if (!isTauriRuntime()) return;
+    try {
+      const payload = await markdownApi.gitDiff(repoId, relPath, staged);
+      set({
+        activeDiff: {
+          repoId,
+          relPath,
+          staged,
+          original: payload.original,
+          modified: payload.modified,
+          isBinary: payload.isBinary,
+        },
+      });
+    } catch (err) {
+      set({ error: String(err) });
+    }
+  },
+
+  openCommitFileDiff: async (repoId, commitHash, relPath) => {
+    if (!isTauriRuntime()) return;
+    try {
+      const [parentContent, commitContent] = await Promise.all([
+        markdownApi.gitShowFileAt(repoId, `${commitHash}~1`, relPath).catch(() => ""),
+        markdownApi.gitShowFileAt(repoId, commitHash, relPath).catch(() => ""),
+      ]);
+      set({
+        activeDiff: {
+          repoId,
+          relPath,
+          staged: true,
+          original: parentContent,
+          modified: commitContent,
+          isBinary: false,
+          title: `${relPath} (${commitHash.slice(0, 7)})`,
+        },
+      });
+    } catch (err) {
+      set({ error: String(err) });
+    }
+  },
+
+  closeGitDiff: () => set({ activeDiff: null }),
 
   createStandaloneDoc: async (title, folderId = null) => {
     const defaultTitle =
@@ -1062,6 +1142,9 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
               )
             : s.documents,
       }));
+      if (tab.sourceKind === "repo" && tab.repoId) {
+        void get().refreshGitInfo(tab.repoId);
+      }
       return true;
     } catch (err) {
       const msg = String(err);
