@@ -249,13 +249,33 @@ export default function MarkdownWorkspace() {
     return () => scheduler.cancel();
   }, [activeTab?.id, activeTab?.hasConflict]);
 
-  // Phím tắt toàn cục trong không gian Markdown: Ctrl+N, Ctrl+\, Ctrl+Shift+V, Alt+T
+  // Reset trạng thái con trỏ trong bảng khi chuyển tab
+  useEffect(() => {
+    setCursorInTable(false);
+    setTablePickerOpen(false);
+  }, [activeTabId]);
+
+  // Phím tắt toàn cục trong không gian Markdown: Ctrl+N, Ctrl+W, Ctrl+Tab, Ctrl+\, Ctrl+Shift+V/F/G/B, Alt+T
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
         void createStandaloneDoc();
+        return;
+      }
+      if (mod && !e.altKey && e.key === "Tab" && tabs.length > 1 && activeTab) {
+        e.preventDefault();
+        const idx = tabs.findIndex((t) => t.id === activeTab.id);
+        const nextIdx = e.shiftKey
+          ? (idx - 1 + tabs.length) % tabs.length
+          : (idx + 1) % tabs.length;
+        useMarkdownStore.getState().setActiveTab(tabs[nextIdx].id);
+        return;
+      }
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "w" && activeTab) {
+        e.preventDefault();
+        useMarkdownStore.getState().closeTab(activeTab.id);
         return;
       }
       if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
@@ -555,7 +575,7 @@ export default function MarkdownWorkspace() {
                         editorScrollLine={editorScrollLine}
                         onPreviewScrollLine={(line) => {
                           if (activeTab.viewMode === "split") {
-                            editorRef.current?.jumpToLine(line);
+                            editorRef.current?.scrollToLine(line);
                           }
                         }}
                         onToggleTaskLine={(line, checked) =>

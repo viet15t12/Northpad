@@ -3,7 +3,7 @@
 // Staged Changes & Changes (Stage/Unstage/Discard/Diff), Merge Conflicts (ours/theirs/both),
 // Stash / Stash list / pop / drop, Remote URL, user.name/email, Lịch sử 50 commit gần nhất.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -51,6 +51,29 @@ export function GitPanel() {
 
   const [commitMenuOpen, setCommitMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!commitMenuOpen && !moreMenuOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
+        setCommitMenuOpen(false);
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setCommitMenuOpen(false);
+        setMoreMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [commitMenuOpen, moreMenuOpen]);
   const [branchPickerOpen, setBranchPickerOpen] = useState(false);
   const [branches, setBranches] = useState<MdGitBranchItem[]>([]);
   const [newBranchName, setNewBranchName] = useState("");
@@ -230,7 +253,7 @@ export function GitPanel() {
   const firstLineLen = commitMsg.split("\n")[0].length;
 
   return (
-    <div className="flex h-full flex-col text-xs">
+    <div ref={panelRef} className="flex h-full flex-col text-xs">
       {/* Header: chọn repo + Refresh / Pull / Push / Menu */}
       <div className="flex items-center justify-between gap-1 border-b px-2 py-1.5">
         <select

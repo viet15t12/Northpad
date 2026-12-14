@@ -63,6 +63,7 @@ export interface MarkdownEditorHandle {
     replaceRange?: { from: number; to: number } | null,
   ) => void;
   jumpToLine: (lineNumber: number) => void;
+  scrollToLine: (lineNumber: number) => void;
   toggleTaskAtLine: (lineNumber: number, checked: boolean) => void;
   focus: () => void;
 }
@@ -247,6 +248,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
   ) {
     const hostRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
+    const ignoringScrollRef = useRef(false);
     const [ctxMenu, setCtxMenu] = useState<{
       x: number;
       y: number;
@@ -306,6 +308,18 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
           effects: EditorView.scrollIntoView(line.from, { y: "start", yMargin: 24 }),
         });
         view.focus();
+      },
+      scrollToLine: (lineNumber) => {
+        const view = viewRef.current;
+        if (!view) return;
+        const clamped = Math.max(1, Math.min(view.state.doc.lines, lineNumber));
+        const line = view.state.doc.line(clamped);
+        const block = view.lineBlockAt(line.from);
+        ignoringScrollRef.current = true;
+        view.scrollDOM.scrollTop = Math.max(0, block.top - 16);
+        setTimeout(() => {
+          ignoringScrollRef.current = false;
+        }, 100);
       },
       toggleTaskAtLine: (lineNumber, checked) => {
         const view = viewRef.current;
@@ -429,7 +443,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
                 }
               }),
             scroll: (_event, view) => {
-              if (!callbacksRef.current.onScrollLine) return;
+              if (ignoringScrollRef.current || !callbacksRef.current.onScrollLine) return;
               const topBlock = view.lineBlockAtHeight(view.scrollDOM.scrollTop + 12);
               const line = view.state.doc.lineAt(topBlock.from).number;
               callbacksRef.current.onScrollLine(line);

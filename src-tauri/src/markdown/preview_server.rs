@@ -304,7 +304,11 @@ fn handle_connection(mut stream: TcpStream, shared: Arc<ServerShared>) {
             };
             let decoded = percent_decode(rel_path);
             let cleaned = decoded.trim_start_matches("./").trim_start_matches('/');
-            let Ok(resolved) = resolve_within_root(&root, cleaned) else {
+            let resolved = resolve_within_root(&root, cleaned).or_else(|_| {
+                let stripped = cleaned.strip_prefix("assets/").unwrap_or(cleaned);
+                resolve_within_root(&root, stripped)
+            });
+            let Ok(resolved) = resolved else {
                 write_response(&mut stream, "404 Not Found", "text/plain", b"Asset not found", None);
                 return;
             };
@@ -506,6 +510,10 @@ fn build_preview_shell_html(tab_id: &str, token: &str, data: &TabPreviewData) ->
     .md-callout-title {{ font-weight: 600; margin-bottom: 4px; }}
     img, svg {{ max-width: 100%; height: auto; }}
     .md-mermaid-diagram {{ text-align: center; margin: 1.2em 0; overflow-x: auto; }}
+    /* Hiển thị công thức KaTeX bằng MathML gốc của trình duyệt (100% offline, không bị trùng 2 bản) */
+    .katex-html {{ display: none !important; }}
+    .katex-mathml {{ display: inline; font-size: 1.05em; }}
+    .katex-display .katex-mathml {{ display: block; text-align: center; margin: 1em 0; font-size: 1.15em; }}
     @media print {{
       .np-bar {{ display: none !important; }}
       body {{ background: #ffffff !important; color: #111827 !important; }}

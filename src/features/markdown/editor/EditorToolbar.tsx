@@ -1,6 +1,6 @@
 // Thanh công cụ định dạng nhanh (Compact Toolbar) + nút nâng cao (Màu chữ/nền, Lưới bảng, Công thức Σ, Viết tắt) + View Mode.
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Bold,
   CheckSquare,
@@ -69,6 +69,29 @@ export function EditorToolbar({
   } = useMarkdownStore();
 
   const [colorPopup, setColorPopup] = useState<"text" | "highlight" | null>(null);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!colorPopup && !tablePickerOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
+        setColorPopup(null);
+        onSetTablePickerOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setColorPopup(null);
+        onSetTablePickerOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [colorPopup, tablePickerOpen, onSetTablePickerOpen]);
 
   const recentColors: string[] = (() => {
     try {
@@ -88,7 +111,10 @@ export function EditorToolbar({
   };
 
   return (
-    <div className="relative flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-1 border-b bg-card/40 px-2 py-1">
+    <div
+      ref={toolbarRef}
+      className="relative flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-1 border-b bg-card/40 px-2 py-1"
+    >
       {/* Nhóm định dạng nhanh */}
       <div className="flex flex-wrap items-center gap-0.5">
         <Button

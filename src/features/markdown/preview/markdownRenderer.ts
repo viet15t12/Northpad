@@ -118,13 +118,13 @@ function rehypeSourceLinesAndAnchors() {
         el.properties.id = count === 0 ? base : `${base}-${count}`;
       }
 
-      // Cho phép checkbox tương tác trong preview bằng cách gắn data-task-line
+      // Cho phép checkbox tương tác trong preview bằng cách gắn data-task-line và gỡ disabled
       if (
         el.tagName === "input" &&
         el.properties.type === "checkbox" &&
         el.position?.start?.line
       ) {
-        el.properties.disabled = false;
+        delete el.properties.disabled;
         el.properties["dataTaskLine"] = el.position.start.line;
       }
     });

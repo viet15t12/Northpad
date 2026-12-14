@@ -173,7 +173,7 @@ interface MarkdownStoreState {
   setBrowserPreviewSession: (tabId: string, session: MdBrowserPreviewSession | null) => void;
   stopBrowserPreview: (tabId: string) => Promise<void>;
   setActiveTab: (tabId: string | null) => void;
-  closeTab: (tabId: string) => void;
+  closeTab: (tabId: string, force?: boolean) => void;
   closeOtherTabs: (tabId: string) => void;
   closeTabsToRight: (tabId: string) => void;
   setTabViewMode: (tabId: string, viewMode: MdViewMode) => void;
@@ -520,7 +520,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
     }
     const tab = get().tabs.find((t) => t.sourceKind === "standalone" && t.docId === id);
     if (tab) {
-      get().closeTab(tab.id);
+      get().closeTab(tab.id, true);
     }
     set((s) => ({
       documents: s.documents.filter((d) => d.id !== id),
@@ -700,7 +700,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
         (t) => t.sourceKind === "repo" && t.repoId === repoId && t.relPath === relPath,
       );
       if (existingTab) {
-        get().closeTab(existingTab.id);
+        get().closeTab(existingTab.id, true);
       }
       const parentDir = relPath.includes("/") ? relPath.slice(0, relPath.lastIndexOf("/")) : "";
       await get().loadRepoDir(repoId, parentDir);
@@ -770,6 +770,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
     set((s) => ({
       tabs: [...s.tabs, newTab],
       activeTabId: tabId,
+      activeDiff: null,
       pendingJumpLine: jumpLine,
     }));
     void get().persistOpenTabs();
@@ -999,6 +1000,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
         documents: [doc, ...s.documents],
         tabs: [...s.tabs, newTab],
         activeTabId: tabId,
+        activeDiff: null,
       }));
       return;
     }
@@ -1068,12 +1070,13 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
     set((s) => ({
       tabs: [...s.tabs, newTab],
       activeTabId: tabId,
+      activeDiff: null,
     }));
     void get().persistOpenTabs();
   },
 
   setActiveTab: (activeTabId) => {
-    set({ activeTabId });
+    set({ activeTabId, activeDiff: null });
     void get().persistOpenTabs();
     if (!activeTabId || !isTauriRuntime()) return;
     const tab = get().tabs.find((t) => t.id === activeTabId);
@@ -1098,10 +1101,17 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
     }
   },
 
-  closeTab: (tabId) => {
+  closeTab: (tabId, force = false) => {
     const state = get();
     const idx = state.tabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
+    const target = state.tabs[idx];
+    if (!force && target.isDirty) {
+      const ok = window.confirm(
+        `Tab "${target.title}" có thay đổi chưa lưu. Đóng mà không lưu?`,
+      );
+      if (!ok) return;
+    }
     const nextTabs = state.tabs.filter((t) => t.id !== tabId);
     if (state.browserPreviewByTab[tabId]) {
       void get().stopBrowserPreview(tabId);
