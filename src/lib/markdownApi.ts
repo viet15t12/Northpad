@@ -179,6 +179,13 @@ export interface MdRepoSearchHit {
   lineText: string;
 }
 
+export interface MdStandaloneSearchHit {
+  docId: string;
+  title: string;
+  lineNumber: number;
+  lineText: string;
+}
+
 export interface MdImageInfo {
   sizeBytes: number;
   width: number | null;
@@ -277,6 +284,8 @@ export const markdownApi = {
     invoke<void>("md_repo_delete_entry", { repoId, relPath }),
   searchInRepo: (repoId: string, query: string, caseSensitive = false) =>
     invoke<MdRepoSearchHit[]>("md_search_in_repo", { repoId, query, caseSensitive }),
+  searchStandalone: (query: string, caseSensitive = false) =>
+    invoke<MdStandaloneSearchHit[]>("md_search_standalone", { query, caseSensitive }),
   imageInfo: (repoId: string, relPath: string) =>
     invoke<MdImageInfo>("md_image_info", { repoId, relPath }),
   gitInfo: (repoId: string) => invoke<MdGitRepoInfo>("md_git_info", { repoId }),

@@ -226,6 +226,7 @@ pub fn run() {
             commands::markdown::md_repo_rename_entry,
             commands::markdown::md_repo_delete_entry,
             commands::markdown::md_search_in_repo,
+            commands::markdown::md_search_standalone,
             commands::markdown::md_image_info,
             commands::markdown::md_git_info,
             commands::markdown::md_git_diff,

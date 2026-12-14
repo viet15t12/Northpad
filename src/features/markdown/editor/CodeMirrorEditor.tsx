@@ -11,7 +11,12 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
-import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
+import {
+  highlightSelectionMatches,
+  openSearchPanel,
+  search,
+  searchKeymap,
+} from "@codemirror/search";
 import { EditorState, Compartment, RangeSetBuilder } from "@codemirror/state";
 import {
   Decoration,
@@ -64,6 +69,7 @@ export interface MarkdownEditorHandle {
   ) => void;
   jumpToLine: (lineNumber: number) => void;
   scrollToLine: (lineNumber: number) => void;
+  openSearch: () => void;
   toggleTaskAtLine: (lineNumber: number, checked: boolean) => void;
   focus: () => void;
 }
@@ -183,6 +189,68 @@ const northpadEditorTheme = EditorView.theme({
     backgroundColor: "var(--card)",
     color: "var(--foreground)",
     borderBottom: "1px solid var(--border)",
+  },
+  ".cm-panels.cm-panels-top": {
+    borderBottom: "1px solid var(--border)",
+  },
+  ".cm-search": {
+    display: "flex",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: "6px",
+    padding: "6px 10px",
+    fontSize: "12px",
+    fontFamily: "inherit",
+  },
+  ".cm-search input.cm-textfield": {
+    backgroundColor: "var(--background)",
+    color: "var(--foreground)",
+    border: "1px solid var(--border)",
+    borderRadius: "5px",
+    padding: "3px 8px",
+    fontSize: "12px",
+    outline: "none",
+  },
+  ".cm-search input.cm-textfield:focus": {
+    borderColor: "var(--primary)",
+  },
+  ".cm-search button.cm-button": {
+    backgroundImage: "none",
+    backgroundColor: "var(--muted)",
+    color: "var(--foreground)",
+    border: "1px solid var(--border)",
+    borderRadius: "5px",
+    padding: "3px 8px",
+    fontSize: "11px",
+    cursor: "pointer",
+  },
+  ".cm-search button.cm-button:hover": {
+    backgroundColor: "var(--accent)",
+  },
+  ".cm-search label": {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "4px",
+    fontSize: "11px",
+    color: "var(--muted-foreground)",
+  },
+  ".cm-search button[name=close]": {
+    color: "var(--muted-foreground)",
+    fontSize: "15px",
+    cursor: "pointer",
+    padding: "0 4px",
+  },
+  ".cm-searchMatch": {
+    backgroundColor: "rgba(250, 204, 21, 0.35)",
+    borderRadius: "2px",
+  },
+  ".cm-searchMatch.cm-searchMatch-selected": {
+    backgroundColor: "rgba(249, 115, 22, 0.55)",
+    outline: "1px solid rgba(249, 115, 22, 0.9)",
+  },
+  ".cm-selectionMatch": {
+    backgroundColor: "rgba(56, 189, 248, 0.22)",
+    borderRadius: "2px",
   },
   ".cm-tooltip.cm-tooltip-autocomplete": {
     backgroundColor: "var(--popover)",
@@ -311,6 +379,11 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
         const line = view.state.doc.line(clamped);
         const block = view.lineBlockAt(line.from);
         view.scrollDOM.scrollTop = Math.max(0, block.top - 16);
+      },
+      openSearch: () => {
+        const view = viewRef.current;
+        if (!view) return;
+        openSearchPanel(view);
       },
       toggleTaskAtLine: (lineNumber, checked) => {
         const view = viewRef.current;

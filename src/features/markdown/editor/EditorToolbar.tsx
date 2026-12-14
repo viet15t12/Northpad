@@ -23,6 +23,7 @@ import {
   PenLine,
   Quote,
   Save,
+  Search,
   Sigma,
   Sparkles,
   Strikethrough,
@@ -43,6 +44,7 @@ export interface EditorToolbarProps {
   onApplyColor: (mode: "text" | "highlight", color: string | null) => void;
   onInsertTable: (rows: number, cols: number) => void;
   onOpenMathPopup: () => void;
+  onOpenSearch: () => void;
   onToggleBrowserPreview: () => void;
   onSave: () => void;
 }
@@ -56,6 +58,7 @@ export function EditorToolbar({
   onApplyColor,
   onInsertTable,
   onOpenMathPopup,
+  onOpenSearch,
   onToggleBrowserPreview,
   onSave,
 }: EditorToolbarProps) {
@@ -125,6 +128,15 @@ export function EditorToolbar({
           onClick={onSave}
         >
           <Save className={`h-3.5 w-3.5 ${tab.isDirty ? "text-amber-500" : ""}`} />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7"
+          title="Tìm & Thay thế trong file (Ctrl+F)"
+          onClick={onOpenSearch}
+        >
+          <Search className="h-3.5 w-3.5" />
         </Button>
 
         <div className="mx-1 h-4 w-px bg-border" />

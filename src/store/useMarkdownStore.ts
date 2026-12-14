@@ -150,7 +150,7 @@ interface MarkdownStoreState {
   toggleFavoriteDoc: (id: string) => Promise<void>;
   deleteStandaloneDoc: (id: string) => Promise<void>;
   relinkStandaloneDoc: (id: string, newPath: string) => Promise<void>;
-  openStandaloneDoc: (docId: string) => Promise<void>;
+  openStandaloneDoc: (docId: string, jumpLine?: number | null) => Promise<void>;
 
   addRepo: (rootPath: string) => Promise<MdRepo | null>;
   removeRepo: (id: string) => Promise<void>;
@@ -1014,11 +1014,12 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
     }
   },
 
-  openStandaloneDoc: async (docId) => {
+  openStandaloneDoc: async (docId, jumpLine = null) => {
     const existing = get().tabs.find(
       (t) => t.sourceKind === "standalone" && t.docId === docId,
     );
     if (existing) {
+      if (jumpLine) set({ pendingJumpLine: jumpLine });
       get().setActiveTab(existing.id);
       return;
     }
@@ -1051,7 +1052,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
       repoId: null,
       relPath: null,
       viewMode: "split",
-      cursorLine: 1,
+      cursorLine: jumpLine ?? 1,
       cursorCol: 1,
       scrollTop: 0,
       sort: get().tabs.length,
@@ -1071,6 +1072,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
       tabs: [...s.tabs, newTab],
       activeTabId: tabId,
       activeDiff: null,
+      pendingJumpLine: jumpLine,
     }));
     void get().persistOpenTabs();
   },

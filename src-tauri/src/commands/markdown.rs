@@ -1828,3 +1828,80 @@ pub fn md_browser_preview_stop(
     let mut srv = state.preview_server.lock().map_err(|e| e.to_string())?;
     srv.stop_session(&tab_id)
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MdStandaloneSearchHit {
+    pub doc_id: String,
+    pub title: String,
+    pub line_number: usize,
+    pub line_text: String,
+}
+
+#[tauri::command]
+pub fn md_search_standalone(
+    state: State<'_, MarkdownState>,
+    query: String,
+    case_sensitive: bool,
+) -> Result<Vec<MdStandaloneSearchHit>, String> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    let needle = if case_sensitive {
+        q.to_string()
+    } else {
+        q.to_lowercase()
+    };
+
+    let docs: Vec<(String, String, String)> = {
+        let db = state.db.lock().map_err(|e| e.to_string())?;
+        let mut stmt = db
+            .prepare(
+                "SELECT id, title, file_path FROM md_documents
+                 WHERE deleted_at IS NULL ORDER BY updated_at DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        rows
+    };
+
+    let mut hits = Vec::new();
+    for (doc_id, title, file_path) in docs {
+        if hits.len() >= 200 {
+            break;
+        }
+        let Ok(content) = fs::read_to_string(&file_path) else {
+            continue;
+        };
+        for (idx, line) in content.lines().enumerate() {
+            let matched = if case_sensitive {
+                line.contains(&needle)
+            } else {
+                line.to_lowercase().contains(&needle)
+            };
+            if matched {
+                hits.push(MdStandaloneSearchHit {
+                    doc_id: doc_id.clone(),
+                    title: title.clone(),
+                    line_number: idx + 1,
+                    line_text: line.chars().take(240).collect(),
+                });
+                if hits.len() >= 200 {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(hits)
+}

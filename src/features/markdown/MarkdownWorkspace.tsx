@@ -279,6 +279,16 @@ export default function MarkdownWorkspace() {
         useMarkdownStore.getState().closeTab(activeTab.id);
         return;
       }
+      if (mod && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === "f" || e.key.toLowerCase() === "h") && activeTab && !activeTab.isImage) {
+        e.preventDefault();
+        if (activeTab.viewMode === "preview") {
+          setTabViewMode(activeTab.id, "split");
+          setTimeout(() => editorRef.current?.openSearch(), 50);
+        } else {
+          editorRef.current?.openSearch();
+        }
+        return;
+      }
       if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         setSidebarTab("search");
@@ -515,6 +525,14 @@ export default function MarkdownWorkspace() {
                   onApplyColor={(mode, color) => editorRef.current?.applyColor(mode, color)}
                   onInsertTable={(rows, cols) => editorRef.current?.insertTable(rows, cols)}
                   onOpenMathPopup={openMathPopupAtCursor}
+                  onOpenSearch={() => {
+                    if (activeTab.viewMode === "preview") {
+                      setTabViewMode(activeTab.id, "split");
+                      setTimeout(() => editorRef.current?.openSearch(), 50);
+                    } else {
+                      editorRef.current?.openSearch();
+                    }
+                  }}
                   onToggleBrowserPreview={() => void toggleBrowserPreview()}
                   onSave={() => void saveTab(activeTab.id)}
                 />
