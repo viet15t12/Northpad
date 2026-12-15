@@ -13,6 +13,7 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
+import { DeleteFileConfirmModal } from "@/components/DeleteFileConfirmModal";
 import { Button } from "@/components/ui/button";
 import { BookCategoryModal } from "@/features/library/BookCategoryModal";
 import {
@@ -77,6 +78,7 @@ export function LibraryView() {
   const [isDragging, setIsDragging] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [categorizingBook, setCategorizingBook] = useState<Book | null>(null);
+  const [deletingBook, setDeletingBook] = useState<Book | null>(null);
   const [menuState, setMenuState] = useState<ContextMenuState | null>(null);
 
   // Close context/action menu on global click or Escape
@@ -154,10 +156,8 @@ export function LibraryView() {
     if (res) showImportNotice(res);
   };
 
-  const confirmDelete = async (book: Book) => {
-    const label = book.title ?? "cuốn sách này";
-    if (!window.confirm(`Xoá "${label}" khỏi thư viện?`)) return;
-    await deleteBook(book.id);
+  const requestDelete = (book: Book) => {
+    setDeletingBook(book);
   };
 
   const openBookMenu = (e: React.MouseEvent, book: Book) => {
@@ -498,7 +498,7 @@ export function LibraryView() {
             onClick={() => {
               const target = menuState.book;
               setMenuState(null);
-              void confirmDelete(target);
+              requestDelete(target);
             }}
             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-destructive hover:bg-destructive/10"
           >
@@ -515,6 +515,18 @@ export function LibraryView() {
           onSave={(cids) => setBookCategories(categorizingBook.id, cids)}
           onCreateCategory={(name, parentId) => createCategory({ name, parentId })}
           onClose={() => setCategorizingBook(null)}
+        />
+      )}
+
+      {deletingBook && (
+        <DeleteFileConfirmModal
+          title={deletingBook.title ?? "Không có tiêu đề"}
+          fileType="EPUB"
+          filePath={deletingBook.filePath}
+          fileExists={Boolean(deletingBook.filePath)}
+          onUnlink={() => deleteBook(deletingBook.id, false)}
+          onDeleteFile={() => deleteBook(deletingBook.id, true)}
+          onCancel={() => setDeletingBook(null)}
         />
       )}
     </section>

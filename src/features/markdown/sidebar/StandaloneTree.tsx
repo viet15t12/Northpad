@@ -22,6 +22,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
+import { DeleteFileConfirmModal } from "@/components/DeleteFileConfirmModal";
 import { Button } from "@/components/ui/button";
 import { isTauriRuntime } from "@/lib/api";
 import type { MdDocument, MdFolder } from "@/lib/markdownApi";
@@ -70,6 +71,7 @@ export function StandaloneTree() {
     y: number;
     items: MdContextMenuItem[];
   } | null>(null);
+  const [deletingDoc, setDeletingDoc] = useState<MdDocument | null>(null);
 
   const activeDocId = tabs.find((t) => t.id === activeTabId)?.docId ?? null;
 
@@ -553,11 +555,7 @@ export function StandaloneTree() {
                         {
                           label: "Xoá tài liệu",
                           danger: true,
-                          onClick: () => {
-                            if (window.confirm(`Xoá tài liệu "${doc.title}"?`)) {
-                              void deleteStandaloneDoc(doc.id);
-                            }
-                          },
+                          onClick: () => setDeletingDoc(doc),
                         },
                       );
                       setCtxMenu({ x: e.clientX, y: e.clientY, items });
@@ -645,11 +643,7 @@ export function StandaloneTree() {
                           <button
                             type="button"
                             title="Xoá tài liệu"
-                            onClick={() => {
-                              if (window.confirm(`Xoá tài liệu "${doc.title}"?`)) {
-                                void deleteStandaloneDoc(doc.id);
-                              }
-                            }}
+                            onClick={() => setDeletingDoc(doc)}
                             className="hidden rounded p-0.5 text-muted-foreground hover:text-destructive group-hover:inline-flex"
                           >
                             <Trash2 className="h-3 w-3" />
@@ -670,6 +664,17 @@ export function StandaloneTree() {
           y={ctxMenu.y}
           items={ctxMenu.items}
           onClose={() => setCtxMenu(null)}
+        />
+      )}
+      {deletingDoc && (
+        <DeleteFileConfirmModal
+          title={deletingDoc.title}
+          fileType="Markdown"
+          filePath={deletingDoc.filePath}
+          fileExists={deletingDoc.fileExists !== false}
+          onUnlink={() => deleteStandaloneDoc(deletingDoc.id, false)}
+          onDeleteFile={() => deleteStandaloneDoc(deletingDoc.id, true)}
+          onCancel={() => setDeletingDoc(null)}
         />
       )}
     </div>

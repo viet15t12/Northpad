@@ -15,12 +15,33 @@ import { VirtualFolderTree } from "./library/VirtualFolderTree";
 import { PdfReaderView } from "./reader/PdfReaderView";
 import { PdfTabBar } from "./reader/PdfTabBar";
 
+const EXPANDED_STORAGE_KEY = "esach_pdf_tree_expanded";
+
+function loadExpanded(): Record<string, boolean> {
+  try {
+    const raw = localStorage.getItem(EXPANDED_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
+}
+
 export default function PdfWorkspace() {
   const s = usePdfStore();
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [expanded, setExpanded] = useState<Record<string, boolean>>(loadExpanded);
   const [osDragging, setOsDragging] = useState(false);
   const [mergeModalOpen, setMergeModalOpen] = useState(false);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(EXPANDED_STORAGE_KEY, JSON.stringify(expanded));
+    } catch {
+      // ignore
+    }
+  }, [expanded]);
 
   useEffect(() => {
     void s.refresh();
@@ -86,6 +107,24 @@ export default function PdfWorkspace() {
     return [];
   }, [s.folders, s.activeView, s.activeFolderId, s.query]);
 
+  // Tập ID thư mục đang xem + toàn bộ thư mục con (khi bật "Hiện cả thư mục con")
+  const activeBranchFolderIds = useMemo(() => {
+    if (s.activeView !== "folder" || !s.activeFolderId) return null;
+    const ids = new Set<string>([s.activeFolderId]);
+    if (!s.includeSubfolders) return ids;
+    const queue = [s.activeFolderId];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const f of s.folders) {
+        if (f.parentId === cur && !ids.has(f.id)) {
+          ids.add(f.id);
+          queue.push(f.id);
+        }
+      }
+    }
+    return ids;
+  }, [s.activeView, s.activeFolderId, s.includeSubfolders, s.folders]);
+
   // Lọc & sắp xếp tức thì trên bộ nhớ (< 5 ms cho hàng nghìn tài liệu)
   const visibleDocuments = useMemo(() => {
     const q = s.query.trim().toLowerCase();
@@ -94,7 +133,9 @@ export default function PdfWorkspace() {
       if (s.activeView === "recent" && !d.lastOpenedAt) return false;
       if (s.activeView === "favorites" && !d.isFavorite) return false;
       if (s.activeView === "uncategorized" && d.folderId !== null) return false;
-      if (s.activeView === "folder" && d.folderId !== s.activeFolderId) return false;
+      if (s.activeView === "folder") {
+        if (!d.folderId || !activeBranchFolderIds?.has(d.folderId)) return false;
+      }
       // Ở góc nhìn gốc kiểu trình quản lý file (không tìm kiếm): chỉ hiện file ở cấp gốc
       // (file đã chuyển vào thư mục ảo sẽ nằm gọn bên trong thư mục đó).
       if (s.activeView === "all" && !q && d.folderId !== null) return false;
@@ -122,10 +163,20 @@ export default function PdfWorkspace() {
       }
     });
     return sorted;
-  }, [s.documents, s.activeView, s.activeFolderId, s.query, s.sortBy, folderMap]);
+  }, [s.documents, s.activeView, activeBranchFolderIds, s.query, s.sortBy, folderMap]);
 
   function toggleExpand(id: string) {
     setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
+  }
+
+  function expandAllFolders() {
+    const next: Record<string, boolean> = {};
+    for (const f of s.folders) next[f.id] = true;
+    setExpanded(next);
+  }
+
+  function collapseAllFolders() {
+    setExpanded({});
   }
 
   function openFolder(id: string) {
@@ -247,11 +298,13 @@ export default function PdfWorkspace() {
         activeFolderId={s.activeFolderId}
         expanded={expanded}
         onToggleExpand={toggleExpand}
+        onExpandAll={expandAllFolders}
+        onCollapseAll={collapseAllFolders}
         onSelectSpecialView={(view) => s.setSpecialView(view)}
         onSelectFolder={openFolder}
         onCreateFolder={handleCreateFolder}
         onRenameFolder={(id, name) => s.renameFolder(id, name)}
-        onDeleteFolder={(id) => s.deleteFolder(id)}
+        onDeleteFolder={(id, deleteDocuments) => s.deleteFolder(id, deleteDocuments)}
         onMoveDocument={(docId, folderId) => s.moveDocument(docId, folderId)}
         onMoveFolder={(folderId, parentId) => s.moveFolder(folderId, parentId)}
       />
@@ -353,11 +406,13 @@ export default function PdfWorkspace() {
         <PdfDocumentGrid
           layout={s.layout}
           activeView={s.activeView}
+          includeSubfolders={s.includeSubfolders}
           breadcrumb={breadcrumb}
           childFolders={childFolders}
           documents={visibleDocuments}
           folderMap={folderMap}
           loading={s.loading}
+          onToggleIncludeSubfolders={() => s.setIncludeSubfolders(!s.includeSubfolders)}
           onSelectSpecialView={(view) => s.setSpecialView(view)}
           onOpenFolder={openFolder}
           onOpenDocument={(id) => s.openDocument(id)}
@@ -365,7 +420,7 @@ export default function PdfWorkspace() {
           onMoveFolder={(folderId, parentId) => s.moveFolder(folderId, parentId)}
           onRenameDocument={(id, title) => s.renameDocument(id, title)}
           onToggleFavorite={(id) => s.toggleFavorite(id)}
-          onDeleteDocument={(id) => s.deleteDocument(id)}
+          onDeleteDocument={(id, deleteFile) => s.deleteDocument(id, deleteFile)}
           onRelinkDocument={(id, newPath) => s.relinkDocument(id, newPath)}
           onRunProbe={(id) => s.runProbe(id)}
         />

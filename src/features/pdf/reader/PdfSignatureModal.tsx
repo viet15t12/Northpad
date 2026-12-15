@@ -164,3 +164,4 @@ export function PdfSignatureModal({ onSelectDataUrl, onClose }: PdfSignatureModa
     </div>
   );
 }
+

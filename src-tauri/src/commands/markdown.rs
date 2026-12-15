@@ -956,7 +956,12 @@ pub fn md_toggle_favorite(
 }
 
 #[tauri::command]
-pub fn md_delete_doc(state: State<'_, MarkdownState>, id: String) -> Result<(), String> {
+pub fn md_delete_doc(
+    state: State<'_, MarkdownState>,
+    id: String,
+    delete_file: Option<bool>,
+) -> Result<(), String> {
+    let remove_from_disk = delete_file.unwrap_or(false);
     let (storage_mode, file_path): (String, String) = {
         let db = state.db.lock().map_err(|e| e.to_string())?;
         db.query_row(
@@ -967,11 +972,17 @@ pub fn md_delete_doc(state: State<'_, MarkdownState>, id: String) -> Result<(), 
         .map_err(|e| format!("Không tìm thấy tài liệu: {e}"))?
     };
 
-    if storage_mode == "vault" {
-        let _ = fs::remove_file(&file_path);
-        let doc_assets = state.assets_dir.join(&id);
-        if doc_assets.exists() {
-            let _ = fs::remove_dir_all(doc_assets);
+    if remove_from_disk {
+        if let Err(e) = fs::remove_file(&file_path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                return Err(format!("Không xoá được file trên đĩa: {e}"));
+            }
+        }
+        if storage_mode == "vault" {
+            let doc_assets = state.assets_dir.join(&id);
+            if doc_assets.exists() {
+                let _ = fs::remove_dir_all(doc_assets);
+            }
         }
     }
 

@@ -280,10 +280,21 @@ pub fn import_books(
 }
 
 #[tauri::command]
-pub fn delete_book(db: State<'_, Database>, book_id: String) -> AppResult<()> {
+pub fn delete_book(
+    db: State<'_, Database>,
+    book_id: String,
+    delete_file: Option<bool>,
+) -> AppResult<()> {
+    let remove_from_disk = delete_file.unwrap_or(false);
     let book = db.delete_book(&book_id)?;
-    if let Some(file_path) = book.file_path {
-        let _ = std::fs::remove_file(file_path);
+    if remove_from_disk {
+        if let Some(file_path) = book.file_path {
+            if let Err(e) = std::fs::remove_file(&file_path) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    return Err(AppError::Io(e));
+                }
+            }
+        }
     }
     if let Some(cover_path) = book.cover_path {
         let _ = std::fs::remove_file(cover_path);

@@ -29,6 +29,8 @@ import {
   PdfPasswordError,
   type PdfColorMode,
   type PdfOutlineItem,
+  type PdfPageLink,
+  type PdfResolvedDest,
   type PdfSearchMatch,
 } from "@/features/pdf/engine/pdfEngine";
 import {
@@ -44,11 +46,14 @@ import {
 import { usePdfStore } from "@/store/usePdfStore";
 import { PDF_ANNOTATION_COLORS, type PdfAnnotationTool } from "./annotationUtils";
 import { PdfPageOrganizer } from "../editor/PdfPageOrganizer";
+import { PdfLinkPreview, type HoveredPdfLink } from "./PdfLinkPreview";
 import { PdfPageCanvas } from "./PdfPageCanvas";
 import { PdfSidebar } from "./PdfSidebar";
 import { PdfSignatureModal } from "./PdfSignatureModal";
 import { PdfToolbar } from "./PdfToolbar";
 import "./pdfReader.css";
+
+const EMPTY_ANNOTATIONS: PdfAnnotation[] = [];
 
 function loadColorMode(): PdfColorMode {
   try {
@@ -110,9 +115,14 @@ export function PdfReaderView({ docId, onClose }: PdfReaderViewProps) {
   const [exporting, setExporting] = useState(false);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
 
-  // Lịch sử nhảy trang (Alt+← / Alt+→)
-  const [history, setHistory] = useState<number[]>([1]);
+  // Lịch sử nhảy trang & vị trí cuộn chính xác (Alt+← / Alt+→)
+  const [history, setHistory] = useState<Array<{ page: number; scrollTop: number | null }>>([
+    { page: 1, scrollTop: null },
+  ]);
   const [historyIdx, setHistoryIdx] = useState(0);
+  const [hoveredLink, setHoveredLink] = useState<HoveredPdfLink | null>(null);
+  const hoveredLinkRef = useRef<HoveredPdfLink | null>(null);
+  hoveredLinkRef.current = hoveredLink;
 
   // Tìm kiếm toàn văn (Ctrl+F)
   const [searchOpen, setSearchOpen] = useState(false);
@@ -207,7 +217,7 @@ export function PdfReaderView({ docId, onClose }: PdfReaderViewProps) {
         setZoom(savedZoom);
         setViewMode(savedMode);
         setRotation(savedRotation);
-        setHistory([savedPage]);
+        setHistory([{ page: savedPage, scrollTop: savedScrollTop }]);
         setHistoryIdx(0);
 
         const adapter = await PdfEngineAdapter.open(pdfDocUrl(docId), password);
@@ -301,6 +311,9 @@ export function PdfReaderView({ docId, onClose }: PdfReaderViewProps) {
       const ratio = maxScroll > 0 ? Math.min(1, Math.max(0, el.scrollTop / maxScroll)) : 0;
       latestProgressRef.current.scrollTop = el.scrollTop;
       latestProgressRef.current.scrollRatio = ratio;
+      if (hoveredLinkRef.current !== null) {
+        setHoveredLink(null);
+      }
 
       if (saveTimer !== null) window.clearTimeout(saveTimer);
       saveTimer = window.setTimeout(() => {
@@ -323,22 +336,63 @@ export function PdfReaderView({ docId, onClose }: PdfReaderViewProps) {
     return () => window.clearTimeout(timer);
   }, [engine, currentPage, zoom, viewMode, persistProgressNow]);
 
-  // Cuộn đến 1 trang cụ thể
+  // Cuộn đến 1 trang cụ thể (có thể kèm vị trí scrollTop hoặc toạ độ đích PDF)
   const scrollToPage = useCallback(
-    (page: number) => {
+    (page: number, targetScrollTop: number | null = null) => {
       if (!engine) return;
       const clamped = Math.min(engine.numPages, Math.max(1, page));
       setCurrentPage(clamped);
       if (viewMode !== "single") {
         requestAnimationFrame(() => {
-          const el = viewportRef.current?.querySelector<HTMLElement>(
-            `[data-pdf-page="${clamped}"]`,
-          );
+          const vp = viewportRef.current;
+          if (!vp) return;
+          if (targetScrollTop !== null) {
+            const maxScroll = Math.max(0, vp.scrollHeight - vp.clientHeight);
+            vp.scrollTop = Math.min(maxScroll, Math.max(0, targetScrollTop));
+            return;
+          }
+          const el = vp.querySelector<HTMLElement>(`[data-pdf-page="${clamped}"]`);
           el?.scrollIntoView({ block: "start" });
         });
       }
     },
     [engine, viewMode],
+  );
+
+  // Cuộn chính xác tới điểm đích (x, y) của link nội bộ sao cho điểm đích nằm sát đầu vùng nhìn
+  const scrollToResolvedDest = useCallback(
+    async (dest: PdfResolvedDest) => {
+      if (!engine) return;
+      const clamped = Math.min(engine.numPages, Math.max(1, dest.pageNumber));
+      setCurrentPage(clamped);
+      if (viewMode === "single") return;
+
+      let yOffsetCss = 0;
+      if (dest.y !== null) {
+        try {
+          const page = await engine.getPage(clamped);
+          const totalRotation = (page.rotate + rotation) % 360;
+          const vp = page.getViewport({ scale: zoom, rotation: totalRotation });
+          const [, py] = vp.convertToViewportPoint(dest.x ?? 0, dest.y);
+          yOffsetCss = Math.max(0, py - 24);
+        } catch {
+          yOffsetCss = 0;
+        }
+      }
+
+      requestAnimationFrame(() => {
+        const vp = viewportRef.current;
+        if (!vp) return;
+        const pageEl = vp.querySelector<HTMLElement>(`[data-pdf-page="${clamped}"]`);
+        if (!pageEl) return;
+        const vpRect = vp.getBoundingClientRect();
+        const pageRect = pageEl.getBoundingClientRect();
+        const pageTopInScroll = vp.scrollTop + (pageRect.top - vpRect.top);
+        const maxScroll = Math.max(0, vp.scrollHeight - vp.clientHeight);
+        vp.scrollTop = Math.min(maxScroll, Math.max(0, pageTopInScroll + yOffsetCss));
+      });
+    },
+    [engine, viewMode, zoom, rotation],
   );
 
   // Nhảy trang có ghi lịch sử Alt+← / Alt+→
@@ -347,9 +401,13 @@ export function PdfReaderView({ docId, onClose }: PdfReaderViewProps) {
       if (!engine) return;
       const clamped = Math.min(engine.numPages, Math.max(1, page));
       if (recordHistory && clamped !== currentPage) {
+        const prevScroll = viewportRef.current?.scrollTop ?? null;
         setHistory((prev) => {
           const next = prev.slice(0, historyIdx + 1);
-          next.push(clamped);
+          if (next.length > 0) {
+            next[next.length - 1] = { page: currentPage, scrollTop: prevScroll };
+          }
+          next.push({ page: clamped, scrollTop: null });
           return next.slice(-50);
         });
         setHistoryIdx((idx) => Math.min(idx + 1, 49));
@@ -359,18 +417,48 @@ export function PdfReaderView({ docId, onClose }: PdfReaderViewProps) {
     [engine, currentPage, historyIdx, scrollToPage],
   );
 
+  const handleLinkClick = useCallback(
+    (link: PdfPageLink) => {
+      setHoveredLink(null);
+      if (link.kind === "external") {
+        if (link.url && /^(https?:|mailto:)/i.test(link.url)) {
+          window.open(link.url, "_blank", "noopener,noreferrer");
+        }
+        return;
+      }
+      if (!engine || !link.dest) return;
+      void engine.resolveDestination(link.dest).then((dest) => {
+        if (!dest) return;
+        const prevScroll = viewportRef.current?.scrollTop ?? null;
+        setHistory((prev) => {
+          const next = prev.slice(0, historyIdx + 1);
+          if (next.length > 0) {
+            next[next.length - 1] = { page: currentPage, scrollTop: prevScroll };
+          }
+          next.push({ page: dest.pageNumber, scrollTop: null });
+          return next.slice(-50);
+        });
+        setHistoryIdx((idx) => Math.min(idx + 1, 49));
+        void scrollToResolvedDest(dest);
+      });
+    },
+    [engine, currentPage, historyIdx, scrollToResolvedDest],
+  );
+
   const goBackHistory = useCallback(() => {
     if (historyIdx <= 0) return;
     const nextIdx = historyIdx - 1;
+    const entry = history[nextIdx];
     setHistoryIdx(nextIdx);
-    scrollToPage(history[nextIdx]);
+    scrollToPage(entry.page, entry.scrollTop);
   }, [history, historyIdx, scrollToPage]);
 
   const goForwardHistory = useCallback(() => {
     if (historyIdx >= history.length - 1) return;
     const nextIdx = historyIdx + 1;
+    const entry = history[nextIdx];
     setHistoryIdx(nextIdx);
-    scrollToPage(history[nextIdx]);
+    scrollToPage(entry.page, entry.scrollTop);
   }, [history, historyIdx, scrollToPage]);
 
   // Fit Width & Fit Page
@@ -788,6 +876,21 @@ export function PdfReaderView({ docId, onClose }: PdfReaderViewProps) {
     [engine],
   );
 
+  const handleConsumePendingImage = useCallback(() => {
+    setPendingImageDataUrl(null);
+    setActiveTool("select");
+  }, []);
+
+  const handleRotatePage = useCallback(() => {
+    setRotation((r) => (r + 90) % 360);
+  }, []);
+
+  const handleToggleBookmarkSync = useCallback(() => {
+    void handleToggleBookmark();
+  }, [handleToggleBookmark]);
+
+  const bookmarkedPages = useMemo(() => new Set(bookmarks.map((b) => b.page)), [bookmarks]);
+
   const renderRadius = viewMode === "double" ? 3 : 2;
   const themeClass =
     colorMode === "sepia"
@@ -1098,22 +1201,21 @@ export function PdfReaderView({ docId, onClose }: PdfReaderViewProps) {
                   activeMatchIndexInPage={
                     activeMatch?.page === currentPage ? activeMatch.matchIndexInPage : null
                   }
-                  annotations={annotationsByPage.get(currentPage) ?? []}
+                  annotations={annotationsByPage.get(currentPage) ?? EMPTY_ANNOTATIONS}
                   activeTool={activeTool}
                   activeColor={activeColor}
                   pendingImageDataUrl={pendingImageDataUrl}
                   onCreateAnnotation={handleCreateAnnotation}
                   onUpdateAnnotation={handleUpdateAnnotation}
                   onDeleteAnnotation={handleDeleteAnnotation}
-                  onConsumePendingImage={() => {
-                    setPendingImageDataUrl(null);
-                    setActiveTool("select");
-                  }}
-                  isPageBookmarked={bookmarks.some((b) => b.page === currentPage)}
-                  onToggleBookmark={() => void handleToggleBookmark()}
+                  onConsumePendingImage={handleConsumePendingImage}
+                  isPageBookmarked={bookmarkedPages.has(currentPage)}
+                  onToggleBookmark={handleToggleBookmarkSync}
                   onFitWidth={handleFitWidth}
                   onFitPage={handleFitPage}
-                  onRotate={() => setRotation((r) => (r + 90) % 360)}
+                  onRotate={handleRotatePage}
+                  onLinkHover={setHoveredLink}
+                  onLinkClick={handleLinkClick}
                 />
               </div>
             ) : viewMode === "double" ? (
@@ -1134,22 +1236,21 @@ export function PdfReaderView({ docId, onClose }: PdfReaderViewProps) {
                         activeMatchIndexInPage={
                           activeMatch?.page === leftPage ? activeMatch.matchIndexInPage : null
                         }
-                        annotations={annotationsByPage.get(leftPage) ?? []}
+                        annotations={annotationsByPage.get(leftPage) ?? EMPTY_ANNOTATIONS}
                         activeTool={activeTool}
                         activeColor={activeColor}
                         pendingImageDataUrl={pendingImageDataUrl}
                         onCreateAnnotation={handleCreateAnnotation}
                         onUpdateAnnotation={handleUpdateAnnotation}
                         onDeleteAnnotation={handleDeleteAnnotation}
-                        onConsumePendingImage={() => {
-                          setPendingImageDataUrl(null);
-                          setActiveTool("select");
-                        }}
-                        isPageBookmarked={bookmarks.some((b) => b.page === leftPage)}
-                        onToggleBookmark={() => void handleToggleBookmark()}
+                        onConsumePendingImage={handleConsumePendingImage}
+                        isPageBookmarked={bookmarkedPages.has(leftPage)}
+                        onToggleBookmark={handleToggleBookmarkSync}
                         onFitWidth={handleFitWidth}
                         onFitPage={handleFitPage}
-                        onRotate={() => setRotation((r) => (r + 90) % 360)}
+                        onRotate={handleRotatePage}
+                        onLinkHover={setHoveredLink}
+                        onLinkClick={handleLinkClick}
                       />
                       {rightPage !== null && (
                         <PdfPageCanvas
@@ -1163,22 +1264,21 @@ export function PdfReaderView({ docId, onClose }: PdfReaderViewProps) {
                           activeMatchIndexInPage={
                             activeMatch?.page === rightPage ? activeMatch.matchIndexInPage : null
                           }
-                          annotations={annotationsByPage.get(rightPage) ?? []}
+                          annotations={annotationsByPage.get(rightPage) ?? EMPTY_ANNOTATIONS}
                           activeTool={activeTool}
                           activeColor={activeColor}
                           pendingImageDataUrl={pendingImageDataUrl}
                           onCreateAnnotation={handleCreateAnnotation}
                           onUpdateAnnotation={handleUpdateAnnotation}
                           onDeleteAnnotation={handleDeleteAnnotation}
-                          onConsumePendingImage={() => {
-                            setPendingImageDataUrl(null);
-                            setActiveTool("select");
-                          }}
-                          isPageBookmarked={bookmarks.some((b) => b.page === rightPage)}
-                          onToggleBookmark={() => void handleToggleBookmark()}
+                          onConsumePendingImage={handleConsumePendingImage}
+                          isPageBookmarked={bookmarkedPages.has(rightPage)}
+                          onToggleBookmark={handleToggleBookmarkSync}
                           onFitWidth={handleFitWidth}
                           onFitPage={handleFitPage}
-                          onRotate={() => setRotation((r) => (r + 90) % 360)}
+                          onRotate={handleRotatePage}
+                          onLinkHover={setHoveredLink}
+                          onLinkClick={handleLinkClick}
                         />
                       )}
                     </div>
@@ -1200,22 +1300,21 @@ export function PdfReaderView({ docId, onClose }: PdfReaderViewProps) {
                     activeMatchIndexInPage={
                       activeMatch?.page === p ? activeMatch.matchIndexInPage : null
                     }
-                    annotations={annotationsByPage.get(p) ?? []}
+                    annotations={annotationsByPage.get(p) ?? EMPTY_ANNOTATIONS}
                     activeTool={activeTool}
                     activeColor={activeColor}
                     pendingImageDataUrl={pendingImageDataUrl}
                     onCreateAnnotation={handleCreateAnnotation}
                     onUpdateAnnotation={handleUpdateAnnotation}
                     onDeleteAnnotation={handleDeleteAnnotation}
-                    onConsumePendingImage={() => {
-                      setPendingImageDataUrl(null);
-                      setActiveTool("select");
-                    }}
-                    isPageBookmarked={bookmarks.some((b) => b.page === p)}
-                    onToggleBookmark={() => void handleToggleBookmark()}
+                    onConsumePendingImage={handleConsumePendingImage}
+                    isPageBookmarked={bookmarkedPages.has(p)}
+                    onToggleBookmark={handleToggleBookmarkSync}
                     onFitWidth={handleFitWidth}
                     onFitPage={handleFitPage}
-                    onRotate={() => setRotation((r) => (r + 90) % 360)}
+                    onRotate={handleRotatePage}
+                    onLinkHover={setHoveredLink}
+                    onLinkClick={handleLinkClick}
                   />
                 ))}
               </div>
@@ -1223,6 +1322,10 @@ export function PdfReaderView({ docId, onClose }: PdfReaderViewProps) {
           )}
         </div>
       </div>
+
+      {engine && (
+        <PdfLinkPreview engine={engine} hovered={hoveredLink} viewportRef={viewportRef} />
+      )}
 
       {signatureModalOpen && (
         <PdfSignatureModal

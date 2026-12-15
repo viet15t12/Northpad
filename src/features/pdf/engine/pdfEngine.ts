@@ -35,6 +35,22 @@ export interface PdfSearchMatch {
   snippet: string;
 }
 
+export interface PdfPageLink {
+  id: string;
+  rect: [number, number, number, number]; // [x1, y1, x2, y2] in PDF coordinates
+  kind: "internal" | "external";
+  dest?: string | unknown[];
+  url?: string;
+}
+
+export interface PdfResolvedDest {
+  pageNumber: number; // 1-based
+  pageLabel: string;
+  kind: "XYZ" | "Fit" | "FitH" | "FitV" | "FitR" | "FitB" | "FitBH" | "FitBV" | "unknown";
+  x: number | null; // PDF user space coordinate (origin bottom-left)
+  y: number | null; // PDF user space coordinate (origin bottom-left)
+}
+
 export class PdfPasswordError extends Error {
   code: "NEED_PASSWORD" | "INCORRECT_PASSWORD";
   constructor(code: "NEED_PASSWORD" | "INCORRECT_PASSWORD") {
@@ -99,6 +115,9 @@ export class PdfEngineAdapter {
   private doc: PDFDocumentProxy;
   private sizeCache = new Map<number, PdfPageSize>();
   private textCache = new Map<number, string>();
+  private linksCache = new Map<number, PdfPageLink[]>();
+  private pageLabelsPromise: Promise<string[] | null> | null = null;
+  private previewCache = new Map<string, string>();
   private defaultSize: PdfPageSize;
   readonly canvasPool: LruCanvasPool;
 
@@ -112,7 +131,7 @@ export class PdfEngineAdapter {
     this.numPages = doc.numPages;
     this.defaultSize = defaultSize;
     this.sizeCache.set(1, defaultSize);
-    this.canvasPool = new LruCanvasPool(9);
+    this.canvasPool = new LruCanvasPool(12);
   }
 
   static async open(url: string, password?: string): Promise<PdfEngineAdapter> {
@@ -168,6 +187,163 @@ export class PdfEngineAdapter {
     const size = { width: vp.width, height: vp.height };
     this.sizeCache.set(pageNumber, size);
     return size;
+  }
+
+  /** Nhãn trang (ví dụ ii, iii, 26) nếu PDF có PageLabels; fallback về số thứ tự trang. */
+  async getPageLabels(): Promise<string[] | null> {
+    if (!this.pageLabelsPromise) {
+      this.pageLabelsPromise = this.doc.getPageLabels().catch(() => null);
+    }
+    return this.pageLabelsPromise;
+  }
+
+  async getPageLabel(pageNumber: number): Promise<string> {
+    const labels = await this.getPageLabels();
+    const label = labels?.[pageNumber - 1];
+    return label && label.trim() ? label.trim() : String(pageNumber);
+  }
+
+  /** Đọc danh sách Link annotation trên 1 trang (có cache theo trang). */
+  async getPageLinks(pageNumber: number): Promise<PdfPageLink[]> {
+    const cached = this.linksCache.get(pageNumber);
+    if (cached) return cached;
+
+    const page = await this.doc.getPage(pageNumber);
+    const anns = (await page.getAnnotations({ intent: "display" })) as Array<{
+      id?: string;
+      subtype?: string;
+      rect?: number[];
+      dest?: string | unknown[] | null;
+      url?: string | null;
+      unsafeUrl?: string | null;
+    }>;
+
+    const links: PdfPageLink[] = [];
+    let seq = 0;
+    for (const ann of anns) {
+      if (ann.subtype !== "Link") continue;
+      if (!Array.isArray(ann.rect) || ann.rect.length < 4) continue;
+      const rect: [number, number, number, number] = [
+        ann.rect[0],
+        ann.rect[1],
+        ann.rect[2],
+        ann.rect[3],
+      ];
+      const id = ann.id ? `${pageNumber}-${ann.id}` : `${pageNumber}-link-${++seq}`;
+      const externalUrl = ann.url || ann.unsafeUrl;
+      if (externalUrl && typeof externalUrl === "string") {
+        links.push({ id, rect, kind: "external", url: externalUrl });
+      } else if (ann.dest !== undefined && ann.dest !== null) {
+        links.push({ id, rect, kind: "internal", dest: ann.dest });
+      }
+    }
+
+    this.linksCache.set(pageNumber, links);
+    return links;
+  }
+
+  /** Phân giải đích nội bộ (named destination hoặc explicit array) sang trang, nhãn trang và toạ độ (x, y). */
+  async resolveDestination(
+    dest: string | unknown[] | null | undefined,
+  ): Promise<PdfResolvedDest | null> {
+    if (!dest) return null;
+    try {
+      const resolved = typeof dest === "string" ? await this.doc.getDestination(dest) : dest;
+      if (!Array.isArray(resolved) || resolved.length === 0) return null;
+
+      const ref = resolved[0];
+      let pageIndex: number | null = null;
+      if (typeof ref === "number") {
+        pageIndex = ref;
+      } else if (ref && typeof ref === "object") {
+        pageIndex = await this.doc.getPageIndex(
+          ref as Parameters<PDFDocumentProxy["getPageIndex"]>[0],
+        );
+      }
+      if (pageIndex === null || pageIndex < 0 || pageIndex >= this.numPages) return null;
+
+      const pageNumber = pageIndex + 1;
+      const pageLabel = await this.getPageLabel(pageNumber);
+
+      const rawKind = resolved[1];
+      const kindName =
+        rawKind && typeof rawKind === "object" && "name" in rawKind
+          ? String((rawKind as { name?: unknown }).name ?? "")
+          : typeof rawKind === "string"
+            ? rawKind
+            : "";
+
+      const numOrNull = (v: unknown): number | null =>
+        typeof v === "number" && Number.isFinite(v) ? v : null;
+
+      let kind: PdfResolvedDest["kind"] = "unknown";
+      let x: number | null = null;
+      let y: number | null = null;
+
+      switch (kindName) {
+        case "XYZ":
+          kind = "XYZ";
+          x = numOrNull(resolved[2]);
+          y = numOrNull(resolved[3]);
+          break;
+        case "FitH":
+          kind = "FitH";
+          y = numOrNull(resolved[2]);
+          break;
+        case "FitBH":
+          kind = "FitBH";
+          y = numOrNull(resolved[2]);
+          break;
+        case "FitV":
+          kind = "FitV";
+          x = numOrNull(resolved[2]);
+          break;
+        case "FitBV":
+          kind = "FitBV";
+          x = numOrNull(resolved[2]);
+          break;
+        case "FitR":
+          kind = "FitR";
+          x = numOrNull(resolved[2]);
+          y = numOrNull(resolved[5]);
+          break;
+        case "Fit":
+          kind = "Fit";
+          break;
+        case "FitB":
+          kind = "FitB";
+          break;
+        default:
+          kind = "unknown";
+          break;
+      }
+
+      return { pageNumber, pageLabel, kind, x, y };
+    } catch {
+      return null;
+    }
+  }
+
+  /** LRU cache ảnh xem trước link nội bộ (tối đa 20 mục gần nhất). */
+  getPreviewCache(key: string): string | undefined {
+    const val = this.previewCache.get(key);
+    if (val !== undefined) {
+      this.previewCache.delete(key);
+      this.previewCache.set(key, val);
+    }
+    return val;
+  }
+
+  setPreviewCache(key: string, dataUrl: string, maxEntries = 20) {
+    if (this.previewCache.has(key)) {
+      this.previewCache.delete(key);
+    }
+    this.previewCache.set(key, dataUrl);
+    while (this.previewCache.size > maxEntries) {
+      const oldest = this.previewCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.previewCache.delete(oldest);
+    }
   }
 
   /** Đọc cây mục lục (Outline/TOC) và ánh xạ đích đến sang số trang 1-based. */
@@ -275,7 +451,11 @@ export class PdfEngineAdapter {
     this.canvasPool.clear();
     this.sizeCache.clear();
     this.textCache.clear();
+    this.linksCache.clear();
+    this.previewCache.clear();
+    this.pageLabelsPromise = null;
     await this.doc.cleanup().catch(() => {});
     await this.loadingTask.destroy().catch(() => {});
   }
 }
+

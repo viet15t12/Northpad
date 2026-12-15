@@ -57,6 +57,7 @@ interface PdfStoreState {
   sortBy: PdfSortKey;
   layout: PdfLibraryLayout;
   storageMode: PdfStorageMode;
+  includeSubfolders: boolean;
   loading: boolean;
   importProgress: { done: number; total: number } | null;
   lastImportMessage: string | null;
@@ -74,17 +75,18 @@ interface PdfStoreState {
   setSortBy: (sort: PdfSortKey) => void;
   setLayout: (layout: PdfLibraryLayout) => void;
   setStorageMode: (mode: PdfStorageMode) => void;
+  setIncludeSubfolders: (value: boolean) => void;
 
   createFolder: (name: string, parentId?: string | null) => Promise<PdfFolder | null>;
   renameFolder: (id: string, name: string) => Promise<void>;
   moveFolder: (id: string, parentId: string | null) => Promise<void>;
-  deleteFolder: (id: string) => Promise<void>;
+  deleteFolder: (id: string, deleteDocuments?: boolean) => Promise<void>;
 
   importPaths: (paths: string[], targetFolderId?: string | null, mode?: PdfStorageMode) => Promise<void>;
   renameDocument: (id: string, title: string) => Promise<void>;
   moveDocument: (id: string, folderId: string | null) => Promise<void>;
   toggleFavorite: (id: string) => Promise<void>;
-  deleteDocument: (id: string) => Promise<void>;
+  deleteDocument: (id: string, deleteFile?: boolean) => Promise<void>;
   relinkDocument: (id: string, newPath: string) => Promise<void>;
 
   scheduleMissingThumbnails: () => void;
@@ -108,6 +110,7 @@ export const usePdfStore = create<PdfStoreState>((set, get) => ({
   sortBy: loadPref("esach_pdf_sort", ["recent", "title", "added", "size"] as const, "recent"),
   layout: loadPref("esach_pdf_layout", ["grid", "list"] as const, "grid"),
   storageMode: loadPref("esach_pdf_storage_mode", ["vault", "link"] as const, "vault"),
+  includeSubfolders: loadPref("esach_pdf_include_subfolders", ["1", "0"] as const, "0") === "1",
   loading: false,
   importProgress: null,
   lastImportMessage: null,
@@ -204,6 +207,11 @@ export const usePdfStore = create<PdfStoreState>((set, get) => ({
     set({ storageMode });
   },
 
+  setIncludeSubfolders(includeSubfolders) {
+    savePref("esach_pdf_include_subfolders", includeSubfolders ? "1" : "0");
+    set({ includeSubfolders });
+  },
+
   async createFolder(name, parentId) {
     try {
       const effectiveParent =
@@ -242,19 +250,29 @@ export const usePdfStore = create<PdfStoreState>((set, get) => ({
     }
   },
 
-  async deleteFolder(id) {
+  async deleteFolder(id, deleteDocuments = false) {
     try {
-      await pdfApi.deleteFolder(id);
-      const wasActive = get().activeFolderId === id;
+      await pdfApi.deleteFolder(id, deleteDocuments);
       const [folders, documents] = await Promise.all([
         pdfApi.listFolders(),
         pdfApi.listDocuments(null, ""),
       ]);
+      const validFolderIds = new Set(folders.map((f) => f.id));
+      const validDocIds = new Set(documents.map((d) => d.id));
+      const wasActiveDeleted =
+        get().activeFolderId !== null && !validFolderIds.has(get().activeFolderId!);
+      const nextTabs = get().openTabs.filter((t) => validDocIds.has(t.docId));
+      const activeTabId = get().activeTabId;
       set({
         folders,
         documents,
-        activeView: wasActive ? "all" : get().activeView,
-        activeFolderId: wasActive ? null : get().activeFolderId,
+        openTabs: nextTabs,
+        activeTabId:
+          activeTabId && !validDocIds.has(activeTabId)
+            ? (nextTabs[0]?.docId ?? null)
+            : activeTabId,
+        activeView: wasActiveDeleted ? "all" : get().activeView,
+        activeFolderId: wasActiveDeleted ? null : get().activeFolderId,
         error: null,
       });
     } catch (e) {
@@ -338,9 +356,9 @@ export const usePdfStore = create<PdfStoreState>((set, get) => ({
     }
   },
 
-  async deleteDocument(id) {
+  async deleteDocument(id, deleteFile = false) {
     try {
-      await pdfApi.deleteDocument(id);
+      await pdfApi.deleteDocument(id, deleteFile);
       set((s) => {
         const nextTabs = s.openTabs.filter((t) => t.docId !== id);
         return {

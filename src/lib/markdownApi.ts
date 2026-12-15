@@ -239,7 +239,8 @@ export const markdownApi = {
     invoke<void>("md_rename_doc", { id, title }),
   moveDoc: (id: string, folderId: string | null) =>
     invoke<void>("md_move_doc", { id, folderId }),
-  deleteDoc: (id: string) => invoke<void>("md_delete_doc", { id }),
+  deleteDoc: (id: string, deleteFile = false) =>
+    invoke<void>("md_delete_doc", { id, deleteFile }),
   relinkDoc: (id: string, newPath: string) =>
     invoke<MdDocument>("md_relink_doc", { id, newPath }),
   toggleFavorite: (id: string, isFavorite: boolean) =>

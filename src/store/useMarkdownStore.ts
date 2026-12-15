@@ -148,7 +148,7 @@ interface MarkdownStoreState {
   renameStandaloneDoc: (id: string, title: string) => Promise<void>;
   moveStandaloneDoc: (id: string, folderId: string | null) => Promise<void>;
   toggleFavoriteDoc: (id: string) => Promise<void>;
-  deleteStandaloneDoc: (id: string) => Promise<void>;
+  deleteStandaloneDoc: (id: string, deleteFile?: boolean) => Promise<void>;
   relinkStandaloneDoc: (id: string, newPath: string) => Promise<void>;
   openStandaloneDoc: (docId: string, jumpLine?: number | null) => Promise<void>;
 
@@ -509,10 +509,10 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
     }));
   },
 
-  deleteStandaloneDoc: async (id) => {
+  deleteStandaloneDoc: async (id, deleteFile = false) => {
     if (isTauriRuntime()) {
       try {
-        await markdownApi.deleteDoc(id);
+        await markdownApi.deleteDoc(id, deleteFile);
       } catch (err) {
         set({ error: String(err) });
         return;

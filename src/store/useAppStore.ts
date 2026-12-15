@@ -74,7 +74,7 @@ interface AppState {
   bootstrap: () => Promise<void>;
   refreshBooks: () => Promise<void>;
   importPaths: (paths: string[]) => Promise<ImportResult | null>;
-  deleteBook: (bookId: string) => Promise<void>;
+  deleteBook: (bookId: string, deleteFile?: boolean) => Promise<void>;
   updateBookStatus: (bookId: string, status: BookStatus) => Promise<void>;
   createCategory: (input: CreateCategoryInput) => Promise<Category | null>;
   updateCategory: (input: UpdateCategoryInput) => Promise<Category | null>;
@@ -248,10 +248,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
-  deleteBook: async (bookId) => {
+  deleteBook: async (bookId, deleteFile = false) => {
     if (!isTauriRuntime()) return;
     try {
-      await api.deleteBook(bookId);
+      await api.deleteBook(bookId, deleteFile);
       set((state) => ({
         books: state.books.filter((b) => b.id !== bookId),
         activeBookId: state.activeBookId === bookId ? null : state.activeBookId,

@@ -6,6 +6,7 @@
   background-color: #ffffff;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.16);
   overflow: hidden;
+  contain: layout style paint;
 }
 
 .esach-pdf-page canvas {
@@ -21,7 +22,7 @@
   filter: invert(0.88) hue-rotate(180deg) contrast(0.94);
 }
 
-/* PDF.js v6 TextLayer overlay */
+/* PDF.js v6 TextLayer overlay (khớp chuẩn pdf_viewer.css để bôi đen chính xác ở mọi mức zoom) */
 .esach-pdf-text-layer {
   color-scheme: only light;
   position: absolute;
@@ -36,7 +37,8 @@
   text-size-adjust: none;
   forced-color-adjust: none;
   transform-origin: 0 0;
-  z-index: 2;
+  caret-color: CanvasText;
+  z-index: 10;
   user-select: text;
   -webkit-user-select: text;
   --min-font-size: 1;
@@ -55,8 +57,49 @@
   user-select: text;
 }
 
+/* Quy tắc cốt lõi của PDF.js v6: áp dụng --font-height, --scale-x và --rotate lên từng span */
+.esach-pdf-text-layer > :not(.markedContent):not(.endOfContent),
+.esach-pdf-text-layer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x))
+    scale(var(--min-font-size-inv));
+}
+
+.esach-pdf-text-layer .markedContent {
+  display: contents;
+}
+
+.esach-pdf-text-layer span[role="img"] {
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: default;
+}
+
+.esach-pdf-text-layer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.esach-pdf-text-layer .endOfContent.active {
+  top: 0;
+}
+
 .esach-pdf-text-layer ::selection {
   background: rgba(59, 130, 246, 0.32);
+  color: transparent;
+}
+
+.esach-pdf-text-layer br::selection {
+  background: transparent;
 }
 
 /* Highlight cho kết quả tìm kiếm Ctrl+F */

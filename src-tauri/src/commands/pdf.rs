@@ -465,24 +465,36 @@ fn toggle_favorite_inner(db: &Connection, id: &str) -> Result<bool, String> {
 }
 
 #[tauri::command]
-pub fn pdf_delete_document(state: State<'_, PdfState>, id: String) -> Result<(), String> {
+pub fn pdf_delete_document(
+    state: State<'_, PdfState>,
+    id: String,
+    delete_file: Option<bool>,
+) -> Result<(), String> {
     let db = lock(&state)?;
-    delete_document_inner(&db, &id)
+    delete_document_inner(&db, &id, delete_file.unwrap_or(false))
 }
 
-fn delete_document_inner(db: &Connection, id: &str) -> Result<(), String> {
-    let info: Option<(String, String, Option<String>)> = db
+fn delete_document_inner(db: &Connection, id: &str, delete_file: bool) -> Result<(), String> {
+    let info: Option<(String, Option<String>)> = db
         .query_row(
-            "SELECT storage_mode, file_path, thumb_path FROM pdf_documents WHERE id = ?1 AND deleted_at IS NULL",
+            "SELECT file_path, thumb_path FROM pdf_documents WHERE id = ?1 AND deleted_at IS NULL",
             [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .map_err(|e| e.to_string())?;
 
-    let Some((storage_mode, file_path, thumb_path)) = info else {
+    let Some((file_path, thumb_path)) = info else {
         return Err("không tìm thấy tài liệu".into());
     };
+
+    if delete_file {
+        if let Err(e) = std::fs::remove_file(&file_path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                return Err(format!("không xoá được file trên đĩa: {e}"));
+            }
+        }
+    }
 
     let now = now_ms();
     db.execute(
@@ -491,9 +503,6 @@ fn delete_document_inner(db: &Connection, id: &str) -> Result<(), String> {
     )
     .map_err(|e| e.to_string())?;
 
-    if storage_mode == "vault" {
-        let _ = std::fs::remove_file(&file_path);
-    }
     if let Some(tp) = thumb_path {
         let _ = std::fs::remove_file(tp);
     }
@@ -585,6 +594,66 @@ pub fn pdf_create_folder(
     create_folder_inner(&db, &name, parent_id)
 }
 
+fn ensure_unique_folder_name(
+    db: &Connection,
+    name: &str,
+    parent_id: Option<&str>,
+    exclude_id: Option<&str>,
+) -> Result<(), String> {
+    let exists: bool = match (parent_id, exclude_id) {
+        (Some(pid), Some(ex)) => db
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM pdf_folders
+                    WHERE deleted_at IS NULL AND parent_id = ?1
+                      AND LOWER(name) = LOWER(?2) AND id != ?3
+                )",
+                params![pid, name, ex],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|v| v != 0),
+        (Some(pid), None) => db
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM pdf_folders
+                    WHERE deleted_at IS NULL AND parent_id = ?1
+                      AND LOWER(name) = LOWER(?2)
+                )",
+                params![pid, name],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|v| v != 0),
+        (None, Some(ex)) => db
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM pdf_folders
+                    WHERE deleted_at IS NULL AND parent_id IS NULL
+                      AND LOWER(name) = LOWER(?1) AND id != ?2
+                )",
+                params![name, ex],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|v| v != 0),
+        (None, None) => db
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM pdf_folders
+                    WHERE deleted_at IS NULL AND parent_id IS NULL
+                      AND LOWER(name) = LOWER(?1)
+                )",
+                params![name],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|v| v != 0),
+    }
+    .map_err(|e| e.to_string())?;
+
+    if exists {
+        return Err(format!("thư mục \"{name}\" đã tồn tại ở cùng cấp"));
+    }
+    Ok(())
+}
+
 fn create_folder_inner(
     db: &Connection,
     name: &str,
@@ -594,6 +663,7 @@ fn create_folder_inner(
     if name.is_empty() {
         return Err("tên thư mục trống".into());
     }
+    ensure_unique_folder_name(db, &name, parent_id.as_deref(), None)?;
     let id = uuid::Uuid::new_v4().to_string();
     let now = now_ms();
     db.execute(
@@ -619,6 +689,18 @@ fn rename_folder_inner(db: &Connection, id: &str, name: &str) -> Result<PdfFolde
     if name.is_empty() {
         return Err("tên thư mục trống".into());
     }
+    let parent_id: Option<String> = db
+        .query_row(
+            "SELECT parent_id FROM pdf_folders WHERE id = ?1 AND deleted_at IS NULL",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "không tìm thấy thư mục".to_string())?;
+
+    ensure_unique_folder_name(db, &name, parent_id.as_deref(), Some(id))?;
+
     let changed = db
         .execute(
             "UPDATE pdf_folders SET name = ?2, updated_at = ?3 WHERE id = ?1 AND deleted_at IS NULL",
@@ -651,6 +733,16 @@ fn move_folder_inner(
     id: &str,
     parent_id: Option<&str>,
 ) -> Result<PdfFolder, String> {
+    let folder_name: String = db
+        .query_row(
+            "SELECT name FROM pdf_folders WHERE id = ?1 AND deleted_at IS NULL",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "không tìm thấy thư mục".to_string())?;
+
     if let Some(target_parent) = parent_id {
         if target_parent == id {
             return Err("không thể di chuyển thư mục vào chính nó".into());
@@ -677,6 +769,8 @@ fn move_folder_inner(
         }
     }
 
+    ensure_unique_folder_name(db, &folder_name, parent_id, Some(id))?;
+
     let changed = db
         .execute(
             "UPDATE pdf_folders SET parent_id = ?2, updated_at = ?3 WHERE id = ?1 AND deleted_at IS NULL",
@@ -694,14 +788,24 @@ fn move_folder_inner(
     .map_err(|e| e.to_string())
 }
 
-/// Xoá mềm thư mục và toàn bộ thư mục con; tài liệu bên trong được chuyển về Chưa phân loại (`folder_id = NULL`).
+/// Xoá mềm thư mục và toàn bộ thư mục con.
+/// - `delete_documents = false` (mặc định): chuyển tài liệu bên trong về Chưa phân loại (`folder_id = NULL`).
+/// - `delete_documents = true`: gỡ liên kết tài liệu bên trong khỏi app (soft-delete trong DB, tuyệt đối không xoá file gốc trên ổ đĩa).
 #[tauri::command]
-pub fn pdf_delete_folder(state: State<'_, PdfState>, id: String) -> Result<(), String> {
+pub fn pdf_delete_folder(
+    state: State<'_, PdfState>,
+    id: String,
+    delete_documents: Option<bool>,
+) -> Result<(), String> {
     let db = lock(&state)?;
-    delete_folder_inner(&db, &id)
+    delete_folder_inner(&db, &id, delete_documents.unwrap_or(false))
 }
 
-fn delete_folder_inner(db: &Connection, id: &str) -> Result<(), String> {
+fn delete_folder_inner(
+    db: &Connection,
+    id: &str,
+    delete_documents: bool,
+) -> Result<(), String> {
     let mut to_delete = vec![id.to_string()];
     let mut idx = 0;
     while idx < to_delete.len() {
@@ -720,11 +824,30 @@ fn delete_folder_inner(db: &Connection, id: &str) -> Result<(), String> {
 
     let now = now_ms();
     for fid in &to_delete {
-        db.execute(
-            "UPDATE pdf_documents SET folder_id = NULL, updated_at = ?2 WHERE folder_id = ?1 AND deleted_at IS NULL",
-            params![fid, now],
-        )
-        .map_err(|e| e.to_string())?;
+        if delete_documents {
+            let mut thumb_stmt = db
+                .prepare("SELECT thumb_path FROM pdf_documents WHERE folder_id = ?1 AND deleted_at IS NULL")
+                .map_err(|e| e.to_string())?;
+            let thumbs: Vec<Option<String>> = thumb_stmt
+                .query_map([fid], |r| r.get(0))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            for tp in thumbs.into_iter().flatten() {
+                let _ = std::fs::remove_file(tp);
+            }
+            db.execute(
+                "UPDATE pdf_documents SET deleted_at = ?2, folder_id = NULL, updated_at = ?2 WHERE folder_id = ?1 AND deleted_at IS NULL",
+                params![fid, now],
+            )
+            .map_err(|e| e.to_string())?;
+        } else {
+            db.execute(
+                "UPDATE pdf_documents SET folder_id = NULL, updated_at = ?2 WHERE folder_id = ?1 AND deleted_at IS NULL",
+                params![fid, now],
+            )
+            .map_err(|e| e.to_string())?;
+        }
         db.execute(
             "UPDATE pdf_folders SET deleted_at = ?2, updated_at = ?2 WHERE id = ?1 AND deleted_at IS NULL",
             params![fid, now],
@@ -1836,6 +1959,8 @@ mod tests {
         let db = state.db.lock().unwrap();
 
         let parent = create_folder_inner(&db, "Học tập", None).unwrap();
+        // Không cho trùng tên ở cùng cấp (không phân biệt hoa thường)
+        assert!(create_folder_inner(&db, "học tập", None).is_err());
         let child = create_folder_inner(&db, "KTMT", Some(parent.id.clone())).unwrap();
 
         let renamed = rename_folder_inner(&db, &child.id, "Kiến trúc máy tính").unwrap();
@@ -1850,7 +1975,7 @@ mod tests {
         assert_eq!(moved.parent_id, None);
 
         // Xoá parent không làm mất doc bên trong
-        delete_folder_inner(&db, &parent.id).unwrap();
+        delete_folder_inner(&db, &parent.id, false).unwrap();
         let remaining: i64 = db
             .query_row("SELECT COUNT(*) FROM pdf_folders WHERE deleted_at IS NULL", [], |r| r.get(0))
             .unwrap();
@@ -1888,7 +2013,8 @@ mod tests {
             assert!(toggle_favorite_inner(&db, &doc.id).unwrap());
             assert!(!toggle_favorite_inner(&db, &doc.id).unwrap());
 
-            delete_document_inner(&db, &doc.id).unwrap();
+            delete_document_inner(&db, &doc.id, false).unwrap();
+            assert!(std::path::Path::new(&doc.file_path).exists());
         }
 
         // Import lại cùng file sau khi đã xoá phải khôi phục được
@@ -1896,6 +2022,12 @@ mod tests {
             .unwrap()
             .expect("should restore soft-deleted doc");
         assert_eq!(restored.id, doc.id);
+
+        {
+            let db = state.db.lock().unwrap();
+            delete_document_inner(&db, &restored.id, true).unwrap();
+            assert!(!std::path::Path::new(&restored.file_path).exists());
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }

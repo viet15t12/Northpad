@@ -274,7 +274,8 @@ export const api = {
   getBook: (bookId: string): Promise<Book> => invoke<Book>("get_book", { bookId }),
   importBooks: (paths: string[]): Promise<ImportResult> =>
     invoke<ImportResult>("import_books", { paths }),
-  deleteBook: (bookId: string): Promise<void> => invoke<void>("delete_book", { bookId }),
+  deleteBook: (bookId: string, deleteFile = false): Promise<void> =>
+    invoke<void>("delete_book", { bookId, deleteFile }),
   updateBookStatus: (bookId: string, status: BookStatus): Promise<void> =>
     invoke<void>("update_book_status", { bookId, status }),
   markBookOpened: (bookId: string): Promise<void> =>

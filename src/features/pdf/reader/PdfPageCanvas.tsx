@@ -1,17 +1,30 @@
 // Component hiển thị 1 trang PDF ảo hoá: skeleton đúng tỉ lệ + Canvas render theo DPR +
 // TextLayer (bôi đen/copy chữ) + bôi sáng từ khoá Ctrl+F + giải phóng canvas khi ra khỏi vùng đệm.
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import type { RenderTask } from "pdfjs-dist";
-import { type PdfEngineAdapter, type PdfPageSize } from "@/features/pdf/engine/pdfEngine";
+import {
+  type PdfEngineAdapter,
+  type PdfPageLink,
+  type PdfPageSize,
+} from "@/features/pdf/engine/pdfEngine";
 import {
   type CreatePdfAnnotationInput,
   type PdfAnnotation,
   type UpdatePdfAnnotationInput,
 } from "@/lib/pdfApi";
 import { PdfAnnotationLayer } from "./PdfAnnotationLayer";
+import { type HoveredPdfLink } from "./PdfLinkPreview";
 import { type PdfAnnotationTool } from "./annotationUtils";
+
+interface RenderedPdfLink {
+  link: PdfPageLink;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
 
 interface PdfPageCanvasProps {
   docId: string;
@@ -35,6 +48,8 @@ interface PdfPageCanvasProps {
   onFitWidth?: () => void;
   onFitPage?: () => void;
   onRotate?: () => void;
+  onLinkHover?: (hovered: HoveredPdfLink | null) => void;
+  onLinkClick?: (link: PdfPageLink) => void;
 }
 
 /** Bôi sáng các đoạn khớp từ khoá tìm kiếm bên trong TextLayer mà không phá vỡ toạ độ span. */
@@ -89,7 +104,7 @@ function applySearchHighlights(
   }
 }
 
-export function PdfPageCanvas({
+export const PdfPageCanvas = memo(function PdfPageCanvas({
   docId,
   engine,
   pageNumber,
@@ -111,6 +126,8 @@ export function PdfPageCanvas({
   onFitWidth,
   onFitPage,
   onRotate,
+  onLinkHover,
+  onLinkClick,
 }: PdfPageCanvasProps) {
   const pageContainerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -118,6 +135,7 @@ export function PdfPageCanvas({
   const [baseSize, setBaseSize] = useState<PdfPageSize>(() => engine.getDefaultPageSize());
   const [rendered, setRendered] = useState(false);
   const [textLayerVersion, setTextLayerVersion] = useState(0);
+  const [renderedLinks, setRenderedLinks] = useState<RenderedPdfLink[]>([]);
 
   // Tải kích thước thật của trang khi trang nằm trong vùng render
   useEffect(() => {
@@ -145,6 +163,7 @@ export function PdfPageCanvas({
       engine.canvasPool.release(pageNumber);
       if (textDiv) textDiv.innerHTML = "";
       setRendered(false);
+      setRenderedLinks([]);
       return;
     }
 
@@ -161,7 +180,9 @@ export function PdfPageCanvas({
 
         const totalRotation = (page.rotate + rotation) % 360;
         const viewport = page.getViewport({ scale, rotation: totalRotation });
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        // Giới hạn DPR thông minh ở mức zoom cao để tránh bitmap > 50MB/trang gây giật khi cuộn
+        const maxDpr = scale >= 2.0 ? 1.25 : scale >= 1.5 ? 1.5 : 2;
+        const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
 
         const targetCanvas = canvasRef.current;
         if (!targetCanvas || cancelled) return;
@@ -194,6 +215,27 @@ export function PdfPageCanvas({
         });
         setRendered(true);
 
+        // Nạp danh sách Link annotation và quy đổi Rect sang toạ độ viewport
+        void engine
+          .getPageLinks(pageNumber)
+          .then((links) => {
+            if (cancelled) return;
+            const mapped: RenderedPdfLink[] = [];
+            for (const link of links) {
+              const [vx1, vy1] = viewport.convertToViewportPoint(link.rect[0], link.rect[1]);
+              const [vx2, vy2] = viewport.convertToViewportPoint(link.rect[2], link.rect[3]);
+              const left = Math.min(vx1, vx2);
+              const top = Math.min(vy1, vy2);
+              const width = Math.abs(vx2 - vx1);
+              const height = Math.abs(vy2 - vy1);
+              if (width > 1 && height > 1) {
+                mapped.push({ link, left, top, width, height });
+              }
+            }
+            setRenderedLinks(mapped);
+          })
+          .catch(() => {});
+
         // Render TextLayer (cho phép bôi đen/copy chữ và tìm kiếm Ctrl+F)
         const targetTextDiv = textLayerRef.current;
         if (!targetTextDiv || cancelled) return;
@@ -211,6 +253,10 @@ export function PdfPageCanvas({
         });
         await textLayerInstance.render();
         if (!cancelled) {
+          // Thêm phần tử .endOfContent theo chuẩn pdf.js giúp quét chọn nhiều dòng không bị nhảy
+          const endDiv = document.createElement("div");
+          endDiv.className = "endOfContent";
+          targetTextDiv.appendChild(endDiv);
           setTextLayerVersion((v) => v + 1);
         }
       } catch (err: unknown) {
@@ -254,6 +300,27 @@ export function PdfPageCanvas({
     };
   }, [engine, pageNumber]);
 
+  // Kích hoạt .endOfContent khi giữ chuột kéo chọn văn bản trên TextLayer (tránh nhảy vùng chọn giữa các dòng)
+  useEffect(() => {
+    const textDiv = textLayerRef.current;
+    if (!textDiv || !shouldRender) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      const endDiv = textDiv.querySelector<HTMLDivElement>(".endOfContent");
+      endDiv?.classList.add("active");
+    };
+    const onMouseUp = () => {
+      const endDiv = textDiv.querySelector<HTMLDivElement>(".endOfContent");
+      endDiv?.classList.remove("active");
+    };
+    textDiv.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      textDiv.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, [shouldRender]);
+
   // Cập nhật highlight tìm kiếm trên TextLayer khi query hoặc vị trí match thay đổi
   useEffect(() => {
     const textDiv = textLayerRef.current;
@@ -278,6 +345,60 @@ export function PdfPageCanvas({
         ref={textLayerRef}
         className="esach-pdf-text-layer absolute inset-0 z-10 overflow-clip select-text leading-none text-transparent"
       />
+      {shouldRender && activeTool === "select" && renderedLinks.length > 0 && (
+        <div className="pointer-events-none absolute inset-0 z-[15]">
+          {renderedLinks.map(({ link, left, top, width, height }) => (
+            <button
+              key={link.id}
+              type="button"
+              aria-label={link.kind === "external" ? link.url : "Liên kết nội bộ PDF"}
+              style={{ left, top, width, height }}
+              onMouseEnter={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                onLinkHover?.({
+                  link,
+                  sourcePage: pageNumber,
+                  anchorRect: {
+                    left: r.left,
+                    top: r.top,
+                    right: r.right,
+                    bottom: r.bottom,
+                    width: r.width,
+                    height: r.height,
+                  },
+                  cursorX: e.clientX,
+                  cursorY: e.clientY,
+                });
+              }}
+              onMouseMove={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                onLinkHover?.({
+                  link,
+                  sourcePage: pageNumber,
+                  anchorRect: {
+                    left: r.left,
+                    top: r.top,
+                    right: r.right,
+                    bottom: r.bottom,
+                    width: r.width,
+                    height: r.height,
+                  },
+                  cursorX: e.clientX,
+                  cursorY: e.clientY,
+                });
+              }}
+              onMouseLeave={() => onLinkHover?.(null)}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onLinkHover?.(null);
+                onLinkClick?.(link);
+              }}
+              className="pointer-events-auto absolute cursor-pointer rounded-[2px] bg-transparent transition-colors hover:bg-primary/10 hover:ring-1 hover:ring-primary/35"
+            />
+          ))}
+        </div>
+      )}
       {shouldRender && onCreateAnnotation && onUpdateAnnotation && onDeleteAnnotation && (
         <PdfAnnotationLayer
           docId={docId}
@@ -301,5 +422,5 @@ export function PdfPageCanvas({
       )}
     </div>
   );
-}
+});
 

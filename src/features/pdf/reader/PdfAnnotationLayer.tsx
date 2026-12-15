@@ -3,6 +3,7 @@
 // Text Box, Vẽ tay (Ramer–Douglas–Peucker), Hình khối (Khung/Mũi tên/Đường thẳng), Ảnh/Chữ ký.
 
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Bookmark,
   Copy,
@@ -185,13 +186,121 @@ export function PdfAnnotationLayer({
     offsetY: number;
   } | null>(null);
 
+  // Kéo di chuyển ghi chú dính (phân biệt click mở sửa với kéo đổi vị trí)
+  const [dragNote, setDragNote] = useState<{
+    id: string;
+    x: number;
+    y: number;
+    startClientX: number;
+    startClientY: number;
+    moved: boolean;
+  } | null>(null);
+  const dragNoteRef = useRef<typeof dragNote>(null);
+  dragNoteRef.current = dragNote;
+
+  // Xem nhanh nội dung khi rê chuột lên ghi chú dính
+  const [hoveredNote, setHoveredNote] = useState<{
+    ann: PdfAnnotation;
+    x: number;
+    y: number;
+  } | null>(null);
+
   // Đồng bộ draft ghi chú khi chọn 1 annotation
   const selectedAnn = annotations.find((a) => a.id === selectedAnnId) ?? null;
   useEffect(() => {
     if (selectedAnn) {
       setNoteDraft(selectedAnn.bodyMd);
+      setHoveredNote(null);
     }
   }, [selectedAnn?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Xử lý kéo thả Sticky Note trên window để mượt kể cả khi rê nhanh
+  useEffect(() => {
+    if (!dragNote) return;
+    const onMove = (e: PointerEvent) => {
+      const pageEl = pageContainerRef.current;
+      const cur = dragNoteRef.current;
+      if (!pageEl || !cur) return;
+      const r = pageEl.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return;
+      const dist = Math.hypot(e.clientX - cur.startClientX, e.clientY - cur.startClientY);
+      const moved = cur.moved || dist > 4;
+      if (!moved) return;
+      setDragNote({
+        ...cur,
+        x: clamp01((e.clientX - r.left) / r.width),
+        y: clamp01((e.clientY - r.top) / r.height),
+        moved: true,
+      });
+    };
+    const onUp = () => {
+      const cur = dragNoteRef.current;
+      setDragNote(null);
+      if (!cur) return;
+      if (cur.moved) {
+        void onUpdateAnnotation({
+          id: cur.id,
+          payloadJson: JSON.stringify({ x: cur.x, y: cur.y } satisfies NotePayload),
+        });
+      } else {
+        setSelectedAnnId(cur.id);
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+  }, [dragNote?.id, pageContainerRef, onUpdateAnnotation]);
+
+  // Tính vị trí màn hình cho popup ghi chú (luôn bám sát annotation và không bao giờ tràn/bị cắt ngoài khung nhìn)
+  function getAnnotationAnchorScreen(ann: PdfAnnotation): { x: number; y: number } | null {
+    const pageEl = pageContainerRef.current;
+    if (!pageEl) return null;
+    const r = pageEl.getBoundingClientRect();
+    let nx = 0.5;
+    let ny = 0.2;
+    if (ann.type === "note") {
+      const p = safeParsePayload<NotePayload>(ann.payloadJson);
+      if (p) {
+        nx = p.x;
+        ny = p.y;
+      }
+    } else if (ann.type === "highlight" || ann.type === "underline" || ann.type === "strikeout") {
+      const p = safeParsePayload<HighlightPayload>(ann.payloadJson);
+      const first = p?.rects[0];
+      if (first) {
+        nx = first.x + first.w / 2;
+        ny = first.y;
+      }
+    } else if (ann.type === "ink") {
+      const p = safeParsePayload<InkPayload>(ann.payloadJson);
+      if (p?.points[0]) {
+        nx = p.points[0].x;
+        ny = p.points[0].y;
+      }
+    } else if (ann.type === "shape") {
+      const p = safeParsePayload<ShapePayload>(ann.payloadJson);
+      if (p) {
+        nx = (p.x1 + p.x2) / 2;
+        ny = Math.min(p.y1, p.y2);
+      }
+    }
+    return { x: r.left + nx * r.width, y: r.top + ny * r.height };
+  }
+
+  // Đóng popup ghi chú bằng phím Escape
+  useEffect(() => {
+    if (!selectedAnnId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSelectedAnnId(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selectedAnnId]);
 
   // Đóng menu chuột phải khi bấm ra ngoài hoặc nhấn Esc
   useEffect(() => {
@@ -248,8 +357,8 @@ export function PdfAnnotationLayer({
 
       const selectedText = window.getSelection()?.toString().trim() ?? "";
       setCtxMenu({
-        x: Math.min(e.clientX, window.innerWidth - 220),
-        y: Math.min(e.clientY, window.innerHeight - 280),
+        x: Math.max(8, Math.min(e.clientX, window.innerWidth - 220)),
+        y: Math.max(8, Math.min(e.clientY, window.innerHeight - 300)),
         normPt,
         targetAnn: hitAnn,
         selectedText,
@@ -268,7 +377,8 @@ export function PdfAnnotationLayer({
       return;
     }
 
-    const onMouseUp = () => {
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button !== 0) return;
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed || !sel.rangeCount) {
         setSelectionPopup(null);
@@ -307,15 +417,16 @@ export function PdfAnnotationLayer({
       });
     };
 
-    const onDocMouseDown = () => {
-      // Đóng thanh chọn chữ ở trang khác khi người dùng bấm sang trang mới
+    const onDocMouseDown = (e: MouseEvent) => {
+      // Giữ nguyên vùng chọn & popup khi người dùng bấm chuột phải
+      if (e.button === 2) return;
       setSelectionPopup(null);
     };
 
-    pageEl.addEventListener("mouseup", onMouseUp);
+    window.addEventListener("mouseup", onMouseUp);
     document.addEventListener("mousedown", onDocMouseDown);
     return () => {
-      pageEl.removeEventListener("mouseup", onMouseUp);
+      window.removeEventListener("mouseup", onMouseUp);
       document.removeEventListener("mousedown", onDocMouseDown);
     };
   }, [pageContainerRef, activeTool]);
@@ -331,10 +442,14 @@ export function PdfAnnotationLayer({
     };
   }
 
-  async function createFromSelection(color: string, type: PdfAnnotationType = selStyle) {
+  async function createFromSelection(
+    color: string,
+    type: PdfAnnotationType = selStyle,
+    openNoteEditor = false,
+  ) {
     if (!selectionPopup) return;
     const payload: HighlightPayload = { rects: selectionPopup.rects };
-    await onCreateAnnotation({
+    const created = await onCreateAnnotation({
       docId,
       page: pageNumber,
       type,
@@ -346,6 +461,9 @@ export function PdfAnnotationLayer({
     });
     window.getSelection()?.removeAllRanges();
     setSelectionPopup(null);
+    if (openNoteEditor && created) {
+      setSelectedAnnId(created.id);
+    }
   }
 
   function handlePointerDown(e: React.PointerEvent) {
@@ -748,26 +866,82 @@ export function PdfAnnotationLayer({
         {liveShape && renderShapeSvg(liveShape, activeColor, "__live_shape__")}
       </svg>
 
-      {/* Lớp HTML: Sticky Notes, Text Boxes, Images/Signatures */}
+      {/* Lớp HTML: Sticky Notes, Biểu tượng ghi chú trên Highlight, Text Boxes, Images/Signatures */}
       {annotations.map((ann) => {
-        if (ann.type === "note") {
-          const p = safeParsePayload<NotePayload>(ann.payloadJson);
-          if (!p) return null;
+        if (
+          (ann.type === "highlight" || ann.type === "underline" || ann.type === "strikeout") &&
+          ann.bodyMd.trim().length > 0
+        ) {
+          const p = safeParsePayload<HighlightPayload>(ann.payloadJson);
+          const first = p?.rects[0];
+          if (!first) return null;
           return (
             <button
-              key={ann.id}
+              key={`${ann.id}-badge`}
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
                 setSelectedAnnId(ann.id);
               }}
-              title={ann.bodyMd || "Ghi chú dính"}
+              onMouseEnter={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                setHoveredNote({ ann, x: r.left + r.width / 2, y: r.top });
+              }}
+              onMouseLeave={() => setHoveredNote(null)}
               style={{
-                left: `${p.x * 100}%`,
-                top: `${p.y * 100}%`,
+                left: `${Math.min(0.98, first.x + first.w) * 100}%`,
+                top: `${first.y * 100}%`,
                 backgroundColor: ann.color,
               }}
-              className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/20 p-1.5 text-neutral-900 shadow-md transition-transform hover:scale-110"
+              title="Xem / sửa ghi chú đính kèm"
+              className="pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/25 p-1 text-neutral-900 shadow-sm transition-transform hover:scale-115"
+            >
+              <MessageSquare className="h-2.5 w-2.5" />
+            </button>
+          );
+        }
+
+        if (ann.type === "note") {
+          const parsed = safeParsePayload<NotePayload>(ann.payloadJson);
+          if (!parsed) return null;
+          const pos = dragNote?.id === ann.id ? { x: dragNote.x, y: dragNote.y } : parsed;
+          const hasText = ann.bodyMd.trim().length > 0;
+          return (
+            <button
+              key={ann.id}
+              type="button"
+              onPointerDown={(e) => {
+                if (activeTool !== "select" || e.button !== 0) return;
+                e.stopPropagation();
+                setHoveredNote(null);
+                setDragNote({
+                  id: ann.id,
+                  x: pos.x,
+                  y: pos.y,
+                  startClientX: e.clientX,
+                  startClientY: e.clientY,
+                  moved: false,
+                });
+              }}
+              onMouseEnter={(e) => {
+                if (dragNote || selectedAnnId === ann.id || !hasText) return;
+                const r = e.currentTarget.getBoundingClientRect();
+                setHoveredNote({ ann, x: r.left + r.width / 2, y: r.top });
+              }}
+              onMouseLeave={() => setHoveredNote(null)}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (activeTool !== "select") setSelectedAnnId(ann.id);
+              }}
+              style={{
+                left: `${pos.x * 100}%`,
+                top: `${pos.y * 100}%`,
+                backgroundColor: ann.color,
+              }}
+              title={hasText ? "Bấm để sửa · Kéo để di chuyển" : "Ghi chú dính (bấm để nhập · kéo để di chuyển)"}
+              className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/25 p-1.5 text-neutral-900 shadow-md transition-transform hover:scale-110 ${
+                activeTool === "select" ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"
+              } ${selectedAnnId === ann.id ? "ring-2 ring-primary ring-offset-1" : ""}`}
             >
               <MessageSquare className="h-3.5 w-3.5" />
             </button>
@@ -807,6 +981,16 @@ export function PdfAnnotationLayer({
                     rows={2}
                     value={noteDraft}
                     onChange={(e) => setNoteDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                        e.preventDefault();
+                        void onUpdateAnnotation({ id: ann.id, bodyMd: noteDraft });
+                        setSelectedAnnId(null);
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        setSelectedAnnId(null);
+                      }
+                    }}
                     className="w-full resize-both bg-transparent text-inherit outline-none"
                   />
                   <div className="flex items-center justify-between gap-1 border-t border-neutral-200 pt-1 text-[11px] text-neutral-700">
@@ -909,71 +1093,96 @@ export function PdfAnnotationLayer({
         return null;
       })}
 
-      {/* Thanh nổi khi bôi đen chữ trên TextLayer */}
-      {selectionPopup && (
-        <div
-          onMouseDown={(e) => e.stopPropagation()}
-          style={{
-            left: `${selectionPopup.anchorX * 100}%`,
-            top: `${selectionPopup.anchorY * 100}%`,
-          }}
-          className="pointer-events-auto absolute z-30 flex -translate-x-1/2 -translate-y-full items-center gap-1.5 rounded-lg border border-border bg-popover px-2 py-1.5 text-popover-foreground shadow-lg"
-        >
-          <div className="flex items-center gap-0.5 border-r border-border pr-1.5">
-            <button
-              type="button"
-              onClick={() => setSelStyle("highlight")}
-              title="Highlight"
-              className={`rounded p-1 ${selStyle === "highlight" ? "bg-secondary" : "hover:bg-accent"}`}
+      {/* Thanh nổi khi bôi đen chữ trên TextLayer (portal ra document.body để không bị cắt mép trên hay đảo màu Dark mode) */}
+      {selectionPopup &&
+        (() => {
+          const pageEl = pageContainerRef.current;
+          if (!pageEl) return null;
+          const r = pageEl.getBoundingClientRect();
+          const rawX = r.left + selectionPopup.anchorX * r.width;
+          const rawY = r.top + selectionPopup.anchorY * r.height;
+          const barW = 310;
+          const left = Math.max(12, Math.min(window.innerWidth - barW - 12, rawX - barW / 2));
+          const placeAbove = rawY - 48 >= 12;
+          const top = placeAbove
+            ? rawY - 44
+            : Math.min(window.innerHeight - 48, rawY + 24);
+          return createPortal(
+            <div
+              onMouseDown={(e) => e.stopPropagation()}
+              style={{ left, top }}
+              className="pointer-events-auto fixed z-[85] flex items-center gap-1.5 rounded-lg border border-border bg-popover px-2 py-1.5 text-popover-foreground shadow-xl"
             >
-              <Highlighter className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelStyle("underline")}
-              title="Gạch chân"
-              className={`rounded p-1 ${selStyle === "underline" ? "bg-secondary" : "hover:bg-accent"}`}
-            >
-              <Underline className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelStyle("strikeout")}
-              title="Gạch ngang"
-              className={`rounded p-1 ${selStyle === "strikeout" ? "bg-secondary" : "hover:bg-accent"}`}
-            >
-              <Strikethrough className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <div className="flex items-center gap-1">
-            {PDF_ANNOTATION_COLORS.map((c) => (
+              <div className="flex items-center gap-0.5 border-r border-border pr-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSelStyle("highlight")}
+                  title="Highlight"
+                  className={`rounded p-1 ${selStyle === "highlight" ? "bg-secondary" : "hover:bg-accent"}`}
+                >
+                  <Highlighter className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelStyle("underline")}
+                  title="Gạch chân"
+                  className={`rounded p-1 ${selStyle === "underline" ? "bg-secondary" : "hover:bg-accent"}`}
+                >
+                  <Underline className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelStyle("strikeout")}
+                  title="Gạch ngang"
+                  className={`rounded p-1 ${selStyle === "strikeout" ? "bg-secondary" : "hover:bg-accent"}`}
+                >
+                  <Strikethrough className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="flex items-center gap-1">
+                {PDF_ANNOTATION_COLORS.map((c) => (
+                  <button
+                    key={c.hex}
+                    type="button"
+                    title={c.label}
+                    onClick={() => void createFromSelection(c.hex)}
+                    style={{ backgroundColor: c.hex }}
+                    className="h-4 w-4 rounded-full border border-black/20 transition-transform hover:scale-125"
+                  />
+                ))}
+              </div>
+              <div className="border-l border-border pl-1.5">
+                <button
+                  type="button"
+                  onClick={() => void createFromSelection(activeColor, selStyle, true)}
+                  title="Đánh dấu & thêm ghi chú ngay"
+                  className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium hover:bg-accent"
+                >
+                  <MessageSquarePlus className="h-3.5 w-3.5 text-primary" />
+                  <span>Ghi chú</span>
+                </button>
+              </div>
               <button
-                key={c.hex}
                 type="button"
-                title={c.label}
-                onClick={() => void createFromSelection(c.hex)}
-                style={{ backgroundColor: c.hex }}
-                className="h-4 w-4 rounded-full border border-black/20 transition-transform hover:scale-125"
-              />
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={() => setSelectionPopup(null)}
-            className="rounded p-0.5 text-muted-foreground hover:bg-accent"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
+                onClick={() => setSelectionPopup(null)}
+                className="rounded p-0.5 text-muted-foreground hover:bg-accent"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>,
+            document.body,
+          );
+        })()}
 
-      {/* Menu chuột phải trên trang PDF */}
-      {ctxMenu && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          style={{ left: ctxMenu.x, top: ctxMenu.y }}
-          className="pointer-events-auto fixed z-50 w-52 rounded-lg border border-border bg-popover p-1 text-xs text-popover-foreground shadow-xl"
-        >
+      {/* Menu chuột phải trên trang PDF (render qua portal ra document.body để không bị lệch bởi contain/filter trên trang) */}
+      {ctxMenu &&
+        createPortal(
+          <div
+            onClick={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            style={{ left: ctxMenu.x, top: ctxMenu.y }}
+            className="pointer-events-auto fixed z-[90] w-52 rounded-lg border border-border bg-popover p-1 text-xs text-popover-foreground shadow-xl"
+          >
           {ctxMenu.targetAnn && (
             <>
               {ctxMenu.targetAnn.type !== "image" && (
@@ -1179,79 +1388,162 @@ export function PdfAnnotationLayer({
               )}
             </>
           )}
-        </div>
-      )}
+        </div>,
+          document.body,
+        )}
 
-      {/* Popup xem/sửa ghi chú cho Highlight / Note / Ink / Shape */}
-      {selectedAnn && selectedAnn.type !== "textbox" && selectedAnn.type !== "image" && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="pointer-events-auto absolute right-3 top-3 z-30 w-64 rounded-lg border border-border bg-popover p-3 text-xs text-popover-foreground shadow-xl"
-        >
-          <div className="mb-2 flex items-center justify-between">
-            <span className="font-semibold">Ghi chú (Trang {pageNumber})</span>
-            <button
-              type="button"
-              onClick={() => setSelectedAnnId(null)}
-              className="rounded p-0.5 text-muted-foreground hover:bg-accent"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          {selectedAnn.quote && (
-            <blockquote className="mb-2 line-clamp-2 border-l-2 border-primary/50 pl-2 italic text-muted-foreground">
-              “{selectedAnn.quote}”
-            </blockquote>
-          )}
-
-          <div className="mb-2 flex items-center gap-1">
-            {PDF_ANNOTATION_COLORS.map((c) => (
-              <button
-                key={c.hex}
-                type="button"
-                onClick={() => void onUpdateAnnotation({ id: selectedAnn.id, color: c.hex })}
-                style={{ backgroundColor: c.hex }}
-                className={`h-4 w-4 rounded-full border ${
-                  selectedAnn.color === c.hex ? "scale-110 border-foreground ring-1 ring-ring" : "border-black/20"
-                }`}
+      {/* Xem nhanh nội dung khi rê chuột lên ghi chú dính / highlight có ghi chú */}
+      {hoveredNote &&
+        !selectedAnn &&
+        createPortal(
+          <div
+            style={{
+              left: Math.max(12, Math.min(window.innerWidth - 260, hoveredNote.x - 120)),
+              top: Math.max(12, hoveredNote.y - 76),
+            }}
+            className="pointer-events-none fixed z-[80] w-60 rounded-lg border border-border bg-popover/95 p-2.5 text-xs text-popover-foreground shadow-xl backdrop-blur-xs"
+          >
+            <div className="mb-1 flex items-center gap-1.5 text-[10px] font-medium text-muted-foreground">
+              <span
+                className="h-2.5 w-2.5 rounded-full border border-black/20"
+                style={{ backgroundColor: hoveredNote.ann.color }}
               />
-            ))}
-          </div>
+              <span>Ghi chú · Trang {pageNumber}</span>
+            </div>
+            <p className="line-clamp-4 whitespace-pre-wrap leading-relaxed text-foreground">
+              {hoveredNote.ann.bodyMd}
+            </p>
+          </div>,
+          document.body,
+        )}
 
-          <textarea
-            rows={3}
-            placeholder="Nhập ghi chú Markdown…"
-            value={noteDraft}
-            onChange={(e) => setNoteDraft(e.target.value)}
-            className="mb-2 w-full rounded border border-input bg-background p-2 text-xs outline-none focus:ring-1 focus:ring-ring"
-          />
+      {/* Popup xem/sửa ghi chú cho Highlight / Note / Ink / Shape (neo ngay cạnh annotation qua portal) */}
+      {selectedAnn &&
+        selectedAnn.type !== "textbox" &&
+        selectedAnn.type !== "image" &&
+        (() => {
+          const anchor = getAnnotationAnchorScreen(selectedAnn);
+          const popupW = 296;
+          const popupEstH = selectedAnn.quote ? 250 : 210;
+          const left = anchor
+            ? Math.max(12, Math.min(window.innerWidth - popupW - 12, anchor.x - popupW / 2))
+            : Math.max(12, window.innerWidth - popupW - 24);
+          const canPlaceBelow = anchor ? anchor.y + popupEstH + 24 <= window.innerHeight : true;
+          const top = anchor
+            ? canPlaceBelow
+              ? Math.max(12, anchor.y + 16)
+              : Math.max(12, anchor.y - popupEstH - 14)
+            : 80;
+          const isDirty = noteDraft !== selectedAnn.bodyMd;
 
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => {
-                void onDeleteAnnotation(selectedAnn.id);
-                setSelectedAnnId(null);
-              }}
-              className="flex items-center gap-1 rounded px-2 py-1 text-destructive hover:bg-destructive/15"
+          const saveAndClose = () => {
+            if (isDirty) {
+              void onUpdateAnnotation({ id: selectedAnn.id, bodyMd: noteDraft });
+            }
+            setSelectedAnnId(null);
+          };
+
+          return createPortal(
+            <div
+              className="fixed inset-0 z-[88]"
+              onMouseDown={() => saveAndClose()}
             >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>Xoá</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                void onUpdateAnnotation({ id: selectedAnn.id, bodyMd: noteDraft });
-                setSelectedAnnId(null);
-              }}
-              className="rounded bg-primary px-2.5 py-1 font-medium text-primary-foreground hover:opacity-90"
-            >
-              Lưu ghi chú
-            </button>
-          </div>
-        </div>
-      )}
+              <div
+                onClick={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                style={{ left, top, width: popupW }}
+                className="pointer-events-auto fixed rounded-xl border border-border bg-popover p-3.5 text-xs text-popover-foreground shadow-2xl"
+              >
+                <div className="mb-2 flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className="h-2.5 w-2.5 rounded-full border border-black/20"
+                      style={{ backgroundColor: selectedAnn.color }}
+                    />
+                    <span className="font-semibold">
+                      {selectedAnn.type === "note" ? "Ghi chú dính" : "Ghi chú"} · Trang{" "}
+                      {pageNumber}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedAnnId(null)}
+                    title="Đóng (Esc)"
+                    className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {selectedAnn.quote && (
+                  <blockquote className="mb-2.5 line-clamp-2 border-l-2 border-primary/60 pl-2 italic text-muted-foreground">
+                    “{selectedAnn.quote}”
+                  </blockquote>
+                )}
+
+                <div className="mb-2.5 flex items-center gap-1.5">
+                  {PDF_ANNOTATION_COLORS.map((c) => (
+                    <button
+                      key={c.hex}
+                      type="button"
+                      title={c.label}
+                      onClick={() => void onUpdateAnnotation({ id: selectedAnn.id, color: c.hex })}
+                      style={{ backgroundColor: c.hex }}
+                      className={`h-4 w-4 rounded-full border transition-transform hover:scale-115 ${
+                        selectedAnn.color === c.hex
+                          ? "scale-110 border-foreground ring-1 ring-ring"
+                          : "border-black/20"
+                      }`}
+                    />
+                  ))}
+                </div>
+
+                <textarea
+                  autoFocus
+                  rows={4}
+                  placeholder="Nhập ghi chú… (Ctrl+Enter để lưu)"
+                  value={noteDraft}
+                  onChange={(e) => setNoteDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                      e.preventDefault();
+                      saveAndClose();
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      setSelectedAnnId(null);
+                    }
+                  }}
+                  className="mb-2.5 w-full resize-y rounded-md border border-input bg-background p-2 text-xs leading-relaxed outline-none focus:ring-1 focus:ring-ring"
+                />
+
+                <div className="flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void onDeleteAnnotation(selectedAnn.id);
+                      setSelectedAnnId(null);
+                    }}
+                    className="flex items-center gap-1 rounded px-2 py-1 text-destructive hover:bg-destructive/15"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Xoá</span>
+                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] text-muted-foreground">Ctrl+Enter</span>
+                    <button
+                      type="button"
+                      onClick={saveAndClose}
+                      className="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground hover:opacity-90"
+                    >
+                      Lưu ghi chú
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          );
+        })()}
     </div>
   );
 }

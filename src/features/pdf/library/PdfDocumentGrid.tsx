@@ -13,6 +13,7 @@ import {
   Clock,
   Copy,
   FolderSearch,
+  FolderTree,
   HardDrive,
   Inbox,
   Link2,
@@ -20,6 +21,7 @@ import {
   Star,
   Trash2,
 } from "lucide-react";
+import { DeleteFileConfirmModal } from "@/components/DeleteFileConfirmModal";
 import { Button } from "@/components/ui/button";
 import { pdfApi, type PdfDocument, type PdfFolder } from "@/lib/pdfApi";
 import { type PdfLibraryLayout, type PdfNavView } from "@/store/usePdfStore";
@@ -49,11 +51,13 @@ function PdfCardVisual({ doc }: { doc: PdfDocument }) {
 interface PdfDocumentGridProps {
   layout: PdfLibraryLayout;
   activeView: PdfNavView;
+  includeSubfolders: boolean;
   breadcrumb: PdfFolder[];
   childFolders: PdfFolder[];
   documents: PdfDocument[];
   folderMap: Map<string, PdfFolder>;
   loading: boolean;
+  onToggleIncludeSubfolders: () => void;
   onSelectSpecialView: (view: Exclude<PdfNavView, "folder">) => void;
   onOpenFolder: (id: string) => void;
   onOpenDocument: (id: string) => void;
@@ -61,7 +65,7 @@ interface PdfDocumentGridProps {
   onMoveFolder: (folderId: string, parentId: string | null) => Promise<void>;
   onRenameDocument: (id: string, title: string) => Promise<void>;
   onToggleFavorite: (id: string) => Promise<void>;
-  onDeleteDocument: (id: string) => Promise<void>;
+  onDeleteDocument: (id: string, deleteFile: boolean) => Promise<void>;
   onRelinkDocument: (id: string, newPath: string) => Promise<void>;
   onRunProbe: (id: string) => Promise<void>;
 }
@@ -69,11 +73,13 @@ interface PdfDocumentGridProps {
 export function PdfDocumentGrid({
   layout,
   activeView,
+  includeSubfolders,
   breadcrumb,
   childFolders,
   documents,
   folderMap,
   loading,
+  onToggleIncludeSubfolders,
   onSelectSpecialView,
   onOpenFolder,
   onOpenDocument,
@@ -94,7 +100,7 @@ export function PdfDocumentGrid({
   const [renameValue, setRenameValue] = useState("");
   const [renamingBusy, setRenamingBusy] = useState(false);
   const renameInputRef = useRef<HTMLInputElement>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingDoc, setDeletingDoc] = useState<PdfDocument | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const [docMenu, setDocMenu] = useState<{
     doc: PdfDocument;
@@ -297,12 +303,29 @@ export function PdfDocumentGrid({
   return (
     <div className="flex flex-1 flex-col gap-3">
       {/* Breadcrumb */}
-      <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/25 px-2.5 py-1.5 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-muted/25 px-2.5 py-1.5 text-xs text-muted-foreground">
         <div className="flex flex-wrap items-center gap-1">{viewHeader()}</div>
-        <span className="shrink-0 text-[11px]">
-          {documents.length} tài liệu
-          {childFolders.length > 0 ? ` · ${childFolders.length} thư mục` : ""}
-        </span>
+        <div className="flex shrink-0 items-center gap-2.5">
+          {activeView === "folder" && (
+            <button
+              type="button"
+              onClick={onToggleIncludeSubfolders}
+              title="Hiển thị toàn bộ tài liệu trong thư mục này và các thư mục con bên trong"
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                includeSubfolders
+                  ? "border-primary/40 bg-primary/15 text-primary"
+                  : "border-border bg-background/60 text-muted-foreground hover:bg-accent hover:text-foreground"
+              }`}
+            >
+              <FolderTree className="h-3 w-3" />
+              <span>Hiện cả thư mục con</span>
+            </button>
+          )}
+          <span className="shrink-0 text-[11px]">
+            {documents.length} tài liệu
+            {childFolders.length > 0 ? ` · ${childFolders.length} thư mục` : ""}
+          </span>
+        </div>
       </div>
 
       {/* Trạng thái trống */}
@@ -436,8 +459,11 @@ export function PdfDocumentGrid({
                     <span>
                       {d.pageCount > 0 ? `${d.pageCount} tr.` : "—"} · {fmtSize(d.fileSize)}
                     </span>
-                    {folderName && activeView !== "folder" && (
-                      <span className="max-w-20 truncate rounded bg-muted px-1 py-0.5 text-[10px]">
+                    {folderName && (activeView !== "folder" || includeSubfolders) && (
+                      <span
+                        title={folderName}
+                        className="max-w-20 truncate rounded bg-muted px-1 py-0.5 text-[10px]"
+                      >
                         {folderName}
                       </span>
                     )}
@@ -445,72 +471,45 @@ export function PdfDocumentGrid({
 
                   {/* Hàng thao tác nhanh */}
                   <div className="mt-1 flex items-center justify-between border-t border-border/50 pt-1.5">
-                    {confirmDeleteId === d.id ? (
-                      <div className="flex w-full items-center justify-between text-[11px]">
-                        <span className="text-destructive">Xoá PDF này?</span>
-                        <div className="flex gap-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setConfirmDeleteId(null);
-                              void onDeleteDocument(d.id);
-                            }}
-                            className="rounded bg-destructive/15 px-1.5 py-0.5 font-medium text-destructive hover:bg-destructive/25"
-                          >
-                            Xoá
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(null)}
-                            className="rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent"
-                          >
-                            Huỷ
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <>
-                        <div className="flex items-center gap-0.5">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              const rect = e.currentTarget.getBoundingClientRect();
-                              openRenamePopover(d, rect.left + rect.width / 2, rect.bottom);
-                            }}
-                            title="Đổi tên hiển thị"
-                            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void onRunProbe(d.id)}
-                            title="Kiểm tra Range 206"
-                            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-                          >
-                            <Activity className="h-3.5 w-3.5" />
-                          </button>
-                          {!d.fileExists && (
-                            <button
-                              type="button"
-                              onClick={() => void handleRelink(d.id)}
-                              title="Định vị lại file gốc"
-                              className="rounded p-1 text-amber-500 hover:bg-amber-500/15"
-                            >
-                              <FolderSearch className="h-3.5 w-3.5" />
-                            </button>
-                          )}
-                        </div>
+                    <div className="flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          openRenamePopover(d, rect.left + rect.width / 2, rect.bottom);
+                        }}
+                        title="Đổi tên hiển thị"
+                        className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void onRunProbe(d.id)}
+                        title="Kiểm tra Range 206"
+                        className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                      >
+                        <Activity className="h-3.5 w-3.5" />
+                      </button>
+                      {!d.fileExists && (
                         <button
                           type="button"
-                          onClick={() => setConfirmDeleteId(d.id)}
-                          title="Xoá tài liệu"
-                          className="rounded p-1 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+                          onClick={() => void handleRelink(d.id)}
+                          title="Định vị lại file gốc"
+                          className="rounded p-1 text-amber-500 hover:bg-amber-500/15"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <FolderSearch className="h-3.5 w-3.5" />
                         </button>
-                      </>
-                    )}
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDeletingDoc(d)}
+                      title="Xoá tài liệu"
+                      className="rounded p-1 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
               </div>
@@ -626,67 +625,45 @@ export function PdfDocumentGrid({
                   </td>
                   <td className="py-2 pr-3 text-xs text-muted-foreground">{progressLabel}</td>
                   <td className="py-2 text-right">
-                    {confirmDeleteId === d.id ? (
-                      <div className="inline-flex items-center gap-1 text-xs">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setConfirmDeleteId(null);
-                            void onDeleteDocument(d.id);
-                          }}
-                          className="rounded bg-destructive/15 px-2 py-0.5 font-medium text-destructive hover:bg-destructive/25"
-                        >
-                          Xoá
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="rounded px-1.5 py-0.5 text-muted-foreground hover:bg-accent"
-                        >
-                          Huỷ
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="inline-flex items-center gap-0.5">
-                        <button
-                          type="button"
-                          onClick={() => void onToggleFavorite(d.id)}
-                          title={d.isFavorite ? "Bỏ yêu thích" : "Yêu thích"}
-                          className={`rounded p-1.5 transition-colors hover:bg-accent ${
-                            d.isFavorite ? "text-amber-500" : "text-muted-foreground"
-                          }`}
-                        >
-                          <Star className={`h-3.5 w-3.5 ${d.isFavorite ? "fill-amber-500" : ""}`} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            openRenamePopover(d, rect.left + rect.width / 2, rect.bottom);
-                          }}
-                          title="Đổi tên hiển thị"
-                          className="rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void onRunProbe(d.id)}
-                          title="Kiểm tra Range 206"
-                          className="rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                        >
-                          <Activity className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(d.id)}
-                          title="Xoá tài liệu"
-                          className="rounded p-1.5 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    )}
+                    <div className="inline-flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => void onToggleFavorite(d.id)}
+                        title={d.isFavorite ? "Bỏ yêu thích" : "Yêu thích"}
+                        className={`rounded p-1.5 transition-colors hover:bg-accent ${
+                          d.isFavorite ? "text-amber-500" : "text-muted-foreground"
+                        }`}
+                      >
+                        <Star className={`h-3.5 w-3.5 ${d.isFavorite ? "fill-amber-500" : ""}`} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          const rect = e.currentTarget.getBoundingClientRect();
+                          openRenamePopover(d, rect.left + rect.width / 2, rect.bottom);
+                        }}
+                        title="Đổi tên hiển thị"
+                        className="rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void onRunProbe(d.id)}
+                        title="Kiểm tra Range 206"
+                        className="rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                      >
+                        <Activity className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingDoc(d)}
+                        title="Xoá tài liệu"
+                        className="rounded p-1.5 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </td>
                 </tr>
               );
@@ -809,8 +786,9 @@ export function PdfDocumentGrid({
           <button
             type="button"
             onClick={() => {
-              void onDeleteDocument(docMenu.doc.id);
+              const target = docMenu.doc;
               setDocMenu(null);
+              setDeletingDoc(target);
             }}
             className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-destructive hover:bg-destructive/15"
           >
@@ -878,6 +856,18 @@ export function PdfDocumentGrid({
             </form>
           </div>
         </div>
+      )}
+
+      {deletingDoc && (
+        <DeleteFileConfirmModal
+          title={deletingDoc.title}
+          fileType="PDF"
+          filePath={deletingDoc.filePath}
+          fileExists={deletingDoc.fileExists}
+          onUnlink={() => onDeleteDocument(deletingDoc.id, false)}
+          onDeleteFile={() => onDeleteDocument(deletingDoc.id, true)}
+          onCancel={() => setDeletingDoc(null)}
+        />
       )}
 
       {/* Toast thông báo sao chép */}

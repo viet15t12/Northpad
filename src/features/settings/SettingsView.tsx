@@ -1,216 +1,154 @@
 import { useState } from "react";
 import {
   Archive,
-  CloudOff,
+  BookOpen,
+  CheckSquare,
   Database,
-  Download,
-  Monitor,
-  Moon,
-  Sun,
-  Upload,
+  FileCode2,
+  Palette,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { SettingsTab as ChecklistSettingsSection } from "@/features/checklist/tabs/SettingsTab";
-import { SnippetSettings as MarkdownSnippetSettingsSection } from "@/features/markdown/settings/SnippetSettings";
-import { api, isTauriRuntime } from "@/lib/api";
-import { useAppStore, type ThemeMode } from "@/store/useAppStore";
+import { AppearanceSettingsTab } from "./tabs/AppearanceSettingsTab";
+import { BackupSettingsTab } from "./tabs/BackupSettingsTab";
+import { MarkdownSettingsTab } from "./tabs/MarkdownSettingsTab";
+import { ReadingSettingsTab } from "./tabs/ReadingSettingsTab";
+import { SystemSettingsTab } from "./tabs/SystemSettingsTab";
 
-const THEME_OPTIONS: { id: ThemeMode; label: string; icon: typeof Sun }[] = [
-  { id: "light", label: "Sáng", icon: Sun },
-  { id: "dark", label: "Tối", icon: Moon },
-  { id: "system", label: "Hệ thống", icon: Monitor },
+type SettingsSubTab =
+  | "appearance"
+  | "reading"
+  | "markdown"
+  | "checklist"
+  | "backup"
+  | "system";
+
+const SETTINGS_TAB_STORAGE_KEY = "northpad.settingsTab";
+
+const SETTINGS_TABS: {
+  id: SettingsSubTab;
+  label: string;
+  description: string;
+  icon: typeof Palette;
+}[] = [
+  {
+    id: "appearance",
+    label: "Giao diện",
+    description: "Chủ đề sáng, tối, hệ thống",
+    icon: Palette,
+  },
+  {
+    id: "reading",
+    label: "Đọc sách & PDF",
+    description: "Trình đọc EPUB, màu highlight, PDF",
+    icon: BookOpen,
+  },
+  {
+    id: "markdown",
+    label: "Markdown",
+    description: "Chế độ nhập & viết tắt (Snippets)",
+    icon: FileCode2,
+  },
+  {
+    id: "checklist",
+    label: "Checklist",
+    description: "Giới hạn ngày & dịch vụ nhắc nhở",
+    icon: CheckSquare,
+  },
+  {
+    id: "backup",
+    label: "Sao lưu & Đồng bộ",
+    description: "Xuất/nhập .zip, PDF .json",
+    icon: Archive,
+  },
+  {
+    id: "system",
+    label: "Hệ thống",
+    description: "Phiên bản, Device ID, SQLite DB",
+    icon: Database,
+  },
 ];
 
+function loadInitialTab(): SettingsSubTab {
+  try {
+    const saved = window.localStorage.getItem(SETTINGS_TAB_STORAGE_KEY) as SettingsSubTab | null;
+    if (saved && SETTINGS_TABS.some((t) => t.id === saved)) {
+      return saved;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return "appearance";
+}
+
 export function SettingsView() {
-  const theme = useAppStore((s) => s.theme);
-  const setTheme = useAppStore((s) => s.setTheme);
-  const appInfo = useAppStore((s) => s.appInfo);
-  const bootstrap = useAppStore((s) => s.bootstrap);
+  const [activeTab, setActiveTab] = useState<SettingsSubTab>(loadInitialTab);
 
-  const [includeEpubs, setIncludeEpubs] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [backupMessage, setBackupMessage] = useState<string | null>(null);
-
-  const handleExportBackup = async () => {
-    if (!isTauriRuntime()) {
-      setBackupMessage("Tính năng sao lưu chỉ hoạt động trong ứng dụng desktop Tauri.");
-      return;
-    }
-    const outputPath = await api.pickBackupSavePath();
-    if (!outputPath) return;
-
-    setBusy(true);
-    setBackupMessage(null);
+  const selectTab = (tab: SettingsSubTab) => {
+    setActiveTab(tab);
     try {
-      const res = await api.exportBackup(outputPath, includeEpubs);
-      setBackupMessage(
-        `Đã xuất sao lưu (${res.booksCount} sách, ${res.highlightsCount} highlight, ${res.notesCount} ghi chú${
-          res.epubsIncluded > 0 ? `, kèm ${res.epubsIncluded} file EPUB` : ""
-        }) tới: ${res.outputPath}`,
-      );
-    } catch (err) {
-      setBackupMessage(`Lỗi xuất sao lưu: ${String(err)}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleImportBackup = async () => {
-    if (!isTauriRuntime()) {
-      setBackupMessage("Tính năng nhập sao lưu chỉ hoạt động trong ứng dụng desktop Tauri.");
-      return;
-    }
-    const inputPath = await api.pickBackupOpenPath();
-    if (!inputPath) return;
-
-    setBusy(true);
-    setBackupMessage(null);
-    try {
-      const res = await api.importBackup(inputPath);
-      await bootstrap();
-      setBackupMessage(
-        `Đã gộp sao lưu: nhập ${res.booksImported} sách mới, khớp ${res.booksMatched} sách sẵn có, gộp ${res.categoriesMerged} danh mục, ${res.highlightsMerged} highlight, ${res.notesMerged} ghi chú, ${res.progressMerged} tiến độ.`,
-      );
-    } catch (err) {
-      setBackupMessage(`Lỗi nhập sao lưu: ${String(err)}`);
-    } finally {
-      setBusy(false);
+      window.localStorage.setItem(SETTINGS_TAB_STORAGE_KEY, tab);
+    } catch {
+      // ignore storage errors
     }
   };
 
   return (
-    <section className="space-y-6">
-      <div>
+    <section className="mx-auto max-w-5xl space-y-6">
+      <div className="border-b pb-4">
         <h1 className="text-2xl font-semibold tracking-tight">Cài đặt</h1>
         <p className="text-sm text-muted-foreground">
-          Cấu hình giao diện, sao lưu cục bộ (.zip) và điểm mở rộng đồng bộ.
+          Quản lý giao diện, trình đọc sách, Markdown, Checklist, sao lưu và thông tin hệ thống.
         </p>
       </div>
 
-      {/* Theme */}
-      <div className="rounded-lg border bg-card p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="font-medium">Giao diện ứng dụng</p>
-            <p className="text-sm text-muted-foreground">
-              Chọn Sáng, Tối hoặc tự động theo giao diện hệ thống (lưu vào SQLite)
-            </p>
-          </div>
-          <div className="flex items-center gap-1.5">
-            {THEME_OPTIONS.map(({ id, label, icon: Icon }) => (
-              <Button
+      <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+        {/* Sub-tab Navigation: horizontal scroll on small screens, vertical sidebar on lg+ */}
+        <nav
+          aria-label="Danh mục cài đặt"
+          className="flex gap-1.5 overflow-x-auto pb-1 lg:w-60 lg:shrink-0 lg:flex-col lg:overflow-visible lg:pb-0"
+        >
+          {SETTINGS_TABS.map(({ id, label, description, icon: Icon }) => {
+            const active = activeTab === id;
+            return (
+              <button
                 key={id}
-                variant={theme === id ? "default" : "outline"}
-                size="sm"
-                onClick={() => void setTheme(id)}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => selectTab(id)}
+                className={`flex shrink-0 items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors lg:w-full ${
+                  active
+                    ? "border-primary/40 bg-primary/10 text-foreground shadow-xs"
+                    : "border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                }`}
               >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{label}</span>
-              </Button>
-            ))}
-          </div>
+                <Icon
+                  className={`h-4 w-4 shrink-0 ${
+                    active ? "text-primary" : "text-muted-foreground"
+                  }`}
+                />
+                <div className="min-w-0">
+                  <div className={`text-sm leading-tight ${active ? "font-semibold" : "font-medium"}`}>
+                    {label}
+                  </div>
+                  <div className="hidden truncate text-[11px] text-muted-foreground lg:block">
+                    {description}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Active Sub-tab Content */}
+        <div role="tabpanel" className="min-w-0 flex-1">
+          {activeTab === "appearance" && <AppearanceSettingsTab />}
+          {activeTab === "reading" && <ReadingSettingsTab />}
+          {activeTab === "markdown" && <MarkdownSettingsTab />}
+          {activeTab === "checklist" && <ChecklistSettingsSection />}
+          {activeTab === "backup" && <BackupSettingsTab />}
+          {activeTab === "system" && <SystemSettingsTab />}
         </div>
-      </div>
-
-      {/* Checklist & Reminder Settings */}
-      <div className="rounded-lg border bg-card/50 p-5">
-        <ChecklistSettingsSection />
-      </div>
-
-      {/* Markdown & Snippets Settings */}
-      <div className="rounded-lg border bg-card/50 p-5">
-        <MarkdownSnippetSettingsSection embedded />
-      </div>
-
-      {/* Local Backup & Restore (.zip) */}
-      <div className="rounded-lg border bg-card p-5 space-y-4">
-        <div className="flex items-center gap-2 font-medium">
-          <Archive className="h-4 w-4 text-muted-foreground" />
-          <span>Sao lưu &amp; Khôi phục cục bộ (.zip)</span>
-        </div>
-        <p className="text-sm text-muted-foreground">
-          Xuất toàn bộ highlight, ghi chú, bookmark, tag, danh mục, tiến độ đọc và cài đặt ra một
-          file <code className="font-mono text-xs">.zip</code>. Khi nhập ở máy khác, sách được khớp
-          theo hash SHA-256 và gộp thông minh theo bản ghi mới hơn (<code className="font-mono text-xs">updated_at</code>).
-        </p>
-
-        <label className="flex cursor-pointer items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={includeEpubs}
-            onChange={(e) => setIncludeEpubs(e.target.checked)}
-            className="h-4 w-4 accent-orange-500"
-          />
-          <span>Đính kèm các file .epub trong bản sao lưu (file .zip sẽ lớn hơn)</span>
-        </label>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" disabled={busy} onClick={() => void handleExportBackup()}>
-            <Download className="h-4 w-4" />
-            <span>{busy ? "Đang xử lý..." : "Xuất sao lưu (.zip)"}</span>
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() => void handleImportBackup()}
-          >
-            <Upload className="h-4 w-4" />
-            <span>Nhập / Gộp sao lưu (.zip)</span>
-          </Button>
-        </div>
-
-        {backupMessage && (
-          <div className="rounded-md border bg-muted/50 px-3 py-2 text-xs leading-relaxed">
-            {backupMessage}
-          </div>
-        )}
-      </div>
-
-      {/* Local DB status */}
-      <div className="rounded-lg border bg-card p-5 space-y-2">
-        <div className="flex items-center gap-2 font-medium">
-          <Database className="h-4 w-4 text-muted-foreground" />
-          <span>Trạng thái cơ sở dữ liệu cục bộ</span>
-        </div>
-        {appInfo ? (
-          <dl className="grid gap-1 text-sm text-muted-foreground">
-            <div>
-              <dt className="inline font-medium text-foreground">Phiên bản: </dt>
-              <dd className="inline">v{appInfo.version}</dd>
-            </div>
-            <div>
-              <dt className="inline font-medium text-foreground">Schema: </dt>
-              <dd className="inline">v{appInfo.schemaVersion}</dd>
-            </div>
-            <div>
-              <dt className="inline font-medium text-foreground">Device ID: </dt>
-              <dd className="inline font-mono text-xs">{appInfo.deviceId}</dd>
-            </div>
-            <div>
-              <dt className="inline font-medium text-foreground">Đường dẫn DB: </dt>
-              <dd className="inline font-mono text-xs break-all">{appInfo.dbPath}</dd>
-            </div>
-          </dl>
-        ) : (
-          <p className="text-sm text-muted-foreground">
-            Đang chạy ở chế độ trình duyệt (không có runtime Tauri).
-          </p>
-        )}
-      </div>
-
-      {/* Deferred Google Sync anchor */}
-      <div className="rounded-lg border bg-card p-5 space-y-1 opacity-75">
-        <div className="flex items-center gap-2 font-medium">
-          <CloudOff className="h-4 w-4 text-muted-foreground" />
-          <span>Tài khoản &amp; Đồng bộ</span>
-          <span className="ml-2 rounded bg-secondary px-2 py-0.5 text-xs text-secondary-foreground">
-            Sắp có
-          </span>
-        </div>
-        <p className="text-sm text-muted-foreground">
-          Liên kết Google và đồng bộ Google Drive được tạm hoãn cho phiên bản sau (M6+).
-        </p>
       </div>
     </section>
   );

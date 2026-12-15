@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import {
   BookMarked,
   CheckSquare,
@@ -61,6 +61,9 @@ export default function App() {
       return false;
     }
   });
+  const [wheelHudSection, setWheelHudSection] = useState<NavSection | null>(null);
+  const wheelHudTimerRef = useRef<number | null>(null);
+  const lastWheelSwitchRef = useRef<number>(0);
 
   const toggleSidebar = () => {
     setSidebarCollapsed((prev) => {
@@ -105,11 +108,47 @@ export default function App() {
         }
       }
     };
+    const onWheel = (e: WheelEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      const state = useAppStore.getState();
+      if (state.activeBookId) return;
+
+      const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (delta === 0) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const now = Date.now();
+      if (now - lastWheelSwitchRef.current < 180) return;
+      lastWheelSwitchRef.current = now;
+
+      const currentIdx = NAV_ITEMS.findIndex((item) => item.id === state.activeSection);
+      const baseIdx = currentIdx === -1 ? 0 : currentIdx;
+      const step = delta > 0 ? 1 : -1;
+      const nextIdx = (baseIdx + step + NAV_ITEMS.length) % NAV_ITEMS.length;
+      const nextSection = NAV_ITEMS[nextIdx].id;
+
+      state.setActiveSection(nextSection);
+      setWheelHudSection(nextSection);
+      if (wheelHudTimerRef.current !== null) {
+        window.clearTimeout(wheelHudTimerRef.current);
+      }
+      wheelHudTimerRef.current = window.setTimeout(() => {
+        setWheelHudSection(null);
+        wheelHudTimerRef.current = null;
+      }, 950);
+    };
     window.addEventListener("contextmenu", onContextMenu);
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("wheel", onWheel, { passive: false, capture: true });
     return () => {
       window.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("wheel", onWheel, { capture: true });
+      if (wheelHudTimerRef.current !== null) {
+        window.clearTimeout(wheelHudTimerRef.current);
+      }
     };
   }, []);
 
@@ -240,7 +279,7 @@ export default function App() {
               </Button>
             </>
           ) : (
-            "Northpad · v1.3.0"
+            "Northpad · v1.4.0"
           )}
         </div>
       </aside>
@@ -272,6 +311,32 @@ export default function App() {
         {activeSection === "checklist" && <ChecklistPage />}
         {activeSection === "settings" && <SettingsView />}
       </main>
+
+      {wheelHudSection && (() => {
+        const activeItem = NAV_ITEMS.find((item) => item.id === wheelHudSection);
+        if (!activeItem) return null;
+        const HudIcon = activeItem.icon;
+        return (
+          <div className="pointer-events-none fixed bottom-6 left-1/2 z-[100] -translate-x-1/2 rounded-full border bg-popover/95 px-4 py-2 text-popover-foreground shadow-xl backdrop-blur-md">
+            <div className="flex items-center gap-2.5">
+              <HudIcon className="h-4 w-4 text-primary" />
+              <span className="text-xs font-semibold">{activeItem.label}</span>
+              <div className="ml-1 flex items-center gap-1">
+                {NAV_ITEMS.map((item) => (
+                  <span
+                    key={item.id}
+                    className={`h-1.5 rounded-full transition-all ${
+                      item.id === wheelHudSection
+                        ? "w-3.5 bg-primary"
+                        : "w-1.5 bg-muted-foreground/35"
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

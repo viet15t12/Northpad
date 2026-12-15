@@ -23,6 +23,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { DeleteFileConfirmModal } from "@/components/DeleteFileConfirmModal";
 import { Button } from "@/components/ui/button";
 import { isTauriRuntime } from "@/lib/api";
 import { markdownApi, type MdRepo, type MdRepoEntry } from "@/lib/markdownApi";
@@ -67,6 +68,12 @@ export function RepoTree() {
     x: number;
     y: number;
     items: MdContextMenuItem[];
+  } | null>(null);
+  const [deletingEntry, setDeletingEntry] = useState<{
+    repoId: string;
+    relPath: string;
+    fullPath: string;
+    name: string;
   } | null>(null);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
@@ -290,15 +297,13 @@ export function RepoTree() {
                       {
                         label: "Xoá khỏi đĩa",
                         danger: true,
-                        onClick: () => {
-                          if (
-                            window.confirm(
-                              `Xoá vĩnh viễn "${entry.relPath}" khỏi ổ đĩa? Hành động này không thể hoàn tác.`,
-                            )
-                          ) {
-                            void deleteRepoEntry(repo.id, entry.relPath);
-                          }
-                        },
+                        onClick: () =>
+                          setDeletingEntry({
+                            repoId: repo.id,
+                            relPath: entry.relPath,
+                            fullPath: `${repo.rootPath}/${entry.relPath}`,
+                            name: entry.name,
+                          }),
                       },
                     );
                     setCtxMenu({ x: e.clientX, y: e.clientY, items });
@@ -426,15 +431,14 @@ export function RepoTree() {
                       <button
                         type="button"
                         title="Xoá khỏi đĩa"
-                        onClick={() => {
-                          if (
-                            window.confirm(
-                              `Xoá vĩnh viễn "${entry.relPath}" khỏi ổ đĩa? Hành động này không thể hoàn tác.`,
-                            )
-                          ) {
-                            void deleteRepoEntry(repo.id, entry.relPath);
-                          }
-                        }}
+                        onClick={() =>
+                          setDeletingEntry({
+                            repoId: repo.id,
+                            relPath: entry.relPath,
+                            fullPath: `${repo.rootPath}/${entry.relPath}`,
+                            name: entry.name,
+                          })
+                        }
                         className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-destructive"
                       >
                         <Trash2 className="h-3 w-3" />
@@ -594,6 +598,16 @@ export function RepoTree() {
           y={ctxMenu.y}
           items={ctxMenu.items}
           onClose={() => setCtxMenu(null)}
+        />
+      )}
+      {deletingEntry && (
+        <DeleteFileConfirmModal
+          title={deletingEntry.name}
+          fileType="Markdown"
+          filePath={deletingEntry.fullPath}
+          allowUnlink={false}
+          onDeleteFile={() => deleteRepoEntry(deletingEntry.repoId, deletingEntry.relPath)}
+          onCancel={() => setDeletingEntry(null)}
         />
       )}
     </div>

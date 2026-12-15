@@ -752,3 +752,4 @@ src-tauri/src/
 5. **Đổi màu chữ**: Markdown không có màu gốc nên spec dùng `<span style="color:...">`. Chấp nhận việc **GitHub không hiển thị màu** (chỉ hiển thị trong Northpad/Browser Preview), hay muốn thêm cú pháp thay thế?
 6. **Viết tắt**: giữ tiền tố `/` làm mặc định (có thể xung đột khi gõ đường dẫn như `/usr/bin`, đã giảm bằng quy tắc "chỉ kích hoạt khi gõ rồi nhấn Space/Tab") hay dùng tiền tố khác như `;`? Có muốn đồng bộ snippet qua file `.northpad/snippets.json` trong repo không?
 7. **Git**: v1 cố ý **không** có force push, merge/xoá nhánh và merge 3-way trực quan. Có cần đưa *merge nhánh* và *stage từng đoạn (hunk) trong Diff* vào v1 không?
+

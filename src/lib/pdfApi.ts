@@ -167,7 +167,8 @@ export const pdfApi = {
 
   toggleFavorite: (id: string) => invoke<boolean>("pdf_toggle_favorite", { id }),
 
-  deleteDocument: (id: string) => invoke<void>("pdf_delete_document", { id }),
+  deleteDocument: (id: string, deleteFile = false) =>
+    invoke<void>("pdf_delete_document", { id, deleteFile }),
 
   relinkDocument: (id: string, newPath: string) =>
     invoke<PdfDocument>("pdf_relink_document", { id, newPath }),
@@ -186,7 +187,8 @@ export const pdfApi = {
   moveFolder: (id: string, parentId: string | null) =>
     invoke<PdfFolder>("pdf_move_folder", { id, parentId }),
 
-  deleteFolder: (id: string) => invoke<void>("pdf_delete_folder", { id }),
+  deleteFolder: (id: string, deleteDocuments = false) =>
+    invoke<void>("pdf_delete_folder", { id, deleteDocuments }),
 
   listAnnotations: (docId: string) => invoke<PdfAnnotation[]>("pdf_list_annotations", { docId }),
 
