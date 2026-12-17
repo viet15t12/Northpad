@@ -153,6 +153,7 @@ interface MarkdownStoreState {
   openStandaloneDoc: (docId: string, jumpLine?: number | null) => Promise<void>;
 
   addRepo: (rootPath: string) => Promise<MdRepo | null>;
+  createNewRepo: (parentPath: string, name: string, initGit: boolean) => Promise<MdRepo | null>;
   removeRepo: (id: string) => Promise<void>;
   toggleRepoShowAll: (id: string) => Promise<void>;
   toggleRepoExpanded: (id: string) => Promise<void>;
@@ -177,6 +178,7 @@ interface MarkdownStoreState {
   closeOtherTabs: (tabId: string) => void;
   closeTabsToRight: (tabId: string) => void;
   setTabViewMode: (tabId: string, viewMode: MdViewMode) => void;
+  markTabDirty: (tabId: string) => void;
   updateTabContent: (tabId: string, content: string) => void;
   updateTabCursor: (tabId: string, line: number, col: number) => void;
   saveTab: (tabId: string, force?: boolean) => Promise<boolean>;
@@ -240,7 +242,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
   standaloneFilter: "all",
   activeFolderId: null,
   importMode: "vault",
-  sidebarOpen: true,
+  sidebarOpen: false,
   outlineOpen: false,
   syncScroll: true,
   snippetModalOpen: false,
@@ -313,12 +315,10 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
         initialized: true,
       });
 
-      // Khởi động File Watcher cho các repo đã gắn, nạp cấp gốc và trạng thái Git
-      void markdownApi.startRepoWatchers().catch(() => {});
+      // Khởi động File Watcher cho các repo đã gắn, nạp sẵn cấp gốc mọi repo và trạng thái Git
+      void markdownApi.startRepoWatchers().catch(() => { });
       for (const repo of workspace.repos) {
-        if (repo.expanded) {
-          void get().loadRepoDir(repo.id, "");
-        }
+        void get().loadRepoDir(repo.id, "");
         void get().refreshGitInfo(repo.id);
       }
 
@@ -555,6 +555,22 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
     }
   },
 
+  createNewRepo: async (parentPath, name, initGit) => {
+    if (!isTauriRuntime()) return null;
+    try {
+      const repo = await markdownApi.createNewRepo(parentPath, name, initGit);
+      set((s) => ({
+        repos: s.repos.some((r) => r.id === repo.id) ? s.repos : [...s.repos, repo],
+      }));
+      await get().loadRepoDir(repo.id, "");
+      await get().refreshGitInfo(repo.id);
+      return repo;
+    } catch (err) {
+      set({ error: String(err) });
+      return null;
+    }
+  },
+
   removeRepo: async (id) => {
     if (isTauriRuntime()) {
       try {
@@ -616,7 +632,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
       repos: s.repos.map((r) => (r.id === id ? { ...r, expanded: next } : r)),
     }));
     if (isTauriRuntime()) {
-      void markdownApi.setRepoExpanded(id, next).catch(() => {});
+      void markdownApi.setRepoExpanded(id, next).catch(() => { });
     }
     if (next && !get().repoTreeCache[`${id}:`]) {
       await get().loadRepoDir(id, "");
@@ -671,22 +687,51 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
     try {
       const finalRel = await markdownApi.repoRenameEntry(repoId, oldRelPath, newRelPath);
       const repo = get().repos.find((r) => r.id === repoId);
-      const fileName = finalRel.split("/").pop() ?? finalRel;
-      set((s) => ({
-        tabs: s.tabs.map((t) =>
-          t.sourceKind === "repo" && t.repoId === repoId && t.relPath === oldRelPath
-            ? {
+      const oldPrefix = `${oldRelPath}/`;
+      const cachePrefix = `${repoId}:${oldRelPath}`;
+      const cacheSubPrefix = `${repoId}:${oldRelPath}/`;
+      set((s) => {
+        const nextCache: Record<string, MdRepoEntry[]> = {};
+        for (const [k, v] of Object.entries(s.repoTreeCache)) {
+          if (k !== cachePrefix && !k.startsWith(cacheSubPrefix)) {
+            nextCache[k] = v;
+          }
+        }
+        return {
+          repoTreeCache: nextCache,
+          tabs: s.tabs.map((t) => {
+            if (t.sourceKind !== "repo" || t.repoId !== repoId || !t.relPath) return t;
+            if (t.relPath === oldRelPath) {
+              const fileName = finalRel.split("/").pop() ?? finalRel;
+              return {
                 ...t,
                 relPath: finalRel,
                 title: repo ? `${fileName} · ${repo.name}` : fileName,
-              }
-            : t,
-        ),
-      }));
-      const parentDir = oldRelPath.includes("/")
+              };
+            }
+            if (t.relPath.startsWith(oldPrefix)) {
+              const updatedRel = `${finalRel}/${t.relPath.slice(oldPrefix.length)}`;
+              const fileName = updatedRel.split("/").pop() ?? updatedRel;
+              return {
+                ...t,
+                relPath: updatedRel,
+                title: repo ? `${fileName} · ${repo.name}` : fileName,
+              };
+            }
+            return t;
+          }),
+        };
+      });
+      const oldParent = oldRelPath.includes("/")
         ? oldRelPath.slice(0, oldRelPath.lastIndexOf("/"))
         : "";
-      await get().loadRepoDir(repoId, parentDir);
+      const newParent = finalRel.includes("/")
+        ? finalRel.slice(0, finalRel.lastIndexOf("/"))
+        : "";
+      await get().loadRepoDir(repoId, oldParent);
+      if (newParent !== oldParent) {
+        await get().loadRepoDir(repoId, newParent);
+      }
     } catch (err) {
       set({ error: String(err) });
     }
@@ -696,12 +741,28 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
     if (!isTauriRuntime()) return;
     try {
       await markdownApi.repoDeleteEntry(repoId, relPath);
-      const existingTab = get().tabs.find(
-        (t) => t.sourceKind === "repo" && t.repoId === repoId && t.relPath === relPath,
+      const subPrefix = `${relPath}/`;
+      const affectedTabs = get().tabs.filter(
+        (t) =>
+          t.sourceKind === "repo" &&
+          t.repoId === repoId &&
+          t.relPath &&
+          (t.relPath === relPath || t.relPath.startsWith(subPrefix)),
       );
-      if (existingTab) {
-        get().closeTab(existingTab.id, true);
+      for (const tab of affectedTabs) {
+        get().closeTab(tab.id, true);
       }
+      const cachePrefix = `${repoId}:${relPath}`;
+      const cacheSubPrefix = `${repoId}:${relPath}/`;
+      set((s) => {
+        const nextCache: Record<string, MdRepoEntry[]> = {};
+        for (const [k, v] of Object.entries(s.repoTreeCache)) {
+          if (k !== cachePrefix && !k.startsWith(cacheSubPrefix)) {
+            nextCache[k] = v;
+          }
+        }
+        return { repoTreeCache: nextCache };
+      });
       const parentDir = relPath.includes("/") ? relPath.slice(0, relPath.lastIndexOf("/")) : "";
       await get().loadRepoDir(repoId, parentDir);
     } catch (err) {
@@ -796,13 +857,13 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
         tabs: s.tabs.map((t) =>
           t.id === tabId
             ? {
-                ...t,
-                content: file.content,
-                mtimeMs: file.mtimeMs,
-                isDirty: false,
-                hasConflict: false,
-                loaded: true,
-              }
+              ...t,
+              content: file.content,
+              mtimeMs: file.mtimeMs,
+              isDirty: false,
+              hasConflict: false,
+              loaded: true,
+            }
             : t,
         ),
       }));
@@ -1164,6 +1225,14 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
     void get().persistOpenTabs();
   },
 
+  markTabDirty: (tabId) => {
+    const target = get().tabs.find((t) => t.id === tabId);
+    if (!target || target.isDirty) return;
+    set((s) => ({
+      tabs: s.tabs.map((t) => (t.id === tabId ? { ...t, isDirty: true } : t)),
+    }));
+  },
+
   updateTabContent: (tabId, content) => {
     set((s) => ({
       tabs: s.tabs.map((t) =>
@@ -1209,10 +1278,10 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
         documents:
           tab.sourceKind === "standalone" && tab.docId
             ? s.documents.map((d) =>
-                d.id === tab.docId
-                  ? { ...d, wordCount: res.wordCount, updatedAt: Date.now() }
-                  : d,
-              )
+              d.id === tab.docId
+                ? { ...d, wordCount: res.wordCount, updatedAt: Date.now() }
+                : d,
+            )
             : s.documents,
       }));
       if (tab.sourceKind === "repo" && tab.repoId) {
@@ -1338,7 +1407,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
       ),
     }));
     if (isTauriRuntime()) {
-      void markdownApi.bumpSnippetUse(id).catch(() => {});
+      void markdownApi.bumpSnippetUse(id).catch(() => { });
     }
   },
 

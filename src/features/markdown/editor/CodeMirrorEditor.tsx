@@ -71,19 +71,68 @@ export interface MarkdownEditorHandle {
   scrollToLine: (lineNumber: number) => void;
   openSearch: () => void;
   toggleTaskAtLine: (lineNumber: number, checked: boolean) => void;
+  flushContent: () => string | null;
   focus: () => void;
 }
 
 export interface CodeMirrorEditorProps {
   tab: MdTabState;
   onContentChange: (nextContent: string, editLine: number) => void;
+  onDirtyChange?: () => void;
   onCursorChange: (line: number, col: number, inTable: boolean) => void;
   onSaveShortcut?: () => void;
   onOpenMathPopup?: () => void;
   onOpenTablePicker?: () => void;
+  onOpenLink?: (href: string) => void;
+}
+
+function extractMarkdownLinkAtPos(
+  doc: EditorState["doc"],
+  pos: number,
+): string | null {
+  if (pos < 0 || pos > doc.length) return null;
+  const line = doc.lineAt(pos);
+  const col = pos - line.from;
+  // Khớp [label](href) hoặc ![alt](href)
+  const mdLinkRe = /!?\[[^\]]*\]\(([^)\n]+)\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = mdLinkRe.exec(line.text)) !== null) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (col >= start && col <= end) {
+      let target = m[1].trim();
+      if (target.startsWith("<") && target.endsWith(">")) {
+        target = target.slice(1, -1).trim();
+      } else {
+        // Bỏ phần title nếu có dạng: ./README.md "Tiêu đề"
+        const spaceIdx = target.search(/\s+["']/);
+        if (spaceIdx !== -1) target = target.slice(0, spaceIdx).trim();
+      }
+      return target || null;
+    }
+  }
+  // Khớp autolink <https://...> hoặc href="..."
+  const hrefRe = /href=["']([^"']+)["']/gi;
+  while ((m = hrefRe.exec(line.text)) !== null) {
+    const start = m.index;
+    const end = start + m[0].length;
+    if (col >= start && col <= end) {
+      return m[1].trim() || null;
+    }
+  }
+  return null;
 }
 
 const highlightCompartment = new Compartment();
+const fontSizeCompartment = new Compartment();
+
+function buildFontSizeTheme(px: number) {
+  return EditorView.theme({
+    "&": {
+      fontSize: `${px}px`,
+    },
+  });
+}
 
 const markdownDarkHighlightStyle = HighlightStyle.define([
   { tag: tags.heading1, color: "#60a5fa", fontSize: "1.45em", fontWeight: "700" },
@@ -164,7 +213,7 @@ const northpadEditorTheme = EditorView.theme({
     lineHeight: "1.65",
   },
   ".cm-content": {
-    padding: "16px 20px",
+    padding: "16px 16px",
     caretColor: "var(--foreground)",
   },
   ".cm-gutters": {
@@ -301,19 +350,24 @@ const inlineColorPlugin = ViewPlugin.fromClass(
 );
 
 export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEditorProps>(
-  function CodeMirrorEditor(
-    {
+  function CodeMirrorEditor(props, ref) {
+    const {
       tab,
       onContentChange,
+      onDirtyChange,
       onCursorChange,
       onSaveShortcut,
       onOpenMathPopup,
       onOpenTablePicker,
-    },
-    ref,
-  ) {
+      onOpenLink,
+    } = props;
     const hostRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
+    const lastSyncedContentRef = useRef<string>(tab.content);
+    const contentTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const cursorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const isDirtyRef = useRef<boolean>(tab.isDirty);
+    isDirtyRef.current = tab.isDirty;
     const [ctxMenu, setCtxMenu] = useState<{
       x: number;
       y: number;
@@ -327,19 +381,40 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
         window.matchMedia("(prefers-color-scheme: dark)").matches);
     const callbacksRef = useRef({
       onContentChange,
+      onDirtyChange,
       onCursorChange,
       onSaveShortcut,
       onOpenMathPopup,
       onOpenTablePicker,
+      onOpenLink,
       title: tab.title,
     });
     callbacksRef.current = {
       onContentChange,
+      onDirtyChange,
       onCursorChange,
       onSaveShortcut,
       onOpenMathPopup,
       onOpenTablePicker,
+      onOpenLink,
       title: tab.title,
+    };
+
+    const flushPendingContent = (): string | null => {
+      if (contentTimerRef.current) {
+        clearTimeout(contentTimerRef.current);
+        contentTimerRef.current = null;
+      }
+      const view = viewRef.current;
+      if (!view) return null;
+      const docStr = view.state.doc.toString();
+      if (docStr !== lastSyncedContentRef.current) {
+        lastSyncedContentRef.current = docStr;
+        const head = view.state.selection.main.head;
+        const editLine = view.state.doc.lineAt(head).number;
+        callbacksRef.current.onContentChange(docStr, editLine);
+      }
+      return docStr;
     };
 
     useImperativeHandle(ref, () => ({
@@ -397,6 +472,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
           changes: { from: boxPos, to: boxPos + 1, insert: checked ? "x" : " " },
         });
       },
+      flushContent: () => flushPendingContent(),
       focus: () => {
         viewRef.current?.focus();
       },
@@ -420,6 +496,17 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
           markdown({ base: markdownLanguage, codeLanguages: languages }),
           highlightCompartment.of(
             syntaxHighlighting(isDark ? markdownDarkHighlightStyle : markdownLightHighlightStyle),
+          ),
+          fontSizeCompartment.of(
+            buildFontSizeTheme(
+              Math.min(
+                32,
+                Math.max(
+                  10,
+                  Number(useMarkdownStore.getState().settings["editor.fontSize"]) || 14,
+                ),
+              ),
+            ),
           ),
           northpadEditorTheme,
           inlineColorPlugin,
@@ -482,6 +569,20 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
             ...historyKeymap,
           ]),
           EditorView.domEventHandlers({
+            mousedown: (event, view) => {
+              if ((event.ctrlKey || event.metaKey) && event.button === 0) {
+                const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+                if (pos !== null) {
+                  const href = extractMarkdownLinkAtPos(view.state.doc, pos);
+                  if (href) {
+                    event.preventDefault();
+                    callbacksRef.current.onOpenLink?.(href);
+                    return true;
+                  }
+                }
+              }
+              return false;
+            },
             paste: (event, view) =>
               handleSmartPaste(view, event, async (bytes, ext) => {
                 if (!isTauriRuntime()) {
@@ -509,27 +610,78 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
           }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
-              const head = update.state.selection.main.head;
-              const editLine = update.state.doc.lineAt(head).number;
-              callbacksRef.current.onContentChange(update.state.doc.toString(), editLine);
+              if (!isDirtyRef.current) {
+                isDirtyRef.current = true;
+                callbacksRef.current.onDirtyChange?.();
+              }
+              if (contentTimerRef.current) {
+                clearTimeout(contentTimerRef.current);
+              }
+              const view = update.view;
+              contentTimerRef.current = setTimeout(() => {
+                contentTimerRef.current = null;
+                const docStr = view.state.doc.toString();
+                lastSyncedContentRef.current = docStr;
+                const head = view.state.selection.main.head;
+                const editLine = view.state.doc.lineAt(head).number;
+                callbacksRef.current.onContentChange(docStr, editLine);
+              }, 140);
             }
             if (update.selectionSet || update.docChanged) {
-              const head = update.state.selection.main.head;
-              const line = update.state.doc.lineAt(head);
-              callbacksRef.current.onCursorChange(
-                line.number,
-                head - line.from + 1,
-                isCursorInGfmTable(update.view),
-              );
+              if (cursorTimerRef.current) {
+                clearTimeout(cursorTimerRef.current);
+              }
+              const view = update.view;
+              cursorTimerRef.current = setTimeout(() => {
+                cursorTimerRef.current = null;
+                const head = view.state.selection.main.head;
+                const line = view.state.doc.lineAt(head);
+                callbacksRef.current.onCursorChange(
+                  line.number,
+                  head - line.from + 1,
+                  isCursorInGfmTable(view),
+                );
+              }, 80);
             }
           }),
         ],
       });
 
+      lastSyncedContentRef.current = tab.content;
       const view = new EditorView({ state, parent: host });
       viewRef.current = view;
 
+      // Ctrl + lăn chuột để phóng to / thu nhỏ cỡ chữ trong trình soạn thảo
+      let saveFontTimer: ReturnType<typeof setTimeout> | null = null;
+      const onWheel = (e: WheelEvent) => {
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
+        const cur =
+          Number(useMarkdownStore.getState().settings["editor.fontSize"]) || 14;
+        const delta = e.deltaY < 0 ? 1 : -1;
+        const next = Math.min(32, Math.max(10, cur + delta));
+        if (next === cur) return;
+        view.dispatch({
+          effects: fontSizeCompartment.reconfigure(buildFontSizeTheme(next)),
+        });
+        useMarkdownStore.setState((s) => ({
+          settings: { ...s.settings, "editor.fontSize": String(next) },
+        }));
+        if (saveFontTimer) clearTimeout(saveFontTimer);
+        saveFontTimer = setTimeout(() => {
+          void useMarkdownStore.getState().setSetting("editor.fontSize", String(next));
+        }, 300);
+      };
+      host.addEventListener("wheel", onWheel, { passive: false });
+
       return () => {
+        host.removeEventListener("wheel", onWheel);
+        if (saveFontTimer) clearTimeout(saveFontTimer);
+        flushPendingContent();
+        if (cursorTimerRef.current) {
+          clearTimeout(cursorTimerRef.current);
+          cursorTimerRef.current = null;
+        }
         view.destroy();
         viewRef.current = null;
       };
@@ -551,7 +703,9 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
     useEffect(() => {
       const view = viewRef.current;
       if (!view) return;
+      if (tab.content === lastSyncedContentRef.current) return;
       const currentDoc = view.state.doc.toString();
+      lastSyncedContentRef.current = tab.content;
       if (currentDoc !== tab.content) {
         view.dispatch({
           changes: { from: 0, to: currentDoc.length, insert: tab.content },
@@ -567,7 +721,20 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       const { from, to } = view.state.selection.main;
       const hasSel = from !== to;
       const inTable = isCursorInGfmTable(view);
-      const items: MdContextMenuItem[] = [
+      const clickPos = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? from;
+      const linkHref = extractMarkdownLinkAtPos(view.state.doc, clickPos);
+      const items: MdContextMenuItem[] = [];
+      if (linkHref) {
+        items.push(
+          {
+            label: `Mở liên kết (${linkHref})`,
+            shortcut: "Ctrl+Click",
+            onClick: () => callbacksRef.current.onOpenLink?.(linkHref),
+          },
+          { type: "separator" },
+        );
+      }
+      items.push(
         {
           label: "Cắt",
           shortcut: "Ctrl+X",
@@ -618,7 +785,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
           shortcut: "Ctrl+M",
           onClick: () => callbacksRef.current.onOpenMathPopup?.(),
         },
-      ];
+      );
       if (inTable) {
         items.push(
           { type: "separator" },

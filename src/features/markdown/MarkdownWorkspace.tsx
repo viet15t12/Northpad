@@ -7,13 +7,9 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   AlertTriangle,
-  FileCode2,
-  FilePlus2,
-  Files,
   GitBranch,
   ListTree,
   PanelLeftClose,
-  PanelLeftOpen,
   RefreshCw,
   Search,
   Upload,
@@ -31,13 +27,12 @@ import { ImageViewer } from "./editor/ImageViewer";
 import { MathEditorPopup } from "./editor/MathEditorPopup";
 import { OutlinePanel } from "./editor/OutlinePanel";
 import { TableToolbar } from "./editor/TableToolbar";
+import { MarkdownLibraryView } from "./library/MarkdownLibraryView";
 import { MarkdownPreviewPane } from "./preview/MarkdownPreviewPane";
 import { renderMarkdown } from "./preview/markdownRenderer";
 import { SnippetSettings } from "./settings/SnippetSettings";
 import { GitPanel } from "./sidebar/GitPanel";
 import { RepoSearchPanel } from "./sidebar/RepoSearchPanel";
-import { RepoTree } from "./sidebar/RepoTree";
-import { StandaloneTree } from "./sidebar/StandaloneTree";
 import { MarkdownTabBar } from "./tabs/MarkdownTabBar";
 
 export default function MarkdownWorkspace() {
@@ -61,8 +56,8 @@ export default function MarkdownWorkspace() {
     toggleOutline,
     createStandaloneDoc,
     setTabViewMode,
+    markTabDirty,
     updateTabContent,
-    updateTabCursor,
     saveTab,
     toggleTabAutosave,
     reloadTabFromDisk,
@@ -77,13 +72,14 @@ export default function MarkdownWorkspace() {
   const appTheme = useAppStore((s) => s.theme);
   const resolvedTheme: "light" | "dark" =
     appTheme === "dark" ||
-    (appTheme === "system" &&
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches)
+      (appTheme === "system" &&
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches)
       ? "dark"
       : "light";
 
   const editorRef = useRef<MarkdownEditorHandle | null>(null);
+  const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   const [cursorInTable, setCursorInTable] = useState(false);
   const [tablePickerOpen, setTablePickerOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<{ line: number; seq: number } | null>(null);
@@ -161,6 +157,7 @@ export default function MarkdownWorkspace() {
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
   const activeBrowserSession = activeTab ? browserPreviewByTab[activeTab.id] ?? null : null;
+  const activeSidePanel: "git" | "search" = sidebarTab === "search" ? "search" : "git";
 
   const toggleBrowserPreview = async () => {
     if (!activeTab || activeTab.isImage || !isTauriRuntime()) return;
@@ -217,7 +214,7 @@ export default function MarkdownWorkspace() {
             html: res.html,
             theme: resolvedTheme,
           })
-          .catch(() => {});
+          .catch(() => { });
       });
     }, 120);
     return () => {
@@ -249,11 +246,13 @@ export default function MarkdownWorkspace() {
     return () => scheduler.cancel();
   }, [activeTab?.id, activeTab?.hasConflict]);
 
-  // Reset trạng thái con trỏ trong bảng khi chuyển tab
+  // Reset trạng thái con trỏ khi chuyển tab
   useEffect(() => {
     setCursorInTable(false);
     setTablePickerOpen(false);
     setEditTarget(null);
+    const cur = useMarkdownStore.getState().tabs.find((t) => t.id === activeTabId);
+    setCursorPos({ line: cur?.cursorLine ?? 1, col: cur?.cursorCol ?? 1 });
   }, [activeTabId]);
 
   // Phím tắt toàn cục trong không gian Markdown: Ctrl+N, Ctrl+W, Ctrl+Tab, Ctrl+\, Ctrl+Shift+V/F/G/B, Alt+T
@@ -368,6 +367,63 @@ export default function MarkdownWorkspace() {
     window.addEventListener("mouseup", onUp);
   };
 
+  const handleOpenMarkdownLink = (rawHref: string) => {
+    const href = rawHref.trim();
+    if (!href) return;
+    if (/^(https?:|mailto:|tel:)/i.test(href)) {
+      window.open(href, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (href.startsWith("#")) return;
+    if (!activeTab) return;
+
+    const cleanHref = decodeURIComponent(href.split("#")[0].split("?")[0]).replace(/\\/g, "/");
+    if (!cleanHref) return;
+
+    const store = useMarkdownStore.getState();
+    if (activeTab.sourceKind === "repo" && activeTab.repoId) {
+      const currentRel = activeTab.relPath ?? "";
+      const baseParts = currentRel.includes("/")
+        ? currentRel.slice(0, currentRel.lastIndexOf("/")).split("/").filter(Boolean)
+        : [];
+      // Nếu người dùng viết nhầm `.README.md` thay vì `./README.md` nhưng file là `README.md`, xử lý chuẩn đường dẫn tương đối trước
+      const relParts = cleanHref.startsWith("/")
+        ? cleanHref.slice(1).split("/")
+        : [...baseParts, ...cleanHref.split("/")];
+      const stack: string[] = [];
+      for (const part of relParts) {
+        if (!part || part === ".") continue;
+        if (part === "..") {
+          stack.pop();
+        } else {
+          stack.push(part);
+        }
+      }
+      const resolved = stack.join("/");
+      if (resolved) {
+        void store.openRepoFile(activeTab.repoId, resolved);
+      }
+      return;
+    }
+
+    // Standalone doc: khớp theo tên file hoặc tiêu đề tài liệu
+    const fileName = cleanHref.split("/").pop() ?? cleanHref;
+    const stem = fileName.replace(/\.(md|mdx|txt)$/i, "").toLowerCase();
+    const matched = store.documents.find(
+      (d) =>
+        d.filePath.replace(/\\/g, "/").toLowerCase().endsWith(`/${fileName.toLowerCase()}`) ||
+        d.title.toLowerCase() === stem ||
+        d.title.toLowerCase() === fileName.toLowerCase(),
+    );
+    if (matched) {
+      void store.openStandaloneDoc(matched.id);
+    } else {
+      useMarkdownStore.setState({
+        error: `Không tìm thấy tài liệu liên kết: ${cleanHref}`,
+      });
+    }
+  };
+
   return (
     <div className="relative -m-6 flex h-[calc(100%+3rem)] w-[calc(100%+3rem)] overflow-hidden bg-background text-foreground">
       {osDragging && (
@@ -378,23 +434,13 @@ export default function MarkdownWorkspace() {
           </div>
         </div>
       )}
-      {/* Sidebar trái: Kho tài liệu + Dự án & Git / Git / Search */}
+      {/* Sidebar trái (tuỳ chọn): chỉ dành cho Source Control (Git) & Tìm kiếm trong Repo */}
       {sidebarOpen && (
         <aside className="flex w-72 shrink-0 flex-col border-r bg-card/60">
           <div className="flex items-center justify-between border-b px-2 py-1.5">
             <div className="flex items-center gap-1">
               <Button
-                variant={sidebarTab === "files" ? "secondary" : "ghost"}
-                size="sm"
-                className="h-7 gap-1.5 px-2 text-xs"
-                onClick={() => setSidebarTab("files")}
-                title="Kho tài liệu & Dự án"
-              >
-                <Files className="h-3.5 w-3.5" />
-                Tệp
-              </Button>
-              <Button
-                variant={sidebarTab === "git" ? "secondary" : "ghost"}
+                variant={activeSidePanel === "git" ? "secondary" : "ghost"}
                 size="sm"
                 className="h-7 gap-1.5 px-2 text-xs"
                 onClick={() => setSidebarTab("git")}
@@ -404,7 +450,7 @@ export default function MarkdownWorkspace() {
                 Git
               </Button>
               <Button
-                variant={sidebarTab === "search" ? "secondary" : "ghost"}
+                variant={activeSidePanel === "search" ? "secondary" : "ghost"}
                 size="sm"
                 className="h-7 gap-1.5 px-2 text-xs"
                 onClick={() => setSidebarTab("search")}
@@ -419,51 +465,61 @@ export default function MarkdownWorkspace() {
               size="icon"
               className="h-7 w-7"
               onClick={toggleSidebar}
-              title="Ẩn thanh bên Markdown"
+              title="Ẩn thanh bên"
             >
               <PanelLeftClose className="h-3.5 w-3.5" />
             </Button>
           </div>
 
           <div className="flex-1 overflow-y-auto">
-            {sidebarTab === "files" && (
-              <div className="flex flex-col divide-y">
-                <StandaloneTree />
-                <RepoTree />
-              </div>
-            )}
-            {sidebarTab === "git" && <GitPanel />}
-            {sidebarTab === "search" && <RepoSearchPanel />}
+            {activeSidePanel === "git" ? <GitPanel /> : <RepoSearchPanel />}
           </div>
         </aside>
       )}
 
-      {/* Vùng làm việc chính: TabBar + Toolbar + TableToolbar + Editor/Preview + Outline + StatusBar */}
+      {/* Vùng làm việc chính: TabBar + (Thư viện hoặc Editor/Preview) + StatusBar */}
       <section className="flex min-w-0 flex-1 flex-col">
         <div className="flex items-center border-b bg-muted/20">
-          {!sidebarOpen && (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-9 w-9 shrink-0 rounded-none border-r"
-              onClick={toggleSidebar}
-              title="Hiện thanh bên Markdown"
-            >
-              <PanelLeftOpen className="h-4 w-4" />
-            </Button>
-          )}
           <div className="min-w-0 flex-1">
             <MarkdownTabBar />
           </div>
-          <Button
-            variant={outlineOpen ? "secondary" : "ghost"}
-            size="icon"
-            className="h-9 w-9 shrink-0 rounded-none border-l"
-            onClick={toggleOutline}
-            title="Mục lục tài liệu (Outline)"
-          >
-            <ListTree className="h-4 w-4" />
-          </Button>
+          <div className="flex shrink-0 items-center border-l">
+            <Button
+              variant={sidebarOpen && activeSidePanel === "git" ? "secondary" : "ghost"}
+              size="icon"
+              className="h-9 w-9 rounded-none"
+              onClick={() => {
+                if (sidebarOpen && activeSidePanel === "git") toggleSidebar();
+                else setSidebarTab("git");
+              }}
+              title="Source Control / Git (Ctrl+Shift+G)"
+            >
+              <GitBranch className="h-4 w-4" />
+            </Button>
+            <Button
+              variant={sidebarOpen && activeSidePanel === "search" ? "secondary" : "ghost"}
+              size="icon"
+              className="h-9 w-9 rounded-none border-l"
+              onClick={() => {
+                if (sidebarOpen && activeSidePanel === "search") toggleSidebar();
+                else setSidebarTab("search");
+              }}
+              title="Tìm trong Dự án (Ctrl+Shift+F)"
+            >
+              <Search className="h-4 w-4" />
+            </Button>
+            {activeTab && !activeTab.isImage && (
+              <Button
+                variant={outlineOpen ? "secondary" : "ghost"}
+                size="icon"
+                className="h-9 w-9 rounded-none border-l"
+                onClick={toggleOutline}
+                title="Mục lục tài liệu (Outline)"
+              >
+                <ListTree className="h-4 w-4" />
+              </Button>
+            )}
+          </div>
         </div>
 
         {error && (
@@ -534,7 +590,10 @@ export default function MarkdownWorkspace() {
                     }
                   }}
                   onToggleBrowserPreview={() => void toggleBrowserPreview()}
-                  onSave={() => void saveTab(activeTab.id)}
+                  onSave={() => {
+                    editorRef.current?.flushContent();
+                    void saveTab(activeTab.id);
+                  }}
                 />
                 <TableToolbar
                   visible={cursorInTable && activeTab.viewMode !== "preview"}
@@ -560,6 +619,7 @@ export default function MarkdownWorkspace() {
                       <CodeMirrorEditor
                         ref={editorRef}
                         tab={activeTab}
+                        onDirtyChange={() => markTabDirty(activeTab.id)}
                         onContentChange={(next, editLine) => {
                           updateTabContent(activeTab.id, next);
                           setEditTarget((prev) => ({
@@ -571,12 +631,18 @@ export default function MarkdownWorkspace() {
                           }
                         }}
                         onCursorChange={(line, col, inTable) => {
-                          updateTabCursor(activeTab.id, line, col);
-                          setCursorInTable(inTable);
+                          setCursorPos((prev) =>
+                            prev.line === line && prev.col === col ? prev : { line, col },
+                          );
+                          setCursorInTable((prev) => (prev === inTable ? prev : inTable));
                         }}
-                        onSaveShortcut={() => void saveTab(activeTab.id)}
+                        onSaveShortcut={() => {
+                          editorRef.current?.flushContent();
+                          void saveTab(activeTab.id);
+                        }}
                         onOpenMathPopup={openMathPopupAtCursor}
                         onOpenTablePicker={() => setTablePickerOpen(true)}
+                        onOpenLink={handleOpenMarkdownLink}
                       />
                     </div>
                   )}
@@ -598,6 +664,7 @@ export default function MarkdownWorkspace() {
                         onToggleTaskLine={(line, checked) =>
                           editorRef.current?.toggleTaskAtLine(line, checked)
                         }
+                        onOpenLink={handleOpenMarkdownLink}
                       />
                     </div>
                   )}
@@ -612,28 +679,12 @@ export default function MarkdownWorkspace() {
               )}
             </div>
           </>
-        ) : (
-          <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center text-muted-foreground">
-            <FileCode2 className="h-10 w-10 opacity-40" />
-            <div className="space-y-1">
-              <p className="text-sm font-medium text-foreground">
-                Không gian soạn thảo Markdown &amp; Dự án Git
-              </p>
-              <p className="max-w-md text-xs">
-                Tạo tài liệu mới trong Kho tài liệu (<code>Ctrl+N</code>) hoặc chọn một tài liệu
-                ở thanh bên trái để bắt đầu.
-              </p>
-            </div>
-            <Button
-              size="sm"
-              className="gap-1.5 text-xs"
-              onClick={() => void createStandaloneDoc()}
-            >
-              <FilePlus2 className="h-3.5 w-3.5" />
-              Tạo tài liệu mới
-            </Button>
-          </div>
-        )}
+        ) : null}
+
+        {/* Giữ MarkdownLibraryView luôn mounted để không mất vị trí dự án/thư mục và chuyển tab tức thì */}
+        <div className={!activeDiff && !activeTab ? "flex min-h-0 flex-1 overflow-hidden" : "hidden"}>
+          <MarkdownLibraryView />
+        </div>
 
         {/* Thanh trạng thái đáy (Status Bar) */}
         <footer className="flex h-7 shrink-0 items-center justify-between border-t bg-muted/30 px-3 text-[11px] text-muted-foreground">
@@ -678,11 +729,11 @@ export default function MarkdownWorkspace() {
           </div>
           <div className="flex items-center gap-3">
             {activeDiff ? (
-          <GitDiffView diff={activeDiff} onClose={closeGitDiff} />
-        ) : activeTab ? (
+              <span>Đang xem Diff: {activeDiff.relPath}</span>
+            ) : activeTab ? (
               <>
                 <span>
-                  Ln {activeTab.cursorLine}, Col {activeTab.cursorCol}
+                  Ln {cursorPos.line}, Col {cursorPos.col}
                 </span>
                 <button
                   type="button"

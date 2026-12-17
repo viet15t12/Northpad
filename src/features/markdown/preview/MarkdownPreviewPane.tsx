@@ -1,7 +1,7 @@
 // Khung xem trước Markdown thời gian thực: GFM + highlight code + KaTeX + Frontmatter YAML gọn
 // + click trực tiếp checkbox task list + đồng bộ cuộn 2 chiều theo `data-source-line`.
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { isTauriRuntime } from "@/lib/api";
 import { buildMdAssetUrl } from "@/lib/markdownApi";
 import { useAppStore } from "@/store/useAppStore";
@@ -15,13 +15,15 @@ export interface MarkdownPreviewPaneProps {
   followEdit: boolean;
   editTarget?: { line: number; seq: number } | null;
   onToggleTaskLine?: (lineNumber: number, checked: boolean) => void;
+  onOpenLink?: (href: string) => void;
 }
 
-export function MarkdownPreviewPane({
+export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
   tab,
   followEdit,
   editTarget,
   onToggleTaskLine,
+  onOpenLink,
 }: MarkdownPreviewPaneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -58,7 +60,7 @@ export function MarkdownPreviewPane({
     };
   }, [tab.content, tab.sourceKind, tab.docId, tab.repoId, isDark]);
 
-  // Xây bảng ánh xạ `data-source-line` -> offsetTop sau mỗi lần render
+  // Xây bảng ánh xạ `data-source-line` -> offsetTop chỉ khi HTML thay đổi
   useEffect(() => {
     const el = contentRef.current;
     if (!el) return;
@@ -72,8 +74,11 @@ export function MarkdownPreviewPane({
     });
     list.sort((a, b) => a.line - b.line);
     anchorsRef.current = list;
+  }, [html]);
 
-    // Sau khi render xong HTML mới: chỉ cuộn Preview tới dòng đang soạn nếu dòng đó nằm ngoài khung nhìn
+  // Cuộn Preview tới dòng đang soạn nếu dòng đó nằm ngoài khung nhìn
+  useEffect(() => {
+    const list = anchorsRef.current;
     if (
       followEdit &&
       editTarget &&
@@ -108,12 +113,37 @@ export function MarkdownPreviewPane({
     }
   };
 
+  // Chặn WebView tự điều hướng khi click <a>: cuộn tới #anchor hoặc mở file/URL qua app
+  const handleContentClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    const anchor = target?.closest("a");
+    if (!anchor) return;
+    const rawHref = anchor.getAttribute("href")?.trim();
+    if (!rawHref) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    if (rawHref.startsWith("#")) {
+      const id = decodeURIComponent(rawHref.slice(1));
+      const el = contentRef.current?.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
+      if (el && containerRef.current) {
+        containerRef.current.scrollTo({
+          top: Math.max(0, el.offsetTop - 24),
+          behavior: "smooth",
+        });
+      }
+      return;
+    }
+
+    onOpenLink?.(rawHref);
+  };
+
   return (
     <div
       ref={containerRef}
-      className="h-full w-full overflow-y-auto bg-background px-8 py-6"
+      className="h-full w-full overflow-y-auto bg-background px-6 py-5"
     >
-      <div className="mx-auto max-w-3xl">
+      <div className="mx-auto max-w-5xl">
         {frontmatter && (
           <details className="mb-5 rounded-md border bg-muted/30 px-3 py-2 text-xs">
             <summary className="cursor-pointer font-medium text-muted-foreground">
@@ -133,10 +163,11 @@ export function MarkdownPreviewPane({
         <div
           ref={contentRef}
           className="md-preview-body"
+          onClick={handleContentClick}
           onChange={handleContentChange}
           dangerouslySetInnerHTML={{ __html: html }}
         />
       </div>
     </div>
   );
-}
+});

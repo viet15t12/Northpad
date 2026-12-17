@@ -1318,6 +1318,57 @@ pub fn md_add_repo(
 }
 
 #[tauri::command]
+pub fn md_create_new_repo(
+    app: AppHandle,
+    state: State<'_, MarkdownState>,
+    parent_path: String,
+    name: String,
+    init_git: bool,
+) -> Result<MdRepo, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+    {
+        return Err("Tên thư mục dự án không hợp lệ".to_string());
+    }
+    let parent = Path::new(&parent_path)
+        .canonicalize()
+        .map_err(|e| format!("Thư mục lưu không hợp lệ: {e}"))?;
+    if !parent.is_dir() {
+        return Err("Đường dẫn lưu phải là một thư mục".to_string());
+    }
+    let target = parent.join(trimmed);
+    let newly_created = !target.exists();
+    if newly_created {
+        fs::create_dir_all(&target).map_err(|e| format!("Không tạo được thư mục: {e}"))?;
+        let readme = target.join("README.md");
+        if !readme.exists() {
+            let _ = fs::write(&readme, format!("# {trimmed}\n\n"));
+        }
+    }
+    if init_git && !target.join(".git").exists() {
+        let out = std::process::Command::new("git")
+            .arg("init")
+            .current_dir(&target)
+            .output()
+            .map_err(|e| format!("Không chạy được git init: {e}"))?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("git init thất bại: {stderr}"));
+        }
+    }
+    md_add_repo(
+        app,
+        state,
+        target.to_string_lossy().to_string(),
+        Some(trimmed.to_string()),
+    )
+}
+
+#[tauri::command]
 pub fn md_remove_repo(state: State<'_, MarkdownState>, id: String) -> Result<(), String> {
     if let Ok(mut watchers) = state.watchers.lock() {
         watchers.unwatch_repo(&id);

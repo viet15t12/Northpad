@@ -1,6 +1,6 @@
 // Mục lục động H1–H6 (Outline / TOC) của file hiện tại — triển khai đầy đủ ở P1.
 
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 
 export interface OutlinePanelProps {
   content: string;
@@ -13,7 +13,7 @@ interface HeadingItem {
   line: number;
 }
 
-export function OutlinePanel({ content, onJumpToLine }: OutlinePanelProps) {
+export const OutlinePanel = memo(function OutlinePanel({ content, onJumpToLine }: OutlinePanelProps) {
   const headings = useMemo<HeadingItem[]>(() => {
     const items: HeadingItem[] = [];
     const lines = content.split("\n");
@@ -60,5 +60,5 @@ export function OutlinePanel({ content, onJumpToLine }: OutlinePanelProps) {
       )}
     </aside>
   );
-}
+});
 

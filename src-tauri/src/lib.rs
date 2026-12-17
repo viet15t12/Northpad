@@ -217,6 +217,7 @@ pub fn run() {
             commands::markdown::md_save_pasted_image,
             commands::markdown::md_start_repo_watchers,
             commands::markdown::md_add_repo,
+            commands::markdown::md_create_new_repo,
             commands::markdown::md_remove_repo,
             commands::markdown::md_set_repo_show_all,
             commands::markdown::md_set_repo_expanded,

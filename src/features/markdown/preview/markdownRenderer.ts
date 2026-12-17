@@ -370,8 +370,11 @@ function rehypeEmojiShortcodes() {
 }
 
 /** Plugin rehype: rewrite đường dẫn ảnh tương đối sang `esach-md://` hoặc URL của Browser Preview. */
-function rehypeRewriteRelativeImages(resolveAssetUrl?: (relPath: string) => string) {
-  return (tree: unknown) => {
+function rehypeRewriteRelativeImages() {
+  return (tree: unknown, file: { data?: Record<string, unknown> }) => {
+    const resolveAssetUrl = file?.data?.resolveAssetUrl as
+      | ((relPath: string) => string)
+      | undefined;
     if (!resolveAssetUrl) return;
     visit(tree as Parameters<typeof visit>[0], "element", (node: unknown) => {
       const el = node as { tagName?: string; properties?: Record<string, unknown> };
@@ -403,6 +406,7 @@ const baseProcessor = unified()
   .use(rehypeHighlight, { detect: false, ignoreMissing: true })
   .use(rehypeSanitize, SANITIZE_SCHEMA)
   .use(rehypeStrictColorStyle)
+  .use(rehypeRewriteRelativeImages)
   .use(rehypeStringify);
 
 let mermaidCounter = 0;
@@ -466,27 +470,12 @@ export async function renderMarkdown(
     await ensureKatexCss();
   }
   const { frontmatter } = parseSimpleYamlFrontmatter(source);
-  let html = options.resolveAssetUrl
-    ? String(
-        await unified()
-          .use(remarkParse)
-          .use(remarkFrontmatter, ["yaml"])
-          .use(remarkGfm)
-          .use(remarkMath)
-          .use(remarkRehype, { allowDangerousHtml: true })
-          .use(rehypeRaw)
-          .use(rehypeSourceLinesAndAnchors)
-          .use(rehypeGithubCallouts)
-          .use(rehypeEmojiShortcodes)
-          .use(rehypeKatex, { strict: false, throwOnError: false })
-          .use(rehypeHighlight, { detect: false, ignoreMissing: true })
-          .use(rehypeSanitize, SANITIZE_SCHEMA)
-          .use(rehypeStrictColorStyle)
-          .use(() => rehypeRewriteRelativeImages(options.resolveAssetUrl))
-          .use(rehypeStringify)
-          .process(source),
-      )
-    : String(await baseProcessor.process(source));
+  let html = String(
+    await baseProcessor.process({
+      value: source,
+      data: options.resolveAssetUrl ? { resolveAssetUrl: options.resolveAssetUrl } : {},
+    }),
+  );
 
   html = await renderMermaidBlocksInHtml(html, Boolean(options.isDark));
 

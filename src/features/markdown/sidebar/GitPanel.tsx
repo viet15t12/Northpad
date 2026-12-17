@@ -4,6 +4,7 @@
 // Stash / Stash list / pop / drop, Remote URL, user.name/email, Lịch sử 50 commit gần nhất.
 
 import { useEffect, useRef, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
   Archive,
@@ -12,6 +13,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  FolderPlus,
   GitBranch,
   History,
   Minus,
@@ -31,16 +33,21 @@ import {
   type MdGitStashEntry,
 } from "@/lib/markdownApi";
 import { useMarkdownStore } from "@/store/useMarkdownStore";
+import { CreateRepoModal } from "../components/CreateRepoModal";
 
 export function GitPanel() {
   const {
     repos,
     gitInfoByRepo,
+    addRepo,
+    createNewRepo,
     refreshGitInfo,
     openGitDiff,
     openCommitFileDiff,
     openRepoFile,
   } = useMarkdownStore();
+
+  const [createRepoOpen, setCreateRepoOpen] = useState(false);
 
   const [selectedRepoId, setSelectedRepoId] = useState<string>(repos[0]?.id ?? "");
   const [commitMsg, setCommitMsg] = useState("");
@@ -128,17 +135,53 @@ export function GitPanel() {
     }
   };
 
+  const handleAddExistingRepo = async () => {
+    if (!isTauriRuntime()) return;
+    const selected = await open({ directory: true, multiple: false });
+    if (typeof selected === "string") {
+      const added = await addRepo(selected);
+      if (added) setSelectedRepoId(added.id);
+    }
+  };
+
   if (repos.length === 0) {
     return (
-      <div className="flex flex-col gap-2 p-3 text-xs text-muted-foreground">
+      <div className="flex flex-col gap-3 p-3 text-xs text-muted-foreground">
         <div className="flex items-center gap-1.5 font-semibold uppercase tracking-wide text-foreground/80">
           <GitBranch className="h-3.5 w-3.5" />
           Source Control
         </div>
         <p className="text-[11px] leading-relaxed">
-          Chưa gắn thư mục dự án nào. Hãy gắn một thư mục ở mục <strong>Dự án &amp; Git</strong>{" "}
-          để dùng tính năng Git.
+          Chưa gắn thư mục dự án nào. Bạn có thể gắn một thư mục/Git repo có sẵn hoặc tạo mới và chọn nơi lưu:
         </p>
+        <div className="flex flex-col gap-1.5">
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 justify-start gap-2 text-xs"
+            onClick={() => void handleAddExistingRepo()}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Gắn thư mục / Repo có sẵn…
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 justify-start gap-2 text-xs"
+            onClick={() => setCreateRepoOpen(true)}
+          >
+            <FolderPlus className="h-3.5 w-3.5" />
+            Tạo dự án / Repo mới (chọn chỗ lưu)…
+          </Button>
+        </div>
+        <CreateRepoModal
+          open={createRepoOpen}
+          onClose={() => setCreateRepoOpen(false)}
+          onCreate={async (parentPath, name, initGit) => {
+            const created = await createNewRepo(parentPath, name, initGit);
+            if (created) setSelectedRepoId(created.id);
+          }}
+        />
       </div>
     );
   }
@@ -267,6 +310,25 @@ export function GitPanel() {
             </option>
           ))}
         </select>
+
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 shrink-0"
+          title="Gắn thêm thư mục / Repo có sẵn"
+          onClick={() => void handleAddExistingRepo()}
+        >
+          <Plus className="h-3.5 w-3.5" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 shrink-0"
+          title="Tạo dự án / Repo mới (chọn chỗ lưu)"
+          onClick={() => setCreateRepoOpen(true)}
+        >
+          <FolderPlus className="h-3.5 w-3.5" />
+        </Button>
 
         {info?.isRepo && (
           <div className="relative flex items-center gap-0.5">
@@ -1035,6 +1097,14 @@ export function GitPanel() {
           )}
         </div>
       )}
+      <CreateRepoModal
+        open={createRepoOpen}
+        onClose={() => setCreateRepoOpen(false)}
+        onCreate={async (parentPath, name, initGit) => {
+          const created = await createNewRepo(parentPath, name, initGit);
+          if (created) setSelectedRepoId(created.id);
+        }}
+      />
     </div>
   );
 }

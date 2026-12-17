@@ -2,11 +2,12 @@
 // Gắn nhiều thư mục / repo, cây thư mục thực lazy-load lọc mặc định (.md/.mdx/.txt + ảnh + SVG),
 // toggle "Hiện tất cả tệp", CRUD file/folder trên đĩa, sao chép đường dẫn tương đối, kéo ảnh vào editor.
 
-import { useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
   Copy,
   Eye,
   EyeOff,
@@ -26,11 +27,17 @@ import {
 import { DeleteFileConfirmModal } from "@/components/DeleteFileConfirmModal";
 import { Button } from "@/components/ui/button";
 import { isTauriRuntime } from "@/lib/api";
-import { markdownApi, type MdRepo, type MdRepoEntry } from "@/lib/markdownApi";
+import {
+  markdownApi,
+  type MdGitFileStatus,
+  type MdRepo,
+  type MdRepoEntry,
+} from "@/lib/markdownApi";
 import { useMarkdownStore } from "@/store/useMarkdownStore";
+import { CreateRepoModal } from "../components/CreateRepoModal";
 import { MdContextMenu, type MdContextMenuItem } from "../components/MdContextMenu";
 
-export function RepoTree() {
+export const RepoTree = memo(function RepoTree() {
   const {
     repos,
     repoTreeCache,
@@ -38,6 +45,7 @@ export function RepoTree() {
     tabs,
     activeTabId,
     addRepo,
+    createNewRepo,
     removeRepo,
     toggleRepoShowAll,
     toggleRepoExpanded,
@@ -52,6 +60,7 @@ export function RepoTree() {
   } = useMarkdownStore();
 
   const [sectionOpen, setSectionOpen] = useState(true);
+  const [createRepoOpen, setCreateRepoOpen] = useState(false);
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({});
   const [creating, setCreating] = useState<{
     repoId: string;
@@ -77,6 +86,88 @@ export function RepoTree() {
   } | null>(null);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+
+  // Memoize Git status lookup (O(1) thay vì .find() mỗi lần render) + đánh dấu thư mục có thay đổi
+  const gitLookupByRepo = useMemo(() => {
+    const result: Record<
+      string,
+      { fileMap: Map<string, MdGitFileStatus>; dirtyDirs: Set<string> }
+    > = {};
+    for (const [repoId, info] of Object.entries(gitInfoByRepo)) {
+      const fileMap = new Map<string, MdGitFileStatus>();
+      const dirtyDirs = new Set<string>();
+      for (const f of info.files) {
+        fileMap.set(f.relPath, f);
+        const parts = f.relPath.split("/");
+        for (let i = 1; i < parts.length; i++) {
+          dirtyDirs.add(parts.slice(0, i).join("/"));
+        }
+      }
+      result[repoId] = { fileMap, dirtyDirs };
+    }
+    return result;
+  }, [gitInfoByRepo]);
+
+  // Tự động mở rộng các thư mục cha để hiển thị file đang mở (reveal active file)
+  useEffect(() => {
+    if (!activeTab || activeTab.sourceKind !== "repo" || !activeTab.repoId || !activeTab.relPath) {
+      return;
+    }
+    const repoId = activeTab.repoId;
+    const repo = repos.find((r) => r.id === repoId);
+    if (repo && !repo.expanded) {
+      void toggleRepoExpanded(repoId);
+    }
+    const parts = activeTab.relPath.split("/");
+    if (parts.length <= 1) return;
+    const ancestors: string[] = [];
+    for (let i = 1; i < parts.length; i++) {
+      ancestors.push(parts.slice(0, i).join("/"));
+    }
+    setExpandedDirs((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const dir of ancestors) {
+        const key = `${repoId}:${dir}`;
+        if (!next[key]) {
+          next[key] = true;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    for (const dir of ancestors) {
+      const key = `${repoId}:${dir}`;
+      if (!repoTreeCache[key]) {
+        void loadRepoDir(repoId, dir);
+      }
+    }
+  }, [activeTab?.id, activeTab?.sourceKind, activeTab?.repoId, activeTab?.relPath]);
+
+  const collapseAllInRepo = (repoId: string) => {
+    setExpandedDirs((prev) => {
+      const next: Record<string, boolean> = {};
+      const prefix = `${repoId}:`;
+      for (const [k, v] of Object.entries(prev)) {
+        if (!k.startsWith(prefix)) next[k] = v;
+      }
+      return next;
+    });
+  };
+
+  const refreshRepoTree = async (repo: MdRepo) => {
+    const prefix = `${repo.id}:`;
+    const dirs = [""];
+    for (const [k, isOpen] of Object.entries(expandedDirs)) {
+      if (isOpen && k.startsWith(prefix)) {
+        dirs.push(k.slice(prefix.length));
+      }
+    }
+    await Promise.all(dirs.map((d) => loadRepoDir(repo.id, d)));
+    if (repo.isGit) {
+      await refreshGitInfo(repo.id);
+    }
+  };
 
   const handleAddRepo = async () => {
     if (!isTauriRuntime()) return;
@@ -142,6 +233,12 @@ export function RepoTree() {
               autoFocus
               value={creating.value}
               onChange={(e) => setCreating({ ...creating, value: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setCreating(null);
+                }
+              }}
               onBlur={() => setCreating(null)}
               placeholder={creating.kind === "file" ? "ten-file.md" : "ten-thu-muc"}
               className="h-6 w-full rounded border bg-background px-1.5 text-xs"
@@ -173,9 +270,9 @@ export function RepoTree() {
               activeTab.relPath === entry.relPath;
             const isRenaming =
               renaming?.repoId === repo.id && renaming.relPath === entry.relPath;
-            const gitStatus = !entry.isDir
-              ? gitInfoByRepo[repo.id]?.files.find((f) => f.relPath === entry.relPath)
-              : undefined;
+            const gitLookup = gitLookupByRepo[repo.id];
+            const gitStatus = !entry.isDir ? gitLookup?.fileMap.get(entry.relPath) : undefined;
+            const dirHasChanges = entry.isDir && Boolean(gitLookup?.dirtyDirs.has(entry.relPath));
             const gitBadge = gitStatus
               ? gitStatus.isConflict
                 ? { ch: "!", cls: "text-orange-500" }
@@ -321,6 +418,12 @@ export function RepoTree() {
                         autoFocus
                         value={renaming.value}
                         onChange={(e) => setRenaming({ ...renaming, value: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") {
+                            e.preventDefault();
+                            setRenaming(null);
+                          }
+                        }}
                         onBlur={() => setRenaming(null)}
                         className="h-5 w-full rounded border bg-background px-1 text-xs"
                       />
@@ -357,6 +460,12 @@ export function RepoTree() {
                         <FileText className="ml-4 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                       )}
                       <span className="truncate">{entry.name}</span>
+                      {dirHasChanges && (
+                        <span
+                          className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500/80"
+                          title="Thư mục có tệp thay đổi"
+                        />
+                      )}
                       {gitBadge && (
                         <span
                           className={`ml-auto shrink-0 pr-1 font-mono text-[10px] font-bold ${gitBadge.cls}`}
@@ -471,27 +580,56 @@ export function RepoTree() {
           )}
           Dự án &amp; Git
         </button>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-6 w-6"
-          title="Gắn thư mục dự án / Git Repo"
-          onClick={() => void handleAddRepo()}
-        >
-          <Plus className="h-3.5 w-3.5" />
-        </Button>
+        <div className="flex items-center gap-0.5">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-6 w-6"
+            title="Tạo thư mục dự án / Git Repo mới"
+            onClick={() => setCreateRepoOpen(true)}
+          >
+            <FolderPlus className="h-3.5 w-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-6 w-6"
+            title="Gắn thư mục dự án / Git Repo có sẵn"
+            onClick={() => void handleAddRepo()}
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </Button>
+        </div>
       </div>
 
       {sectionOpen && (
         <div className="space-y-1.5">
           {repos.length === 0 ? (
-            <button
-              type="button"
-              onClick={() => void handleAddRepo()}
-              className="w-full rounded px-2 py-2 text-left text-[11px] italic text-muted-foreground hover:bg-muted hover:text-foreground"
-            >
-              Chưa gắn thư mục dự án nào. Bấm để gắn thư mục / Git repo…
-            </button>
+            <div className="space-y-1.5 rounded-md border border-dashed p-2">
+              <p className="text-[11px] text-muted-foreground">
+                Chưa gắn thư mục dự án nào.
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 flex-1 gap-1 px-2 text-[11px]"
+                  onClick={() => void handleAddRepo()}
+                >
+                  <Plus className="h-3 w-3" />
+                  Gắn có sẵn
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 flex-1 gap-1 px-2 text-[11px]"
+                  onClick={() => setCreateRepoOpen(true)}
+                >
+                  <FolderPlus className="h-3 w-3" />
+                  Tạo mới…
+                </Button>
+              </div>
+            </div>
           ) : (
             repos.map((repo) => (
               <div key={repo.id} className="rounded border bg-background/40">
@@ -563,8 +701,16 @@ export function RepoTree() {
                     </button>
                     <button
                       type="button"
+                      title="Thu gọn tất cả thư mục con"
+                      onClick={() => collapseAllInRepo(repo.id)}
+                      className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <ChevronsDownUp className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
                       title="Làm mới cây thư mục"
-                      onClick={() => void loadRepoDir(repo.id, "")}
+                      onClick={() => void refreshRepoTree(repo)}
                       className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
                     >
                       <RefreshCw className="h-3 w-3" />
@@ -610,6 +756,13 @@ export function RepoTree() {
           onCancel={() => setDeletingEntry(null)}
         />
       )}
+      <CreateRepoModal
+        open={createRepoOpen}
+        onClose={() => setCreateRepoOpen(false)}
+        onCreate={async (parentPath, name, initGit) => {
+          await createNewRepo(parentPath, name, initGit);
+        }}
+      />
     </div>
   );
-}
+});

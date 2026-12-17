@@ -2,7 +2,7 @@
 // Cây thư mục ảo nhiều cấp (tạo/đổi tên/xoá/kéo-thả sắp xếp), mục truy cập nhanh
 // (Tất cả / Gần đây / Yêu thích / Chưa phân loại), nhập file .md theo chế độ Vault hoặc Link, và Relink khi file bị di chuyển.
 
-import { useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
@@ -29,7 +29,7 @@ import type { MdDocument, MdFolder } from "@/lib/markdownApi";
 import { useMarkdownStore, type MdStandaloneFilter } from "@/store/useMarkdownStore";
 import { MdContextMenu, type MdContextMenuItem } from "../components/MdContextMenu";
 
-export function StandaloneTree() {
+export const StandaloneTree = memo(function StandaloneTree() {
   const {
     folders,
     documents,
@@ -84,6 +84,56 @@ export function StandaloneTree() {
     }
     return map;
   }, [folders]);
+
+  const folderById = useMemo(() => {
+    const map = new Map<string, MdFolder>();
+    for (const f of folders) map.set(f.id, f);
+    return map;
+  }, [folders]);
+
+  const docsByFolder = useMemo(() => {
+    const map = new Map<string | null, MdDocument[]>();
+    for (const d of documents) {
+      const list = map.get(d.folderId) ?? [];
+      list.push(d);
+      map.set(d.folderId, list);
+    }
+    return map;
+  }, [documents]);
+
+  const isDescendantFolder = (targetId: string | null, draggedFolderId: string): boolean => {
+    let cur = targetId;
+    while (cur) {
+      if (cur === draggedFolderId) return true;
+      cur = folderById.get(cur)?.parentId ?? null;
+    }
+    return false;
+  };
+
+  // Tự động mở các thư mục cha của tài liệu đang mở
+  useEffect(() => {
+    if (!activeDocId) return;
+    const doc = documents.find((d) => d.id === activeDocId);
+    if (!doc?.folderId) return;
+    const ancestors: string[] = [];
+    let cur: string | null = doc.folderId;
+    while (cur) {
+      ancestors.push(cur);
+      cur = folderById.get(cur)?.parentId ?? null;
+    }
+    if (ancestors.length === 0) return;
+    setExpandedFolders((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of ancestors) {
+        if (!next[id]) {
+          next[id] = true;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [activeDocId, documents, folderById]);
 
   const visibleDocs = useMemo(() => {
     let list = documents;
@@ -163,12 +213,180 @@ export function StandaloneTree() {
       const payload = JSON.parse(raw) as { kind: "doc" | "folder"; id: string };
       if (payload.kind === "doc") {
         await moveStandaloneDoc(payload.id, targetFolderId);
-      } else if (payload.kind === "folder" && payload.id !== targetFolderId) {
+        if (targetFolderId) {
+          setExpandedFolders((m) => ({ ...m, [targetFolderId]: true }));
+        }
+      } else if (
+        payload.kind === "folder" &&
+        payload.id !== targetFolderId &&
+        !isDescendantFolder(targetFolderId, payload.id)
+      ) {
         await moveFolder(payload.id, targetFolderId);
+        if (targetFolderId) {
+          setExpandedFolders((m) => ({ ...m, [targetFolderId]: true }));
+        }
       }
     } catch {
       // ignore invalid drag data
     }
+  };
+
+  const renderDocRow = (doc: MdDocument, depth: number) => {
+    const isActive = doc.id === activeDocId;
+    const isEditing = editingTarget?.kind === "doc" && editingTarget.id === doc.id;
+    const missing = doc.storageMode === "link" && doc.fileExists === false;
+
+    return (
+      <div
+        key={doc.id}
+        draggable
+        onDragStart={(e) => {
+          e.stopPropagation();
+          e.dataTransfer.setData(
+            "application/x-northpad-md",
+            JSON.stringify({ kind: "doc", id: doc.id }),
+          );
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const items: MdContextMenuItem[] = [
+            {
+              label: "Mở tài liệu",
+              disabled: missing,
+              onClick: () => void openStandaloneDoc(doc.id),
+            },
+            {
+              label: doc.isFavorite ? "Bỏ yêu thích" : "Đánh dấu yêu thích",
+              onClick: () => void toggleFavoriteDoc(doc.id),
+            },
+            { type: "separator" },
+            {
+              label: "Đổi tên",
+              onClick: () =>
+                setEditingTarget({ kind: "doc", id: doc.id, value: doc.title }),
+            },
+            {
+              label: "Sao chép đường dẫn",
+              onClick: () => void navigator.clipboard.writeText(doc.filePath),
+            },
+          ];
+          if (missing) {
+            items.push({
+              label: "Định vị lại file (Relink)",
+              onClick: () => void handleRelinkClick(doc),
+            });
+          }
+          items.push(
+            { type: "separator" },
+            {
+              label: "Xoá tài liệu",
+              danger: true,
+              onClick: () => setDeletingDoc(doc),
+            },
+          );
+          setCtxMenu({ x: e.clientX, y: e.clientY, items });
+        }}
+        style={{ paddingLeft: `${depth * 12 + 8}px` }}
+        className={`group flex items-center gap-1 rounded py-1 pr-1 text-xs transition-colors ${
+          isActive
+            ? "bg-secondary font-medium text-foreground"
+            : "text-foreground/90 hover:bg-muted"
+        }`}
+      >
+        {isEditing ? (
+          <form onSubmit={submitRename} className="flex-1">
+            <input
+              autoFocus
+              value={editingTarget.value}
+              onChange={(e) =>
+                setEditingTarget({ ...editingTarget, value: e.target.value })
+              }
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setEditingTarget(null);
+                }
+              }}
+              onBlur={() => setEditingTarget(null)}
+              className="h-5 w-full rounded border bg-background px-1 text-xs"
+            />
+          </form>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              if (!missing) void openStandaloneDoc(doc.id);
+            }}
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            title={
+              missing
+                ? `File gốc không còn tồn tại: ${doc.filePath}`
+                : doc.filePath
+            }
+          >
+            {missing ? (
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+            ) : doc.storageMode === "link" ? (
+              <Link2 className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+            ) : (
+              <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            )}
+            <span className={`truncate ${missing ? "line-through opacity-70" : ""}`}>
+              {doc.title}
+            </span>
+          </button>
+        )}
+
+        {missing ? (
+          <button
+            type="button"
+            onClick={() => void handleRelinkClick(doc)}
+            className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 hover:bg-amber-500/25 dark:text-amber-400"
+          >
+            Relink
+          </button>
+        ) : (
+          !isEditing && (
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                title={doc.isFavorite ? "Bỏ yêu thích" : "Đánh dấu yêu thích"}
+                onClick={() => void toggleFavoriteDoc(doc.id)}
+                className={`rounded p-0.5 ${
+                  doc.isFavorite
+                    ? "text-amber-500"
+                    : "hidden text-muted-foreground hover:text-foreground group-hover:inline-flex"
+                }`}
+              >
+                <Star
+                  className="h-3 w-3"
+                  fill={doc.isFavorite ? "currentColor" : "none"}
+                />
+              </button>
+              <button
+                type="button"
+                title="Đổi tên"
+                onClick={() =>
+                  setEditingTarget({ kind: "doc", id: doc.id, value: doc.title })
+                }
+                className="hidden rounded p-0.5 text-muted-foreground hover:text-foreground group-hover:inline-flex"
+              >
+                <Pencil className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                title="Xoá tài liệu"
+                onClick={() => setDeletingDoc(doc)}
+                className="hidden rounded p-0.5 text-muted-foreground hover:text-destructive group-hover:inline-flex"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            </div>
+          )
+        )}
+      </div>
+    );
   };
 
   const renderFolderBranch = (parentId: string | null, depth: number) => {
@@ -176,25 +394,33 @@ export function StandaloneTree() {
     return children.map((folder) => {
       const isExpanded = expandedFolders[folder.id] ?? false;
       const isSelected = standaloneFilter === "folder" && activeFolderId === folder.id;
-      const hasChildren = (foldersByParent.get(folder.id)?.length ?? 0) > 0;
-      const docCount = documents.filter((d) => d.folderId === folder.id).length;
+      const folderDocs = docsByFolder.get(folder.id) ?? [];
+      const hasChildren =
+        (foldersByParent.get(folder.id)?.length ?? 0) > 0 || folderDocs.length > 0;
+      const docCount = folderDocs.length;
       const isEditing = editingTarget?.kind === "folder" && editingTarget.id === folder.id;
 
       return (
         <div key={folder.id}>
           <div
             draggable
-            onDragStart={(e) =>
+            onDragStart={(e) => {
+              e.stopPropagation();
               e.dataTransfer.setData(
                 "application/x-northpad-md",
                 JSON.stringify({ kind: "folder", id: folder.id }),
-              )
-            }
+              );
+            }}
             onDragOver={(e) => {
               e.preventDefault();
+              e.stopPropagation();
               setDragOverFolderId(folder.id);
             }}
-            onDragLeave={() => setDragOverFolderId(null)}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                setDragOverFolderId(null);
+              }
+            }}
             onDrop={(e) => void handleDropOnFolder(e, folder.id)}
             onContextMenu={(e) => {
               e.preventDefault();
@@ -271,6 +497,12 @@ export function StandaloneTree() {
                   onChange={(e) =>
                     setEditingTarget({ ...editingTarget, value: e.target.value })
                   }
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setEditingTarget(null);
+                    }
+                  }}
                   onBlur={() => setEditingTarget(null)}
                   className="h-5 w-full rounded border bg-background px-1 text-xs"
                 />
@@ -279,7 +511,10 @@ export function StandaloneTree() {
               <button
                 type="button"
                 className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-                onClick={() => setStandaloneFilter("folder", folder.id)}
+                onClick={() => {
+                  setExpandedFolders((m) => ({ ...m, [folder.id]: !isExpanded }));
+                  setStandaloneFilter("folder", folder.id);
+                }}
               >
                 {isExpanded ? (
                   <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-500/80" />
@@ -344,6 +579,12 @@ export function StandaloneTree() {
                 autoFocus
                 value={newFolderName}
                 onChange={(e) => setNewFolderName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setCreatingFolderParent(undefined);
+                  }
+                }}
                 onBlur={() => setCreatingFolderParent(undefined)}
                 placeholder="Tên thư mục con…"
                 className="h-6 w-full rounded border bg-background px-1.5 text-xs"
@@ -351,7 +592,12 @@ export function StandaloneTree() {
             </form>
           )}
 
-          {isExpanded && renderFolderBranch(folder.id, depth + 1)}
+          {isExpanded && (
+            <>
+              {renderFolderBranch(folder.id, depth + 1)}
+              {folderDocs.map((d) => renderDocRow(d, depth + 1))}
+            </>
+          )}
         </div>
       );
     });
@@ -475,15 +721,35 @@ export function StandaloneTree() {
             })}
           </div>
 
-          {/* Cây thư mục ảo */}
-          {(folders.length > 0 || creatingFolderParent === null) && (
-            <div className="space-y-0.5 border-t pt-1.5">
+          {/* Cây thư mục & tài liệu thống nhất (khi ở "Tất cả" hoặc đang chọn thư mục) */}
+          {(standaloneFilter === "all" || standaloneFilter === "folder") ? (
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOverFolderId("root");
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                  setDragOverFolderId(null);
+                }
+              }}
+              onDrop={(e) => void handleDropOnFolder(e, null)}
+              className={`space-y-0.5 rounded border-t pt-1.5 transition-colors ${
+                dragOverFolderId === "root" ? "bg-primary/10 ring-1 ring-primary/50" : ""
+              }`}
+            >
               {creatingFolderParent === null && (
                 <form onSubmit={submitCreateFolder} className="mb-1 px-1">
                   <input
                     autoFocus
                     value={newFolderName}
                     onChange={(e) => setNewFolderName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        setCreatingFolderParent(undefined);
+                      }
+                    }}
                     onBlur={() => setCreatingFolderParent(undefined)}
                     placeholder="Tên thư mục mới…"
                     className="h-6 w-full rounded border bg-background px-1.5 text-xs"
@@ -491,171 +757,29 @@ export function StandaloneTree() {
                 </form>
               )}
               {renderFolderBranch(null, 0)}
+              {(docsByFolder.get(null) ?? []).map((doc) => renderDocRow(doc, 0))}
+              {folders.length === 0 && documents.length === 0 && creatingFolderParent !== null && (
+                <button
+                  type="button"
+                  onClick={() => void createStandaloneDoc(undefined, activeFolderId)}
+                  className="w-full rounded px-2 py-2 text-left text-[11px] italic text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  Chưa có tài liệu nào. Bấm để tạo mới hoặc kéo thả file .md vào đây…
+                </button>
+              )}
+            </div>
+          ) : (
+            /* Danh sách tài liệu theo bộ lọc nhanh (Gần đây / Yêu thích / Chưa phân loại) */
+            <div className="space-y-0.5 border-t pt-1.5">
+              {visibleDocs.length === 0 ? (
+                <p className="px-2 py-2 text-[11px] italic text-muted-foreground">
+                  Không có tài liệu nào trong mục này.
+                </p>
+              ) : (
+                visibleDocs.map((doc) => renderDocRow(doc, 0))
+              )}
             </div>
           )}
-
-          {/* Danh sách tài liệu theo bộ lọc hiện tại */}
-          <div className="space-y-0.5 border-t pt-1.5">
-            {visibleDocs.length === 0 ? (
-              <button
-                type="button"
-                onClick={() => void createStandaloneDoc(undefined, activeFolderId)}
-                className="w-full rounded px-2 py-2 text-left text-[11px] italic text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                Chưa có tài liệu nào. Bấm để tạo mới hoặc kéo thả file .md vào đây…
-              </button>
-            ) : (
-              visibleDocs.map((doc) => {
-                const isActive = doc.id === activeDocId;
-                const isEditing = editingTarget?.kind === "doc" && editingTarget.id === doc.id;
-                const missing = doc.storageMode === "link" && doc.fileExists === false;
-
-                return (
-                  <div
-                    key={doc.id}
-                    draggable
-                    onDragStart={(e) =>
-                      e.dataTransfer.setData(
-                        "application/x-northpad-md",
-                        JSON.stringify({ kind: "doc", id: doc.id }),
-                      )
-                    }
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      const items: MdContextMenuItem[] = [
-                        {
-                          label: "Mở tài liệu",
-                          disabled: missing,
-                          onClick: () => void openStandaloneDoc(doc.id),
-                        },
-                        {
-                          label: doc.isFavorite ? "Bỏ yêu thích" : "Đánh dấu yêu thích",
-                          onClick: () => void toggleFavoriteDoc(doc.id),
-                        },
-                        { type: "separator" },
-                        {
-                          label: "Đổi tên",
-                          onClick: () =>
-                            setEditingTarget({ kind: "doc", id: doc.id, value: doc.title }),
-                        },
-                        {
-                          label: "Sao chép đường dẫn",
-                          onClick: () => void navigator.clipboard.writeText(doc.filePath),
-                        },
-                      ];
-                      if (missing) {
-                        items.push({
-                          label: "Định vị lại file (Relink)",
-                          onClick: () => void handleRelinkClick(doc),
-                        });
-                      }
-                      items.push(
-                        { type: "separator" },
-                        {
-                          label: "Xoá tài liệu",
-                          danger: true,
-                          onClick: () => setDeletingDoc(doc),
-                        },
-                      );
-                      setCtxMenu({ x: e.clientX, y: e.clientY, items });
-                    }}
-                    className={`group flex items-center gap-1 rounded px-1.5 py-1 text-xs transition-colors ${
-                      isActive
-                        ? "bg-secondary font-medium text-foreground"
-                        : "text-foreground/90 hover:bg-muted"
-                    }`}
-                  >
-                    {isEditing ? (
-                      <form onSubmit={submitRename} className="flex-1">
-                        <input
-                          autoFocus
-                          value={editingTarget.value}
-                          onChange={(e) =>
-                            setEditingTarget({ ...editingTarget, value: e.target.value })
-                          }
-                          onBlur={() => setEditingTarget(null)}
-                          className="h-5 w-full rounded border bg-background px-1 text-xs"
-                        />
-                      </form>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!missing) void openStandaloneDoc(doc.id);
-                        }}
-                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-                        title={
-                          missing
-                            ? `File gốc không còn tồn tại: ${doc.filePath}`
-                            : doc.filePath
-                        }
-                      >
-                        {missing ? (
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-                        ) : doc.storageMode === "link" ? (
-                          <Link2 className="h-3.5 w-3.5 shrink-0 text-sky-500" />
-                        ) : (
-                          <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                        )}
-                        <span className={`truncate ${missing ? "line-through opacity-70" : ""}`}>
-                          {doc.title}
-                        </span>
-                      </button>
-                    )}
-
-                    {missing ? (
-                      <button
-                        type="button"
-                        onClick={() => void handleRelinkClick(doc)}
-                        className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 hover:bg-amber-500/25 dark:text-amber-400"
-                      >
-                        Relink
-                      </button>
-                    ) : (
-                      !isEditing && (
-                        <div className="flex items-center gap-0.5">
-                          <button
-                            type="button"
-                            title={doc.isFavorite ? "Bỏ yêu thích" : "Đánh dấu yêu thích"}
-                            onClick={() => void toggleFavoriteDoc(doc.id)}
-                            className={`rounded p-0.5 ${
-                              doc.isFavorite
-                                ? "text-amber-500"
-                                : "hidden text-muted-foreground hover:text-foreground group-hover:inline-flex"
-                            }`}
-                          >
-                            <Star
-                              className="h-3 w-3"
-                              fill={doc.isFavorite ? "currentColor" : "none"}
-                            />
-                          </button>
-                          <button
-                            type="button"
-                            title="Đổi tên"
-                            onClick={() =>
-                              setEditingTarget({ kind: "doc", id: doc.id, value: doc.title })
-                            }
-                            className="hidden rounded p-0.5 text-muted-foreground hover:text-foreground group-hover:inline-flex"
-                          >
-                            <Pencil className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            title="Xoá tài liệu"
-                            onClick={() => setDeletingDoc(doc)}
-                            className="hidden rounded p-0.5 text-muted-foreground hover:text-destructive group-hover:inline-flex"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
-                        </div>
-                      )
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
         </div>
       )}
       {ctxMenu && (
@@ -679,4 +803,4 @@ export function StandaloneTree() {
       )}
     </div>
   );
-}
+});

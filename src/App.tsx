@@ -173,14 +173,12 @@ export default function App() {
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background text-foreground">
       <aside
-        className={`flex shrink-0 flex-col border-r bg-card transition-[width] duration-200 ${
-          sidebarCollapsed ? "w-16 items-center px-2 py-3" : "w-56 p-3"
-        }`}
+        className={`flex shrink-0 flex-col border-r bg-card transition-[width] duration-200 ${sidebarCollapsed ? "w-16 items-center px-2 py-3" : "w-56 p-3"
+          }`}
       >
         <div
-          className={`mb-5 flex w-full items-center pt-1 ${
-            sidebarCollapsed ? "justify-center" : "justify-between px-2"
-          }`}
+          className={`mb-5 flex w-full items-center pt-1 ${sidebarCollapsed ? "justify-center" : "justify-between px-2"
+            }`}
         >
           <div className="flex items-center gap-2 overflow-hidden">
             <img
@@ -243,11 +241,10 @@ export default function App() {
         </nav>
 
         <div
-          className={`w-full border-t pt-3 ${
-            sidebarCollapsed
+          className={`w-full border-t pt-3 ${sidebarCollapsed
               ? "flex flex-col items-center gap-1"
               : "px-2 text-xs text-muted-foreground"
-          }`}
+            }`}
         >
           {sidebarCollapsed ? (
             <>
@@ -325,11 +322,10 @@ export default function App() {
                 {NAV_ITEMS.map((item) => (
                   <span
                     key={item.id}
-                    className={`h-1.5 rounded-full transition-all ${
-                      item.id === wheelHudSection
+                    className={`h-1.5 rounded-full transition-all ${item.id === wheelHudSection
                         ? "w-3.5 bg-primary"
                         : "w-1.5 bg-muted-foreground/35"
-                    }`}
+                      }`}
                   />
                 ))}
               </div>

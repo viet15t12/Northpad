@@ -1,15 +1,16 @@
 // Thanh Multi-tab cho phân hệ Markdown (dirty dot, auto-save indicator, đóng tab, click chuột giữa, menu chuột phải).
 
-import { useState } from "react";
-import { FileText, Image as ImageIcon, RefreshCw, X } from "lucide-react";
+import { memo, useState } from "react";
+import { FileText, FolderTree, Image as ImageIcon, RefreshCw, X } from "lucide-react";
 import { useMarkdownStore, type MdTabState } from "@/store/useMarkdownStore";
 import { MdContextMenu, type MdContextMenuItem } from "../components/MdContextMenu";
 
-export function MarkdownTabBar() {
+export const MarkdownTabBar = memo(function MarkdownTabBar() {
   const {
     tabs,
     documents,
     activeTabId,
+    activeDiff,
     setActiveTab,
     closeTab,
     closeOtherTabs,
@@ -19,13 +20,7 @@ export function MarkdownTabBar() {
 
   const [menu, setMenu] = useState<{ x: number; y: number; tab: MdTabState } | null>(null);
 
-  if (tabs.length === 0) {
-    return (
-      <div className="flex h-9 items-center px-3 text-xs text-muted-foreground">
-        Chưa có tab nào đang mở
-      </div>
-    );
-  }
+  const isLibraryActive = activeTabId === null && !activeDiff;
 
   const buildMenuItems = (tab: MdTabState): MdContextMenuItem[] => {
     const idx = tabs.findIndex((t) => t.id === tab.id);
@@ -68,6 +63,21 @@ export function MarkdownTabBar() {
 
   return (
     <div className="flex h-9 items-center overflow-x-auto">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={isLibraryActive}
+        onClick={() => setActiveTab(null)}
+        title="Mở Thư viện & Cây thư mục"
+        className={`flex h-full shrink-0 cursor-pointer items-center gap-1.5 border-r px-3 text-xs transition-colors ${
+          isLibraryActive
+            ? "bg-background font-semibold text-foreground"
+            : "bg-muted/30 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+        }`}
+      >
+        <FolderTree className="h-3.5 w-3.5 shrink-0 text-primary" />
+        <span>Thư viện</span>
+      </button>
       {tabs.map((tab) => {
         const active = tab.id === activeTabId;
         return (
@@ -136,4 +146,4 @@ export function MarkdownTabBar() {
       )}
     </div>
   );
-}
+});

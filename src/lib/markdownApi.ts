@@ -264,6 +264,8 @@ export const markdownApi = {
   startRepoWatchers: () => invoke<void>("md_start_repo_watchers"),
   addRepo: (rootPath: string, name?: string) =>
     invoke<MdRepo>("md_add_repo", { rootPath, name: name ?? null }),
+  createNewRepo: (parentPath: string, name: string, initGit: boolean) =>
+    invoke<MdRepo>("md_create_new_repo", { parentPath, name, initGit }),
   removeRepo: (id: string) => invoke<void>("md_remove_repo", { id }),
   setRepoShowAll: (id: string, showAllFiles: boolean) =>
     invoke<void>("md_set_repo_show_all", { id, showAllFiles }),
