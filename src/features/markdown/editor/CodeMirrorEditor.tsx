@@ -50,6 +50,11 @@ import {
 } from "./markdownActions";
 import { createSnippetExtension } from "./snippetExpansion";
 import type { TableToolbarAction } from "./TableToolbar";
+import {
+  createWikilinkCompletionSource,
+  extractWikilinkAtPos,
+  wikilinkDecorationPlugin,
+} from "./wikilinkExtension";
 
 export interface MarkdownEditorHandle {
   runAction: (action: MarkdownInlineAction) => void;
@@ -84,6 +89,7 @@ export interface CodeMirrorEditorProps {
   onOpenMathPopup?: () => void;
   onOpenTablePicker?: () => void;
   onOpenLink?: (href: string) => void;
+  onOpenWikilink?: (target: string, heading: string | null) => void;
 }
 
 function extractMarkdownLinkAtPos(
@@ -307,6 +313,14 @@ const northpadEditorTheme = EditorView.theme({
     border: "1px solid var(--border)",
     borderRadius: "6px",
   },
+  ".cm-md-wikilink": {
+    color: "var(--primary)",
+    textDecoration: "underline",
+    textDecorationStyle: "dotted",
+    textUnderlineOffset: "3px",
+    borderRadius: "3px",
+    backgroundColor: "color-mix(in srgb, var(--primary) 8%, transparent)",
+  },
 });
 
 // Decoration hiển thị trực tiếp màu chữ/nền của <span style="color:..."> và <mark style="background-color:..."> trong Editor
@@ -360,6 +374,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       onOpenMathPopup,
       onOpenTablePicker,
       onOpenLink,
+      onOpenWikilink,
     } = props;
     const hostRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
@@ -387,6 +402,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       onOpenMathPopup,
       onOpenTablePicker,
       onOpenLink,
+      onOpenWikilink,
       title: tab.title,
     });
     callbacksRef.current = {
@@ -397,6 +413,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       onOpenMathPopup,
       onOpenTablePicker,
       onOpenLink,
+      onOpenWikilink,
       title: tab.title,
     };
 
@@ -510,6 +527,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
           ),
           northpadEditorTheme,
           inlineColorPlugin,
+          wikilinkDecorationPlugin,
           createSnippetExtension({
             getSnippets: () => useMarkdownStore.getState().snippets,
             getPrefix: () => useMarkdownStore.getState().settings["snippet.prefix"] || "/",
@@ -519,6 +537,11 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
               if (cmd === "open_table_picker") callbacksRef.current.onOpenTablePicker?.();
             },
             onSnippetUsed: (id) => useMarkdownStore.getState().bumpSnippetUse(id),
+            extraCompletionSources: [
+              createWikilinkCompletionSource(() =>
+                Object.values(useMarkdownStore.getState().knowledgeNotesByKey),
+              ),
+            ],
           }),
           keymap.of([
             {
@@ -573,6 +596,12 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
               if ((event.ctrlKey || event.metaKey) && event.button === 0) {
                 const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
                 if (pos !== null) {
+                  const wiki = extractWikilinkAtPos(view.state.doc, pos);
+                  if (wiki) {
+                    event.preventDefault();
+                    callbacksRef.current.onOpenWikilink?.(wiki.target, wiki.heading);
+                    return true;
+                  }
                   const href = extractMarkdownLinkAtPos(view.state.doc, pos);
                   if (href) {
                     event.preventDefault();

@@ -34,10 +34,7 @@ export const OutlinePanel = memo(function OutlinePanel({ content, onJumpToLine }
   }, [content]);
 
   return (
-    <aside className="flex w-56 shrink-0 flex-col border-l bg-card/40 p-2">
-      <div className="mb-2 px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        Mục lục
-      </div>
+    <div className="flex h-full w-full flex-col p-2">
       {headings.length === 0 ? (
         <p className="px-1 text-[11px] italic text-muted-foreground">
           Chưa có tiêu đề H1–H6.
@@ -58,7 +55,7 @@ export const OutlinePanel = memo(function OutlinePanel({ content, onJumpToLine }
           ))}
         </ul>
       )}
-    </aside>
+    </div>
   );
 });
 

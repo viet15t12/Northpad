@@ -7,7 +7,11 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   AlertTriangle,
+  Command,
+  FileSearch,
   GitBranch,
+  Hash,
+  Link2,
   ListTree,
   PanelLeftClose,
   RefreshCw,
@@ -16,10 +20,17 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isTauriRuntime } from "@/lib/api";
-import { markdownApi, type MdRepoFsEvent } from "@/lib/markdownApi";
+import { markdownApi, type MdIndexedNote, type MdRepoFsEvent } from "@/lib/markdownApi";
 import { useAppStore } from "@/store/useAppStore";
 import { useMarkdownStore } from "@/store/useMarkdownStore";
+import {
+  CommandPaletteModal,
+  type MarkdownPaletteCommand,
+} from "./components/CommandPaletteModal";
+import { QuickSwitcherModal } from "./components/QuickSwitcherModal";
+import { WikilinkDisambigModal } from "./components/WikilinkDisambigModal";
 import { createAutosaveScheduler } from "./editor/autosave";
+import { BacklinksPanel } from "./editor/BacklinksPanel";
 import { CodeMirrorEditor, type MarkdownEditorHandle } from "./editor/CodeMirrorEditor";
 import { EditorToolbar } from "./editor/EditorToolbar";
 import { GitDiffView } from "./editor/GitDiffView";
@@ -27,12 +38,20 @@ import { ImageViewer } from "./editor/ImageViewer";
 import { MathEditorPopup } from "./editor/MathEditorPopup";
 import { OutlinePanel } from "./editor/OutlinePanel";
 import { TableToolbar } from "./editor/TableToolbar";
+import {
+  normalizeForSearch,
+  noteKeyForTab,
+  resolveWikilink,
+  sanitizeNewNoteTarget,
+  type MdBacklinkHit,
+} from "./knowledge/wikilink";
 import { MarkdownLibraryView } from "./library/MarkdownLibraryView";
 import { MarkdownPreviewPane } from "./preview/MarkdownPreviewPane";
 import { renderMarkdown } from "./preview/markdownRenderer";
 import { SnippetSettings } from "./settings/SnippetSettings";
 import { GitPanel } from "./sidebar/GitPanel";
 import { RepoSearchPanel } from "./sidebar/RepoSearchPanel";
+import { TagPane } from "./sidebar/TagPane";
 import { MarkdownTabBar } from "./tabs/MarkdownTabBar";
 
 export default function MarkdownWorkspace() {
@@ -47,6 +66,7 @@ export default function MarkdownWorkspace() {
     sidebarTab,
     sidebarOpen,
     outlineOpen,
+    rightPanelTab,
     syncScroll,
     error,
     initialized,
@@ -54,6 +74,7 @@ export default function MarkdownWorkspace() {
     setSidebarTab,
     toggleSidebar,
     toggleOutline,
+    setRightPanelTab,
     createStandaloneDoc,
     setTabViewMode,
     markTabDirty,
@@ -66,6 +87,7 @@ export default function MarkdownWorkspace() {
     closeGitDiff,
     setBrowserPreviewSession,
     stopBrowserPreview,
+    patchTabKnowledgeInRam,
     clearError,
   } = useMarkdownStore();
 
@@ -85,6 +107,13 @@ export default function MarkdownWorkspace() {
   const [editTarget, setEditTarget] = useState<{ line: number; seq: number } | null>(null);
   const [splitRatio, setSplitRatio] = useState(50);
   const [osDragging, setOsDragging] = useState(false);
+  const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [disambigState, setDisambigState] = useState<{
+    target: string;
+    heading: string | null;
+    candidates: MdIndexedNote[];
+  } | null>(null);
 
   const [mathPopup, setMathPopup] = useState<{
     open: boolean;
@@ -157,7 +186,17 @@ export default function MarkdownWorkspace() {
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
   const activeBrowserSession = activeTab ? browserPreviewByTab[activeTab.id] ?? null : null;
-  const activeSidePanel: "git" | "search" = sidebarTab === "search" ? "search" : "git";
+  const activeSidePanel: "git" | "search" | "tags" =
+    sidebarTab === "search" ? "search" : sidebarTab === "tags" ? "tags" : "git";
+
+  // Cập nhật tức thì Knowledge Index trong RAM khi đang gõ (debounce 250 ms) để Backlinks & Outgoing Links đổi ngay
+  useEffect(() => {
+    if (!activeTab || activeTab.isImage || !activeTab.loaded) return;
+    const timer = setTimeout(() => {
+      patchTabKnowledgeInRam(activeTab.id, activeTab.content);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [activeTab?.id, activeTab?.content, activeTab?.isImage, activeTab?.loaded, patchTabKnowledgeInRam]);
 
   const toggleBrowserPreview = async () => {
     if (!activeTab || activeTab.isImage || !isTauriRuntime()) return;
@@ -168,6 +207,7 @@ export default function MarkdownWorkspace() {
     try {
       const initial = await renderMarkdown(activeTab.content, {
         isDark: resolvedTheme === "dark",
+        browserPreviewMode: true,
       });
       const session = await markdownApi.browserPreviewStart({
         tabId: activeTab.id,
@@ -182,6 +222,7 @@ export default function MarkdownWorkspace() {
       // Push lại bản HTML có đường dẫn ảnh tương đối đã gắn token server
       const withAssets = await renderMarkdown(activeTab.content, {
         isDark: resolvedTheme === "dark",
+        browserPreviewMode: true,
         resolveAssetUrl: (rel) =>
           `/assets/${activeTab.id}/${encodeURI(rel.replace(/^\.\//, ""))}?token=${session.token}`,
       });
@@ -203,6 +244,7 @@ export default function MarkdownWorkspace() {
     const timer = setTimeout(() => {
       void renderMarkdown(activeTab.content, {
         isDark: resolvedTheme === "dark",
+        browserPreviewMode: true,
         resolveAssetUrl: (rel) =>
           `/assets/${activeTab.id}/${encodeURI(rel.replace(/^\.\//, ""))}?token=${activeBrowserSession.token}`,
       }).then((res) => {
@@ -255,11 +297,25 @@ export default function MarkdownWorkspace() {
     setCursorPos({ line: cur?.cursorLine ?? 1, col: cur?.cursorCol ?? 1 });
   }, [activeTabId]);
 
-  // Phím tắt toàn cục trong không gian Markdown: Ctrl+N, Ctrl+W, Ctrl+Tab, Ctrl+\, Ctrl+Shift+V/F/G/B, Alt+T
+  // Phím tắt toàn cục trong không gian Markdown (chỉ chạy khi MarkdownWorkspace đang active):
+  // Ctrl+O (Quick Switcher), Ctrl+P (Command Palette), Ctrl+N, Ctrl+W, Ctrl+Tab, Ctrl+\, Ctrl+Shift+V/F/G/B, Alt+T
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+      const keyLower = e.key.toLowerCase();
+      if (mod && !e.shiftKey && !e.altKey && keyLower === "o") {
+        e.preventDefault();
+        setCommandPaletteOpen(false);
+        setQuickSwitcherOpen((v) => !v);
+        return;
+      }
+      if (mod && !e.altKey && keyLower === "p") {
+        e.preventDefault();
+        setQuickSwitcherOpen(false);
+        setCommandPaletteOpen((v) => !v);
+        return;
+      }
+      if (mod && !e.shiftKey && !e.altKey && keyLower === "n") {
         e.preventDefault();
         void createStandaloneDoc();
         return;
@@ -424,6 +480,245 @@ export default function MarkdownWorkspace() {
     }
   };
 
+  const openIndexedNote = (note: MdIndexedNote, heading?: string | null) => {
+    const store = useMarkdownStore.getState();
+    let jumpLine: number | null = null;
+    if (heading) {
+      const needle = normalizeForSearch(heading.trim());
+      const found = note.headings.find((h) => normalizeForSearch(h.text) === needle);
+      if (found) jumpLine = found.lineNumber;
+    }
+    if (note.sourceKind === "standalone" && note.docId) {
+      void store.openStandaloneDoc(note.docId, jumpLine);
+    } else if (note.sourceKind === "repo" && note.repoId && note.relPath) {
+      void store.openRepoFile(note.repoId, note.relPath, jumpLine);
+    }
+  };
+
+  const createNoteFromName = async (rawTarget: string) => {
+    const store = useMarkdownStore.getState();
+    if (activeTab?.sourceKind === "repo" && activeTab.repoId) {
+      const cleaned = sanitizeNewNoteTarget(rawTarget, true);
+      if (!cleaned) return;
+      const curRel = activeTab.relPath ?? "";
+      const baseDir = curRel.includes("/") ? curRel.slice(0, curRel.lastIndexOf("/")) : "";
+      const relPath =
+        cleaned.relFileName.includes("/") || !baseDir
+          ? cleaned.relFileName
+          : `${baseDir}/${cleaned.relFileName}`;
+      await store.createRepoFile(activeTab.repoId, relPath);
+      return;
+    }
+    const cleaned = sanitizeNewNoteTarget(rawTarget, false);
+    if (!cleaned) return;
+    const activeDoc =
+      activeTab?.sourceKind === "standalone" && activeTab.docId
+        ? store.documents.find((d) => d.id === activeTab.docId)
+        : null;
+    await store.createStandaloneDoc(cleaned.title, activeDoc?.folderId ?? null);
+  };
+
+  const handleOpenWikilink = (target: string, heading: string | null) => {
+    const store = useMarkdownStore.getState();
+    const curKey = activeTab ? noteKeyForTab(activeTab) : null;
+    const sourceNote = curKey ? store.knowledgeNotesByKey[curKey] ?? null : null;
+    const res = resolveWikilink(
+      target,
+      sourceNote,
+      store.knowledgeNotesByKey,
+      store.knowledgeKeysByNeedle,
+    );
+
+    if (res.status === "resolved") {
+      openIndexedNote(res.note, heading);
+      return;
+    }
+    if (res.status === "ambiguous") {
+      setDisambigState({ target, heading, candidates: res.candidates });
+      return;
+    }
+
+    if (window.confirm(`Chưa có ghi chú "${target}". Tạo ghi chú mới với tên này?`)) {
+      void createNoteFromName(target);
+    }
+  };
+
+  const handleOpenBacklink = (hit: MdBacklinkHit) => {
+    const store = useMarkdownStore.getState();
+    if (hit.sourceKind === "standalone" && hit.docId) {
+      void store.openStandaloneDoc(hit.docId, hit.lineNumber);
+    } else if (hit.sourceKind === "repo" && hit.repoId && hit.relPath) {
+      void store.openRepoFile(hit.repoId, hit.relPath, hit.lineNumber);
+    }
+  };
+
+  const paletteCommands = useMemo<MarkdownPaletteCommand[]>(() => {
+    const store = useMarkdownStore.getState();
+    const list: MarkdownPaletteCommand[] = [
+      {
+        id: "quick-switcher",
+        category: "Điều hướng",
+        label: "Mở nhanh ghi chú (Quick Switcher)",
+        shortcut: "Ctrl+O",
+        run: () => setQuickSwitcherOpen(true),
+      },
+      {
+        id: "new-doc",
+        category: "Tài liệu",
+        label: "Tạo tài liệu Markdown mới",
+        shortcut: "Ctrl+N",
+        run: () => void createStandaloneDoc(),
+      },
+      {
+        id: "toggle-git",
+        category: "Sidebar",
+        label: "Mở / Đóng bảng Source Control (Git)",
+        shortcut: "Ctrl+Shift+G",
+        run: () => {
+          if (sidebarOpen && activeSidePanel === "git") toggleSidebar();
+          else setSidebarTab("git");
+        },
+      },
+      {
+        id: "toggle-search",
+        category: "Sidebar",
+        label: "Tìm kiếm toàn văn (Vault & Repo)",
+        shortcut: "Ctrl+Shift+F",
+        run: () => {
+          if (sidebarOpen && activeSidePanel === "search") toggleSidebar();
+          else setSidebarTab("search");
+        },
+      },
+      {
+        id: "toggle-tags",
+        category: "Sidebar",
+        label: "Mở / Đóng bảng Thẻ (#tag)",
+        run: () => {
+          if (sidebarOpen && activeSidePanel === "tags") toggleSidebar();
+          else setSidebarTab("tags");
+        },
+      },
+      {
+        id: "open-snippets",
+        category: "Cài đặt",
+        label: "Cài đặt viết tắt (Text Expansion / Snippets)",
+        run: () => store.setSnippetModalOpen(true),
+      },
+      {
+        id: "rescan-index",
+        category: "Tri thức",
+        label: "Quét lại chỉ mục Wikilinks & #tag",
+        run: () => void store.refreshKnowledgeIndex({ full: true }),
+      },
+    ];
+
+    if (activeTab && !activeTab.isImage) {
+      list.push(
+        {
+          id: "save-tab",
+          category: "Tài liệu",
+          label: "Lưu tài liệu hiện tại",
+          shortcut: "Ctrl+S",
+          run: () => {
+            editorRef.current?.flushContent();
+            void saveTab(activeTab.id);
+          },
+        },
+        {
+          id: "view-split",
+          category: "Hiển thị",
+          label: "Chế độ Song song (Soạn thảo + Xem trước)",
+          shortcut: "Ctrl+\\",
+          run: () => setTabViewMode(activeTab.id, "split"),
+        },
+        {
+          id: "view-editor",
+          category: "Hiển thị",
+          label: "Chế độ Chỉ soạn thảo",
+          run: () => setTabViewMode(activeTab.id, "editor"),
+        },
+        {
+          id: "view-preview",
+          category: "Hiển thị",
+          label: "Chế độ Chỉ xem trước",
+          shortcut: "Ctrl+Shift+V",
+          run: () => setTabViewMode(activeTab.id, "preview"),
+        },
+        {
+          id: "toggle-outline",
+          category: "Panel phải",
+          label: "Mở Mục lục tài liệu (Outline)",
+          run: () => {
+            if (outlineOpen && rightPanelTab === "outline") toggleOutline();
+            else setRightPanelTab("outline");
+          },
+        },
+        {
+          id: "toggle-links",
+          category: "Panel phải",
+          label: "Mở Backlinks & Outgoing Links",
+          run: () => {
+            if (outlineOpen && rightPanelTab === "links") toggleOutline();
+            else setRightPanelTab("links");
+          },
+        },
+        {
+          id: "find-in-file",
+          category: "Soạn thảo",
+          label: "Tìm & Thay thế trong file",
+          shortcut: "Ctrl+F",
+          run: () => {
+            if (activeTab.viewMode === "preview") {
+              setTabViewMode(activeTab.id, "split");
+              setTimeout(() => editorRef.current?.openSearch(), 50);
+            } else {
+              editorRef.current?.openSearch();
+            }
+          },
+        },
+        {
+          id: "insert-math",
+          category: "Soạn thảo",
+          label: "Mở trình soạn công thức (MathType)",
+          shortcut: "Ctrl+M",
+          run: () => openMathPopupAtCursor(),
+        },
+        {
+          id: "insert-table",
+          category: "Soạn thảo",
+          label: "Chèn bảng Markdown",
+          shortcut: "Alt+T",
+          run: () => setTablePickerOpen(true),
+        },
+        {
+          id: "browser-preview",
+          category: "Hiển thị",
+          label: activeBrowserSession
+            ? "Dừng Xem trước trên trình duyệt ngoài"
+            : "Mở Xem trước trên trình duyệt ngoài",
+          shortcut: "Ctrl+Shift+B",
+          run: () => void toggleBrowserPreview(),
+        },
+      );
+    }
+
+    return list;
+  }, [
+    activeTab,
+    activeBrowserSession,
+    sidebarOpen,
+    activeSidePanel,
+    outlineOpen,
+    rightPanelTab,
+    createStandaloneDoc,
+    setSidebarTab,
+    toggleSidebar,
+    toggleOutline,
+    setRightPanelTab,
+    saveTab,
+    setTabViewMode,
+  ]);
+
   return (
     <div className="relative -m-6 flex h-[calc(100%+3rem)] w-[calc(100%+3rem)] overflow-hidden bg-background text-foreground">
       {osDragging && (
@@ -459,6 +754,16 @@ export default function MarkdownWorkspace() {
                 <Search className="h-3.5 w-3.5" />
                 Tìm
               </Button>
+              <Button
+                variant={activeSidePanel === "tags" ? "secondary" : "ghost"}
+                size="sm"
+                className="h-7 gap-1.5 px-2 text-xs"
+                onClick={() => setSidebarTab("tags")}
+                title="Danh sách thẻ (#tag)"
+              >
+                <Hash className="h-3.5 w-3.5" />
+                Thẻ
+              </Button>
             </div>
             <Button
               variant="ghost"
@@ -472,7 +777,13 @@ export default function MarkdownWorkspace() {
           </div>
 
           <div className="flex-1 overflow-y-auto">
-            {activeSidePanel === "git" ? <GitPanel /> : <RepoSearchPanel />}
+            {activeSidePanel === "git" ? (
+              <GitPanel />
+            ) : activeSidePanel === "search" ? (
+              <RepoSearchPanel />
+            ) : (
+              <TagPane />
+            )}
           </div>
         </aside>
       )}
@@ -485,9 +796,27 @@ export default function MarkdownWorkspace() {
           </div>
           <div className="flex shrink-0 items-center border-l">
             <Button
-              variant={sidebarOpen && activeSidePanel === "git" ? "secondary" : "ghost"}
+              variant="ghost"
               size="icon"
               className="h-9 w-9 rounded-none"
+              onClick={() => setQuickSwitcherOpen(true)}
+              title="Mở nhanh ghi chú (Ctrl+O)"
+            >
+              <FileSearch className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-9 w-9 rounded-none border-l"
+              onClick={() => setCommandPaletteOpen(true)}
+              title="Bảng lệnh (Ctrl+P)"
+            >
+              <Command className="h-4 w-4" />
+            </Button>
+            <Button
+              variant={sidebarOpen && activeSidePanel === "git" ? "secondary" : "ghost"}
+              size="icon"
+              className="h-9 w-9 rounded-none border-l"
               onClick={() => {
                 if (sidebarOpen && activeSidePanel === "git") toggleSidebar();
                 else setSidebarTab("git");
@@ -508,16 +837,45 @@ export default function MarkdownWorkspace() {
             >
               <Search className="h-4 w-4" />
             </Button>
+            <Button
+              variant={sidebarOpen && activeSidePanel === "tags" ? "secondary" : "ghost"}
+              size="icon"
+              className="h-9 w-9 rounded-none border-l"
+              onClick={() => {
+                if (sidebarOpen && activeSidePanel === "tags") toggleSidebar();
+                else setSidebarTab("tags");
+              }}
+              title="Danh sách thẻ (#tag)"
+            >
+              <Hash className="h-4 w-4" />
+            </Button>
             {activeTab && !activeTab.isImage && (
-              <Button
-                variant={outlineOpen ? "secondary" : "ghost"}
-                size="icon"
-                className="h-9 w-9 rounded-none border-l"
-                onClick={toggleOutline}
-                title="Mục lục tài liệu (Outline)"
-              >
-                <ListTree className="h-4 w-4" />
-              </Button>
+              <>
+                <Button
+                  variant={outlineOpen && rightPanelTab === "outline" ? "secondary" : "ghost"}
+                  size="icon"
+                  className="h-9 w-9 rounded-none border-l"
+                  onClick={() => {
+                    if (outlineOpen && rightPanelTab === "outline") toggleOutline();
+                    else setRightPanelTab("outline");
+                  }}
+                  title="Mục lục tài liệu (Outline)"
+                >
+                  <ListTree className="h-4 w-4" />
+                </Button>
+                <Button
+                  variant={outlineOpen && rightPanelTab === "links" ? "secondary" : "ghost"}
+                  size="icon"
+                  className="h-9 w-9 rounded-none border-l"
+                  onClick={() => {
+                    if (outlineOpen && rightPanelTab === "links") toggleOutline();
+                    else setRightPanelTab("links");
+                  }}
+                  title="Liên kết ngược & Liên kết đi (Backlinks)"
+                >
+                  <Link2 className="h-4 w-4" />
+                </Button>
+              </>
             )}
           </div>
         </div>
@@ -643,6 +1001,7 @@ export default function MarkdownWorkspace() {
                         onOpenMathPopup={openMathPopupAtCursor}
                         onOpenTablePicker={() => setTablePickerOpen(true)}
                         onOpenLink={handleOpenMarkdownLink}
+                        onOpenWikilink={handleOpenWikilink}
                       />
                     </div>
                   )}
@@ -665,6 +1024,7 @@ export default function MarkdownWorkspace() {
                           editorRef.current?.toggleTaskAtLine(line, checked)
                         }
                         onOpenLink={handleOpenMarkdownLink}
+                        onOpenWikilink={handleOpenWikilink}
                       />
                     </div>
                   )}
@@ -672,10 +1032,42 @@ export default function MarkdownWorkspace() {
               )}
 
               {outlineOpen && !activeTab.isImage && (
-                <OutlinePanel
-                  content={activeTab.content}
-                  onJumpToLine={(line) => editorRef.current?.jumpToLine(line)}
-                />
+                <aside className="flex w-64 shrink-0 flex-col border-l bg-card/40">
+                  <div className="flex items-center gap-1 border-b px-2 py-1.5">
+                    <Button
+                      variant={rightPanelTab === "outline" ? "secondary" : "ghost"}
+                      size="sm"
+                      className="h-7 flex-1 gap-1 px-2 text-xs"
+                      onClick={() => setRightPanelTab("outline")}
+                    >
+                      <ListTree className="h-3.5 w-3.5" />
+                      Mục lục
+                    </Button>
+                    <Button
+                      variant={rightPanelTab === "links" ? "secondary" : "ghost"}
+                      size="sm"
+                      className="h-7 flex-1 gap-1 px-2 text-xs"
+                      onClick={() => setRightPanelTab("links")}
+                    >
+                      <Link2 className="h-3.5 w-3.5" />
+                      Liên kết
+                    </Button>
+                  </div>
+                  <div className="min-h-0 flex-1 overflow-hidden">
+                    {rightPanelTab === "outline" ? (
+                      <OutlinePanel
+                        content={activeTab.content}
+                        onJumpToLine={(line) => editorRef.current?.jumpToLine(line)}
+                      />
+                    ) : (
+                      <BacklinksPanel
+                        tab={activeTab}
+                        onOpenBacklink={handleOpenBacklink}
+                        onOpenWikilink={handleOpenWikilink}
+                      />
+                    )}
+                  </div>
+                </aside>
               )}
             </div>
           </>
@@ -771,6 +1163,33 @@ export default function MarkdownWorkspace() {
 
       {/* Hộp thoại Cài đặt viết tắt (mục 3.8) */}
       <SnippetSettings />
+
+      {/* Quick Switcher (Ctrl+O) */}
+      <QuickSwitcherModal
+        open={quickSwitcherOpen}
+        onClose={() => setQuickSwitcherOpen(false)}
+        onSelectNote={(note) => openIndexedNote(note)}
+        onCreateNote={(name) => void createNoteFromName(name)}
+      />
+
+      {/* Command Palette (Ctrl+P) */}
+      <CommandPaletteModal
+        open={commandPaletteOpen}
+        commands={paletteCommands}
+        onClose={() => setCommandPaletteOpen(false)}
+      />
+
+      {/* Chọn tài liệu khi wikilink trùng tên ngang khoảng cách */}
+      <WikilinkDisambigModal
+        target={disambigState?.target ?? ""}
+        candidates={disambigState?.candidates ?? []}
+        onSelect={(note) => {
+          const heading = disambigState?.heading ?? null;
+          setDisambigState(null);
+          openIndexedNote(note, heading);
+        }}
+        onClose={() => setDisambigState(null)}
+      />
     </div>
   );
 }

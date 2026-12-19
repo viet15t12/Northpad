@@ -266,3 +266,29 @@
     page-break-inside: avoid;
   }
 }
+
+.md-preview-body .md-wikilink {
+  color: var(--primary);
+  text-decoration: underline;
+  text-decoration-style: solid;
+  text-underline-offset: 3px;
+  border-radius: 3px;
+  padding: 0 2px;
+  background-color: color-mix(in srgb, var(--primary) 8%, transparent);
+  cursor: pointer;
+}
+
+.md-preview-body .md-wikilink:hover {
+  background-color: color-mix(in srgb, var(--primary) 16%, transparent);
+}
+
+.md-preview-body .md-wikilink-unresolved {
+  opacity: 0.72;
+  text-decoration-style: dashed;
+  background-color: color-mix(in srgb, var(--muted-foreground) 10%, transparent);
+}
+
+.md-preview-body .md-wikilink-readonly {
+  cursor: default;
+  text-decoration-style: dotted;
+}

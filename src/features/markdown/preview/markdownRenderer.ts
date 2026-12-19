@@ -18,6 +18,10 @@ import { visit } from "unist-util-visit";
 export interface RenderMarkdownOptions {
   resolveAssetUrl?: (relPath: string) => string;
   isDark?: boolean;
+  /** Kiểm tra target wikilink có tồn tại trong index không để phân biệt link hợp lệ / chưa có file. */
+  isWikilinkResolved?: (target: string) => boolean;
+  /** Khi render cho Browser Live Preview: wikilink hiển thị chỉ đọc, không bấm chuyển tab. */
+  browserPreviewMode?: boolean;
 }
 
 export interface RenderedMarkdown {
@@ -228,7 +232,7 @@ const SANITIZE_SCHEMA = {
     mark: ["className", "style", "dataSourceLine"],
     code: ["className", "dataSourceLine"],
     input: ["type", "checked", "disabled", "dataTaskLine"],
-    a: ["href", "title", "id", "className"],
+    a: ["href", "title", "id", "className", "dataWikilinkTarget", "dataWikilinkHeading"],
     svg: ["xmlns", "width", "height", "viewBox", "preserveAspectRatio"],
     path: ["d"],
     line: ["x1", "y1", "x2", "y2", "stroke", "strokeWidth"],
@@ -392,6 +396,135 @@ function rehypeRewriteRelativeImages() {
   };
 }
 
+/** Plugin rehype: chuyển wikilink `[[target#heading|alias]]` (và `\|` trong bảng GFM) thành thẻ link hoặc span chỉ đọc. */
+function rehypeWikilinks() {
+  return (tree: unknown, file: { data?: Record<string, unknown> }) => {
+    const isWikilinkResolved = file?.data?.isWikilinkResolved as
+      | ((target: string) => boolean)
+      | undefined;
+    const browserPreviewMode = Boolean(file?.data?.browserPreviewMode);
+
+    const walk = (node: unknown, skip: boolean) => {
+      if (!node || typeof node !== "object") return;
+      const n = node as {
+        type?: string;
+        tagName?: string;
+        value?: string;
+        children?: unknown[];
+      };
+      const nextSkip =
+        skip ||
+        n.tagName === "code" ||
+        n.tagName === "pre" ||
+        n.tagName === "math" ||
+        n.tagName === "a";
+
+      if (!Array.isArray(n.children)) return;
+
+      if (nextSkip) {
+        for (const child of n.children) walk(child, true);
+        return;
+      }
+
+      const nextChildren: unknown[] = [];
+      let changed = false;
+
+      for (const child of n.children) {
+        const c = child as { type?: string; value?: string };
+        if (c.type === "text" && typeof c.value === "string" && c.value.includes("[[")) {
+          const text = c.value;
+          const parts: unknown[] = [];
+          let lastIdx = 0;
+          let i = 0;
+
+          while (i + 1 < text.length) {
+            if (text[i] === "[" && text[i + 1] === "[") {
+              const prev = i > 0 ? text[i - 1] : null;
+              const closeIdx = text.indexOf("]]", i + 2);
+              if (closeIdx === -1) break;
+
+              const inner = text.slice(i + 2, closeIdx);
+              if (prev !== "!" && prev !== "\\" && inner.length > 0 && !inner.includes("[")) {
+                const pipeIdx = inner.indexOf("|");
+                let leftPart = inner;
+                let alias: string | null = null;
+                if (pipeIdx !== -1) {
+                  const escaped = pipeIdx > 0 && inner[pipeIdx - 1] === "\\";
+                  leftPart = escaped ? inner.slice(0, pipeIdx - 1) : inner.slice(0, pipeIdx);
+                  const rawAlias = inner.slice(pipeIdx + 1).trim();
+                  alias = rawAlias.length > 0 ? rawAlias : null;
+                }
+                const hashIdx = leftPart.indexOf("#");
+                const target = (hashIdx !== -1 ? leftPart.slice(0, hashIdx) : leftPart).trim();
+                const heading =
+                  hashIdx !== -1 ? leftPart.slice(hashIdx + 1).trim() || null : null;
+
+                if (target.length > 0) {
+                  if (i > lastIdx) {
+                    parts.push({ type: "text", value: text.slice(lastIdx, i) });
+                  }
+                  const display = alias ?? (heading ? `${target} › ${heading}` : target);
+                  const resolved = isWikilinkResolved ? isWikilinkResolved(target) : true;
+                  const classNames = ["md-wikilink"];
+                  if (!resolved) classNames.push("md-wikilink-unresolved");
+                  if (browserPreviewMode) {
+                    classNames.push("md-wikilink-readonly");
+                    parts.push({
+                      type: "element",
+                      tagName: "span",
+                      properties: { className: classNames },
+                      children: [{ type: "text", value: display }],
+                    });
+                  } else {
+                    parts.push({
+                      type: "element",
+                      tagName: "a",
+                      properties: {
+                        href: "#wikilink",
+                        className: classNames,
+                        title: resolved
+                          ? `Mở ${target}${heading ? `#${heading}` : ""}`
+                          : `Chưa tồn tại: ${target} (bấm để tạo mới)`,
+                        dataWikilinkTarget: target,
+                        ...(heading ? { dataWikilinkHeading: heading } : {}),
+                      },
+                      children: [{ type: "text", value: display }],
+                    });
+                  }
+                  changed = true;
+                  lastIdx = closeIdx + 2;
+                  i = closeIdx + 2;
+                  continue;
+                }
+              }
+              i = closeIdx + 2;
+              continue;
+            }
+            i++;
+          }
+
+          if (parts.length > 0) {
+            if (lastIdx < text.length) {
+              parts.push({ type: "text", value: text.slice(lastIdx) });
+            }
+            nextChildren.push(...parts);
+            continue;
+          }
+        }
+
+        walk(child, false);
+        nextChildren.push(child);
+      }
+
+      if (changed) {
+        n.children = nextChildren;
+      }
+    };
+
+    walk(tree, false);
+  };
+}
+
 const baseProcessor = unified()
   .use(remarkParse)
   .use(remarkFrontmatter, ["yaml"])
@@ -402,6 +535,7 @@ const baseProcessor = unified()
   .use(rehypeSourceLinesAndAnchors)
   .use(rehypeGithubCallouts)
   .use(rehypeEmojiShortcodes)
+  .use(rehypeWikilinks)
   .use(rehypeKatex, { strict: false, throwOnError: false })
   .use(rehypeHighlight, { detect: false, ignoreMissing: true })
   .use(rehypeSanitize, SANITIZE_SCHEMA)
@@ -473,7 +607,11 @@ export async function renderMarkdown(
   let html = String(
     await baseProcessor.process({
       value: source,
-      data: options.resolveAssetUrl ? { resolveAssetUrl: options.resolveAssetUrl } : {},
+      data: {
+        ...(options.resolveAssetUrl ? { resolveAssetUrl: options.resolveAssetUrl } : {}),
+        ...(options.isWikilinkResolved ? { isWikilinkResolved: options.isWikilinkResolved } : {}),
+        browserPreviewMode: Boolean(options.browserPreviewMode),
+      },
     }),
   );
 

@@ -10,6 +10,7 @@ import {
   type Completion,
   type CompletionContext,
   type CompletionResult,
+  type CompletionSource,
 } from "@codemirror/autocomplete";
 import { EditorSelection, type Extension } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
@@ -68,6 +69,7 @@ export interface SnippetExtensionOptions {
   getFilename: () => string;
   onCommandSnippet: (commandName: string) => void;
   onSnippetUsed: (id: string) => void;
+  extraCompletionSources?: CompletionSource[];
 }
 
 function escapeRegExp(s: string): string {
@@ -170,7 +172,7 @@ export function createSnippetExtension(opts: SnippetExtensionOptions): Extension
 
   return [
     autocompletion({
-      override: [completionSource],
+      override: [completionSource, ...(opts.extraCompletionSources ?? [])],
       activateOnTyping: true,
     }),
     keymap.of([

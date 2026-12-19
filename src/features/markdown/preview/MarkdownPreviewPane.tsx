@@ -5,7 +5,8 @@ import { memo, useEffect, useRef, useState } from "react";
 import { isTauriRuntime } from "@/lib/api";
 import { buildMdAssetUrl } from "@/lib/markdownApi";
 import { useAppStore } from "@/store/useAppStore";
-import type { MdTabState } from "@/store/useMarkdownStore";
+import { useMarkdownStore, type MdTabState } from "@/store/useMarkdownStore";
+import { normalizeWikilinkNeedle } from "../knowledge/wikilink";
 import { renderMarkdown } from "./markdownRenderer";
 import { interpolateScrollTop, type SourceLineAnchor } from "./scrollSync";
 import "./markdownPreview.css";
@@ -16,6 +17,7 @@ export interface MarkdownPreviewPaneProps {
   editTarget?: { line: number; seq: number } | null;
   onToggleTaskLine?: (lineNumber: number, checked: boolean) => void;
   onOpenLink?: (href: string) => void;
+  onOpenWikilink?: (target: string, heading: string | null) => void;
 }
 
 export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
@@ -24,6 +26,7 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
   editTarget,
   onToggleTaskLine,
   onOpenLink,
+  onOpenWikilink,
 }: MarkdownPreviewPaneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -33,6 +36,8 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
   const [html, setHtml] = useState("");
   const [frontmatter, setFrontmatter] = useState<Record<string, string> | null>(null);
   const appTheme = useAppStore((s) => s.theme);
+  const knowledgeKeysByNeedle = useMarkdownStore((s) => s.knowledgeKeysByNeedle);
+  const knowledgeNotesByKey = useMarkdownStore((s) => s.knowledgeNotesByKey);
   const isDark =
     appTheme === "dark" ||
     (appTheme === "system" &&
@@ -47,8 +52,24 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
       scopeId && isTauriRuntime()
         ? (relPath: string) => buildMdAssetUrl(scopeId, relPath)
         : undefined;
+    const isWikilinkResolved = (target: string) => {
+      const needle = normalizeWikilinkNeedle(target);
+      if (!needle) return false;
+      if (needle.includes("/")) {
+        return Object.values(knowledgeNotesByKey).some((n) => {
+          if (!n.relPath) return false;
+          const rel = normalizeWikilinkNeedle(n.relPath);
+          return rel === needle || rel.endsWith(`/${needle}`);
+        });
+      }
+      return Boolean(knowledgeKeysByNeedle[needle]?.length);
+    };
     const timer = setTimeout(() => {
-      void renderMarkdown(tab.content, { resolveAssetUrl, isDark }).then((res) => {
+      void renderMarkdown(tab.content, {
+        resolveAssetUrl,
+        isDark,
+        isWikilinkResolved,
+      }).then((res) => {
         if (cancelled) return;
         setHtml(res.html);
         setFrontmatter(res.frontmatter);
@@ -58,7 +79,15 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [tab.content, tab.sourceKind, tab.docId, tab.repoId, isDark]);
+  }, [
+    tab.content,
+    tab.sourceKind,
+    tab.docId,
+    tab.repoId,
+    isDark,
+    knowledgeKeysByNeedle,
+    knowledgeNotesByKey,
+  ]);
 
   // Xây bảng ánh xạ `data-source-line` -> offsetTop chỉ khi HTML thay đổi
   useEffect(() => {
@@ -118,6 +147,13 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
     const target = e.target as HTMLElement | null;
     const anchor = target?.closest("a");
     if (!anchor) return;
+    const wikiTarget = anchor.dataset.wikilinkTarget;
+    if (wikiTarget) {
+      e.preventDefault();
+      e.stopPropagation();
+      onOpenWikilink?.(wikiTarget, anchor.dataset.wikilinkHeading ?? null);
+      return;
+    }
     const rawHref = anchor.getAttribute("href")?.trim();
     if (!rawHref) return;
     e.preventDefault();
