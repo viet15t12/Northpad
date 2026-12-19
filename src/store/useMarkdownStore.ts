@@ -18,6 +18,7 @@ import {
   type MdViewMode,
 } from "@/lib/markdownApi";
 import { parseMarkdownKnowledge } from "@/features/markdown/knowledge/parser";
+import { clearTabFoldedLines } from "@/features/markdown/editor/markdownFold";
 import {
   buildRenameLinkPlan,
   hasInvalidWikilinkTitleChars,
@@ -1577,6 +1578,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
       );
       if (!ok) return;
     }
+    clearTabFoldedLines(tabId);
     const nextTabs = state.tabs.filter((t) => t.id !== tabId);
     if (state.browserPreviewByTab[tabId]) {
       void get().stopBrowserPreview(tabId);

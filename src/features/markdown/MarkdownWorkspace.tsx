@@ -312,6 +312,14 @@ export default function MarkdownWorkspace() {
     return () => scheduler.cancel();
   }, [activeTab?.id, activeTab?.hasConflict]);
 
+  // Dọn dẹp timer Hover Preview khi unmount MarkdownWorkspace
+  useEffect(() => {
+    return () => {
+      if (hoverShowTimerRef.current) clearTimeout(hoverShowTimerRef.current);
+      if (hoverHideTimerRef.current) clearTimeout(hoverHideTimerRef.current);
+    };
+  }, []);
+
   // Reset trạng thái con trỏ khi chuyển tab
   useEffect(() => {
     setCursorInTable(false);

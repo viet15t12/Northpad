@@ -17,7 +17,7 @@ import {
   search,
   searchKeymap,
 } from "@codemirror/search";
-import { EditorState, Compartment, RangeSetBuilder } from "@codemirror/state";
+import { Annotation, EditorState, Compartment, RangeSetBuilder } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -149,6 +149,7 @@ function extractMarkdownLinkAtPos(
 
 const highlightCompartment = new Compartment();
 const fontSizeCompartment = new Compartment();
+const externalSyncAnnotation = Annotation.define<boolean>();
 
 function buildFontSizeTheme(px: number) {
   return EditorView.theme({
@@ -537,6 +538,8 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
         view.dispatch({
           changes: { from: safeFrom, to: safeTo, insert },
         });
+        // Đồng bộ ngay lập tức về store để các thao tác gõ/xoá liên tiếp trên PropertiesBar không bị lệch offset (from, to)
+        flushPendingContent();
         return true;
       },
       foldAll: () => {
@@ -720,22 +723,27 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
           }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
-              if (!isDirtyRef.current) {
-                isDirtyRef.current = true;
-                callbacksRef.current.onDirtyChange?.();
+              const isExternalSync =
+                update.transactions.length > 0 &&
+                update.transactions.every((tr) => tr.annotation(externalSyncAnnotation));
+              if (!isExternalSync) {
+                if (!isDirtyRef.current) {
+                  isDirtyRef.current = true;
+                  callbacksRef.current.onDirtyChange?.();
+                }
+                if (contentTimerRef.current) {
+                  clearTimeout(contentTimerRef.current);
+                }
+                const view = update.view;
+                contentTimerRef.current = setTimeout(() => {
+                  contentTimerRef.current = null;
+                  const docStr = view.state.doc.toString();
+                  lastSyncedContentRef.current = docStr;
+                  const head = view.state.selection.main.head;
+                  const editLine = view.state.doc.lineAt(head).number;
+                  callbacksRef.current.onContentChange(docStr, editLine);
+                }, 140);
               }
-              if (contentTimerRef.current) {
-                clearTimeout(contentTimerRef.current);
-              }
-              const view = update.view;
-              contentTimerRef.current = setTimeout(() => {
-                contentTimerRef.current = null;
-                const docStr = view.state.doc.toString();
-                lastSyncedContentRef.current = docStr;
-                const head = view.state.selection.main.head;
-                const editLine = view.state.doc.lineAt(head).number;
-                callbacksRef.current.onContentChange(docStr, editLine);
-              }, 140);
             }
             if (update.selectionSet || update.docChanged) {
               if (cursorTimerRef.current) {
@@ -821,6 +829,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       if (currentDoc !== tab.content) {
         view.dispatch({
           changes: { from: 0, to: currentDoc.length, insert: tab.content },
+          annotations: externalSyncAnnotation.of(true),
         });
       }
     }, [tab.content]);
@@ -834,9 +843,20 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       const hasSel = from !== to;
       const inTable = isCursorInGfmTable(view);
       const clickPos = view.posAtCoords({ x: e.clientX, y: e.clientY }) ?? from;
-      const linkHref = extractMarkdownLinkAtPos(view.state.doc, clickPos);
+      const wikiAtClick = extractWikilinkAtPos(view.state.doc, clickPos);
+      const linkHref = wikiAtClick ? null : extractMarkdownLinkAtPos(view.state.doc, clickPos);
       const items: MdContextMenuItem[] = [];
-      if (linkHref) {
+      if (wikiAtClick) {
+        items.push(
+          {
+            label: `Mở wikilink (${wikiAtClick.target}${wikiAtClick.heading ? `#${wikiAtClick.heading}` : ""})`,
+            shortcut: "Ctrl+Click",
+            onClick: () =>
+              callbacksRef.current.onOpenWikilink?.(wikiAtClick.target, wikiAtClick.heading),
+          },
+          { type: "separator" },
+        );
+      } else if (linkHref) {
         items.push(
           {
             label: `Mở liên kết (${linkHref})`,
