@@ -118,7 +118,9 @@ export default function CalendarWorkspace() {
     now.setMinutes(0, 0, 0);
     now.setHours(now.getHours() + 1);
     const end = new Date(now.getTime() + settings.defaultDurationMin * 60_000);
-    const defaultCal = calendars.find((c) => c.visible) ?? calendars[0];
+    const writableCals = calendars.filter((c) => !c.readOnly);
+    const defaultCal =
+      writableCals.find((c) => c.visible) ?? writableCals[0] ?? calendars[0];
     setDetailModal({
       editingOcc: null,
       draft: {
@@ -579,7 +581,9 @@ export default function CalendarWorkspace() {
         <FindFreeTimeModal
           onClose={() => setFreeTimeOpen(false)}
           onPickSlot={(start, end) => {
-            const defaultCal = calendars.find((c) => c.visible) ?? calendars[0];
+            const writableCals = calendars.filter((c) => !c.readOnly);
+    const defaultCal =
+      writableCals.find((c) => c.visible) ?? writableCals[0] ?? calendars[0];
             setDetailModal({
               editingOcc: null,
               draft: {

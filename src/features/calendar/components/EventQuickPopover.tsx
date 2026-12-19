@@ -20,7 +20,9 @@ export function EventQuickPopover({
   const settings = useCalendarStore((s) => s.settings);
   const saveEvent = useCalendarStore((s) => s.saveEvent);
 
-  const defaultCal = calendars.find((c) => c.visible) ?? calendars[0];
+  const writableCals = calendars.filter((c) => !c.readOnly);
+  const defaultCal =
+    writableCals.find((c) => c.visible) ?? writableCals[0] ?? calendars[0];
   const [title, setTitle] = useState("");
   const [allDay, setAllDay] = useState(slot.allDay);
   const [startDate, setStartDate] = useState(() => toDateStr(slot.start));
@@ -174,7 +176,7 @@ export function EventQuickPopover({
               onChange={(e) => setCalendarId(Number(e.target.value))}
               className="flex-1 rounded border border-input bg-background px-2 py-1 text-foreground"
             >
-              {calendars.map((c) => (
+              {(writableCals.length > 0 ? writableCals : calendars).map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>

@@ -31,12 +31,13 @@ export function EventDetailModal({
   const calendars = useCalendarStore((s) => s.calendars);
   const settings = useCalendarStore((s) => s.settings);
 
+  const writableCals = calendars.filter((c) => !c.readOnly);
   const [title, setTitle] = useState(initial.title || "");
   const [kind, setKind] = useState<EventKind>(
     (initial.kind as EventKind) || "event",
   );
   const [calendarId, setCalendarId] = useState(
-    initial.calendarId || calendars[0]?.id || 1,
+    initial.calendarId || writableCals[0]?.id || calendars[0]?.id || 1,
   );
   const [allDay, setAllDay] = useState(initial.allDay);
   const [startDate, setStartDate] = useState(
@@ -463,7 +464,7 @@ export function EventDetailModal({
                 onChange={(e) => setCalendarId(Number(e.target.value))}
                 className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-xs"
               >
-                {calendars.map((c) => (
+                {(writableCals.length > 0 ? writableCals : calendars).map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>

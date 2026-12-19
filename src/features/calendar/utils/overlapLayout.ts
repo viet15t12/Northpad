@@ -56,9 +56,11 @@ export function computeOverlapColumns(
     .filter((ev) => !ev.allDay)
     .map((occ) => {
       const { start, end } = getOccurrenceLocalTimes(occ);
-      const sMs = Math.max(start.getTime(), dayStart);
-      const eMs = Math.min(Math.max(end.getTime(), sMs + 15 * 60_000), dayEnd);
-      if (eMs <= dayStart || sMs >= dayEnd) return null;
+      const rawStart = start.getTime();
+      const rawEnd = Math.max(end.getTime(), rawStart + 15 * 60_000);
+      if (rawEnd <= dayStart || rawStart >= dayEnd) return null;
+      const sMs = Math.max(rawStart, dayStart);
+      const eMs = Math.min(rawEnd, dayEnd);
       const startMin = (sMs - dayStart) / 60_000;
       const endMin = Math.max(startMin + 15, (eMs - dayStart) / 60_000);
       return { occ, startMin, endMin };
