@@ -3,16 +3,21 @@ import { save } from "@tauri-apps/plugin-dialog";
 import { calendarApi } from "./api";
 import { CalendarFormModal } from "./components/CalendarFormModal";
 import { CalendarHeader } from "./components/CalendarHeader";
+import { CalendarRightPanel } from "./components/CalendarRightPanel";
 import { CalendarSearchView } from "./components/CalendarSearchView";
 import { CalendarSettingsModal } from "./components/CalendarSettingsModal";
 import { CalendarSidebar } from "./components/CalendarSidebar";
+import { CsvImportModal } from "./components/CsvImportModal";
 import { EventContextMenu } from "./components/EventContextMenu";
 import { EventDetailModal } from "./components/EventDetailModal";
 import { EventQuickPopover } from "./components/EventQuickPopover";
 import { EventViewPopover } from "./components/EventViewPopover";
+import { FindFreeTimeModal } from "./components/FindFreeTimeModal";
 import { IcsImportModal } from "./components/IcsImportModal";
 import { RecurrenceScopeDialog } from "./components/RecurrenceScopeDialog";
+import { ShiftManagerModal } from "./components/ShiftManagerModal";
 import { ShortcutsModal } from "./components/ShortcutsModal";
+import { StudyManagerModal } from "./components/StudyManagerModal";
 import { useCalendarShortcuts } from "./hooks/useCalendarShortcuts";
 import { useCalendarStore } from "./store/useCalendarStore";
 import type {
@@ -97,6 +102,10 @@ export default function CalendarWorkspace() {
   }>({ open: false, preview: null });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [shiftsOpen, setShiftsOpen] = useState(false);
+  const [studyOpen, setStudyOpen] = useState(false);
+  const [freeTimeOpen, setFreeTimeOpen] = useState(false);
+  const [csvOpen, setCsvOpen] = useState(false);
 
   useEffect(() => {
     if (!initialized) {
@@ -299,7 +308,11 @@ export default function CalendarWorkspace() {
       pendingScope ||
       importModal.open ||
       settingsOpen ||
-      shortcutsOpen,
+      shortcutsOpen ||
+      shiftsOpen ||
+      studyOpen ||
+      freeTimeOpen ||
+      csvOpen,
   );
 
   useCalendarShortcuts({
@@ -315,6 +328,10 @@ export default function CalendarWorkspace() {
       setPendingScope(null);
       setSettingsOpen(false);
       setShortcutsOpen(false);
+      setShiftsOpen(false);
+      setStudyOpen(false);
+      setFreeTimeOpen(false);
+      setCsvOpen(false);
       setImportModal({ open: false, preview: null });
       setCalendarModal({ open: false, editing: null });
       if (searchActive) setSearchActive(false);
@@ -346,6 +363,7 @@ export default function CalendarWorkspace() {
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         onOpenImport={() => setImportModal({ open: true, preview: null })}
+        onOpenCsv={() => setCsvOpen(true)}
       />
 
       {error && (
@@ -423,6 +441,12 @@ export default function CalendarWorkspace() {
             />
           )}
         </main>
+
+        <CalendarRightPanel
+          onOpenShifts={() => setShiftsOpen(true)}
+          onOpenStudy={() => setStudyOpen(true)}
+          onOpenFreeTime={() => setFreeTimeOpen(true)}
+        />
       </div>
 
       {/* Popovers & Modals */}
@@ -544,6 +568,37 @@ export default function CalendarWorkspace() {
       {shortcutsOpen && (
         <ShortcutsModal onClose={() => setShortcutsOpen(false)} />
       )}
+
+      {shiftsOpen && (
+        <ShiftManagerModal onClose={() => setShiftsOpen(false)} />
+      )}
+
+      {studyOpen && <StudyManagerModal onClose={() => setStudyOpen(false)} />}
+
+      {freeTimeOpen && (
+        <FindFreeTimeModal
+          onClose={() => setFreeTimeOpen(false)}
+          onPickSlot={(start, end) => {
+            const defaultCal = calendars.find((c) => c.visible) ?? calendars[0];
+            setDetailModal({
+              editingOcc: null,
+              draft: {
+                calendarId: defaultCal?.id ?? 1,
+                title: "",
+                allDay: false,
+                tzid: settings.primaryTz,
+                startUtc: Math.floor(start.getTime() / 1000),
+                endUtc: Math.floor(end.getTime() / 1000),
+                startLocal: toLocalIso(start),
+                endLocal: toLocalIso(end),
+                reminders: [{ minutesBefore: settings.defaultReminderMin }],
+              },
+            });
+          }}
+        />
+      )}
+
+      {csvOpen && <CsvImportModal onClose={() => setCsvOpen(false)} />}
 
       {toast && (
         <div className="fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-lg border border-border bg-popover px-4 py-2.5 text-sm text-popover-foreground shadow-lg">

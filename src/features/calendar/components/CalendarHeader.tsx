@@ -3,8 +3,10 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  FileSpreadsheet,
   HelpCircle,
   Menu,
+  Printer,
   Redo2,
   Search,
   Settings,
@@ -20,6 +22,7 @@ interface CalendarHeaderProps {
   onOpenSettings: () => void;
   onOpenShortcuts: () => void;
   onOpenImport: () => void;
+  onOpenCsv: () => void;
 }
 
 const VIEW_LABELS: Record<CalendarViewMode, string> = {
@@ -35,6 +38,7 @@ export function CalendarHeader({
   onOpenSettings,
   onOpenShortcuts,
   onOpenImport,
+  onOpenCsv,
 }: CalendarHeaderProps) {
   const sidebarOpen = useCalendarStore((s) => s.sidebarOpen);
   const setSidebarOpen = useCalendarStore((s) => s.setSidebarOpen);
@@ -193,6 +197,26 @@ export function CalendarHeader({
           aria-label="Nhập tệp .ics"
         >
           <Upload className="h-4 w-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenCsv}
+          className="rounded-full p-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+          title="Nhập / Xuất CSV"
+          aria-label="Nhập / Xuất CSV"
+        >
+          <FileSpreadsheet className="h-4 w-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => window.print()}
+          className="rounded-full p-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+          title="In / Xuất PDF"
+          aria-label="In / Xuất PDF"
+        >
+          <Printer className="h-4 w-4" />
         </button>
 
         <button
