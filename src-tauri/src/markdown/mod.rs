@@ -5,6 +5,7 @@
 //! và custom protocol riêng (`esach-md://`).
 
 pub mod git;
+pub mod index;
 pub mod preview_server;
 pub mod protocol;
 pub mod repo;
@@ -29,6 +30,7 @@ pub struct MarkdownState {
     pub assets_dir: PathBuf,
     pub watchers: Mutex<watcher::RepoWatcherManager>,
     pub preview_server: Mutex<preview_server::BrowserPreviewManager>,
+    pub knowledge_index: Mutex<index::KnowledgeIndexCache>,
 }
 
 impl MarkdownState {
@@ -57,6 +59,7 @@ impl MarkdownState {
             assets_dir,
             watchers: Mutex::new(watcher::RepoWatcherManager::default()),
             preview_server: Mutex::new(preview_server::BrowserPreviewManager::default()),
+            knowledge_index: Mutex::new(index::KnowledgeIndexCache::default()),
         })
     }
 }

@@ -12,6 +12,7 @@ use crate::markdown::{
         self, GitBranchItem, GitCommitItem, GitDiffPayload, GitRepoInfo, GitStashEntry,
         GitUserConfig,
     },
+    index::MdKnowledgeIndexDelta,
     now_ms,
     preview_server::{open_in_default_browser, BrowserPreviewSession},
     repo::{
@@ -1966,4 +1967,26 @@ pub fn md_search_standalone(
         }
     }
     Ok(hits)
+}
+
+#[tauri::command]
+pub fn md_scan_knowledge_index(
+    state: State<'_, MarkdownState>,
+    full: bool,
+    changed_repo_id: Option<String>,
+    changed_rel_paths: Option<Vec<String>>,
+    changed_doc_id: Option<String>,
+) -> Result<MdKnowledgeIndexDelta, String> {
+    let conn = state.db.lock().map_err(|_| "lock db".to_string())?;
+    let mut cache = state
+        .knowledge_index
+        .lock()
+        .map_err(|_| "lock knowledge_index".to_string())?;
+    cache.scan(
+        &conn,
+        full,
+        changed_repo_id.as_deref(),
+        changed_rel_paths.as_deref(),
+        changed_doc_id.as_deref(),
+    )
 }

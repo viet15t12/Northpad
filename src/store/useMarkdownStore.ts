@@ -8,6 +8,7 @@ import {
   type MdDocument,
   type MdFolder,
   type MdGitRepoInfo,
+  type MdIndexedNote,
   type MdOpenTab,
   type MdRepo,
   type MdRepoEntry,
@@ -16,9 +17,43 @@ import {
   type MdUpsertSnippetInput,
   type MdViewMode,
 } from "@/lib/markdownApi";
+import { parseMarkdownKnowledge } from "@/features/markdown/knowledge/parser";
+import {
+  buildKnowledgeMaps,
+  normalizeWikilinkNeedle,
+  noteKeyForTab,
+  patchSingleNoteInMaps,
+  type MdBacklinkHit,
+} from "@/features/markdown/knowledge/wikilink";
 
-export type MdSidebarTab = "files" | "git" | "search";
+export type MdSidebarTab = "files" | "git" | "search" | "tags";
+export type MdRightPanelTab = "outline" | "links";
 export type MdStandaloneFilter = "all" | "recent" | "favorites" | "uncategorized" | "folder";
+
+// Hàng đợi debounce 250 ms cho sự kiện File Watcher để gom bão sự kiện khi `git checkout`
+const watcherIndexPending = new Map<string, Set<string>>();
+const watcherIndexTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function buildVirtualDocRelPath(
+  title: string,
+  folderId: string | null,
+  folders: MdFolder[],
+): string {
+  if (!folderId) return `${title}.md`;
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const parts: string[] = [];
+  let cur: string | null = folderId;
+  let guard = 0;
+  while (cur && guard < 64) {
+    guard++;
+    const f = byId.get(cur);
+    if (!f) break;
+    parts.push(f.name);
+    cur = f.parentId;
+  }
+  parts.reverse();
+  return parts.length > 0 ? `${parts.join("/")}/${title}.md` : `${title}.md`;
+}
 
 export interface MdTabState extends MdOpenTab {
   title: string;
@@ -118,8 +153,13 @@ interface MarkdownStoreState {
   importMode: MdStorageMode;
   sidebarOpen: boolean;
   outlineOpen: boolean;
+  rightPanelTab: MdRightPanelTab;
   syncScroll: boolean;
   snippetModalOpen: boolean;
+  knowledgeNotesByKey: Record<string, MdIndexedNote>;
+  knowledgeKeysByNeedle: Record<string, string[]>;
+  backlinksByTarget: Record<string, MdBacklinkHit[]>;
+  knowledgeLoaded: boolean;
   settings: Record<string, string>;
   snippets: MdSnippet[];
   gitInfoByRepo: Record<string, MdGitRepoInfo>;
@@ -135,8 +175,16 @@ interface MarkdownStoreState {
   setImportMode: (mode: MdStorageMode) => void;
   toggleSidebar: () => void;
   toggleOutline: () => void;
+  setRightPanelTab: (tab: MdRightPanelTab) => void;
   toggleSyncScroll: () => void;
   setSnippetModalOpen: (open: boolean) => void;
+  refreshKnowledgeIndex: (opts?: {
+    full?: boolean;
+    changedRepoId?: string | null;
+    changedRelPaths?: string[] | null;
+    changedDocId?: string | null;
+  }) => Promise<void>;
+  patchTabKnowledgeInRam: (tabId: string, content: string) => void;
 
   createFolder: (name: string, parentId?: string | null) => Promise<MdFolder | null>;
   renameFolder: (id: string, name: string) => Promise<void>;
@@ -244,8 +292,13 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
   importMode: "vault",
   sidebarOpen: false,
   outlineOpen: false,
+  rightPanelTab: "outline",
   syncScroll: true,
   snippetModalOpen: false,
+  knowledgeNotesByKey: {},
+  knowledgeKeysByNeedle: {},
+  backlinksByTarget: {},
+  knowledgeLoaded: false,
   settings: {},
   snippets: DEFAULT_BROWSER_SNIPPETS,
   gitInfoByRepo: {},
@@ -321,6 +374,8 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
         void get().loadRepoDir(repo.id, "");
         void get().refreshGitInfo(repo.id);
       }
+      // Quét nền Knowledge Index lần đầu (full snapshot có cache mtime phía Rust)
+      void get().refreshKnowledgeIndex({ full: true });
 
       // Nạp nội dung tab đang active ngay sau khi khôi phục
       if (active) {
@@ -359,8 +414,157 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
   setImportMode: (importMode) => set({ importMode }),
   toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
   toggleOutline: () => set((s) => ({ outlineOpen: !s.outlineOpen })),
+  setRightPanelTab: (rightPanelTab) => set({ rightPanelTab, outlineOpen: true }),
   toggleSyncScroll: () => set((s) => ({ syncScroll: !s.syncScroll })),
   setSnippetModalOpen: (snippetModalOpen) => set({ snippetModalOpen }),
+
+  refreshKnowledgeIndex: async (opts) => {
+    if (!isTauriRuntime()) {
+      set({ knowledgeLoaded: true });
+      return;
+    }
+    const full = opts?.full ?? false;
+    try {
+      const delta = await markdownApi.scanKnowledgeIndex({
+        full,
+        changedRepoId: opts?.changedRepoId ?? null,
+        changedRelPaths: opts?.changedRelPaths ?? null,
+        changedDocId: opts?.changedDocId ?? null,
+      });
+
+      set((s) => {
+        // Chống race condition: không ghi đè các note thuộc tab đang dirty (bản trên RAM mới hơn bản đĩa)
+        const dirtyKeys = new Set<string>();
+        for (const t of s.tabs) {
+          if (t.isDirty && !t.isImage) {
+            const k = noteKeyForTab(t);
+            if (k) dirtyKeys.add(k);
+          }
+        }
+
+        if (delta.isFull) {
+          const nextNotesByKey: Record<string, MdIndexedNote> = {};
+          for (const note of delta.notes) {
+            if (dirtyKeys.has(note.key) && s.knowledgeNotesByKey[note.key]) {
+              nextNotesByKey[note.key] = s.knowledgeNotesByKey[note.key];
+            } else {
+              nextNotesByKey[note.key] = note;
+            }
+          }
+          // Giữ lại các tab dirty mới tạo chưa có trên đĩa nếu có
+          for (const dk of dirtyKeys) {
+            if (!nextNotesByKey[dk] && s.knowledgeNotesByKey[dk]) {
+              nextNotesByKey[dk] = s.knowledgeNotesByKey[dk];
+            }
+          }
+          const maps = buildKnowledgeMaps(nextNotesByKey);
+          return {
+            knowledgeNotesByKey: nextNotesByKey,
+            knowledgeKeysByNeedle: maps.keysByNeedle,
+            backlinksByTarget: maps.backlinksByTarget,
+            knowledgeLoaded: true,
+          };
+        }
+
+        // Incremental delta: chỉ vá cục bộ những note thay đổi / bị xoá
+        let notesByKey = s.knowledgeNotesByKey;
+        let keysByNeedle = s.knowledgeKeysByNeedle;
+        let backlinksByTarget = s.backlinksByTarget;
+
+        for (const rk of delta.removedKeys) {
+          if (dirtyKeys.has(rk)) continue;
+          const patched = patchSingleNoteInMaps(
+            notesByKey,
+            keysByNeedle,
+            backlinksByTarget,
+            null,
+            rk,
+          );
+          notesByKey = patched.notesByKey;
+          keysByNeedle = patched.keysByNeedle;
+          backlinksByTarget = patched.backlinksByTarget;
+        }
+
+        for (const note of delta.notes) {
+          if (dirtyKeys.has(note.key)) continue;
+          const patched = patchSingleNoteInMaps(
+            notesByKey,
+            keysByNeedle,
+            backlinksByTarget,
+            note,
+          );
+          notesByKey = patched.notesByKey;
+          keysByNeedle = patched.keysByNeedle;
+          backlinksByTarget = patched.backlinksByTarget;
+        }
+
+        return {
+          knowledgeNotesByKey: notesByKey,
+          knowledgeKeysByNeedle: keysByNeedle,
+          backlinksByTarget,
+          knowledgeLoaded: true,
+        };
+      });
+    } catch {
+      // Không chặn luồng chính nếu quét nền gặp lỗi tạm thời
+    }
+  },
+
+  patchTabKnowledgeInRam: (tabId, content) => {
+    const s = get();
+    const tab = s.tabs.find((t) => t.id === tabId);
+    if (!tab || tab.isImage) return;
+    const key = noteKeyForTab(tab);
+    if (!key) return;
+
+    const parsed = parseMarkdownKnowledge(content);
+    const existing = s.knowledgeNotesByKey[key];
+    let title = existing?.title ?? tab.title;
+    let sourceLabel = existing?.sourceLabel ?? "Vault";
+    let relPath = existing?.relPath ?? tab.relPath;
+
+    if (!existing) {
+      if (tab.sourceKind === "standalone" && tab.docId) {
+        const doc = s.documents.find((d) => d.id === tab.docId);
+        title = doc?.title ?? tab.title;
+        sourceLabel = doc?.storageMode === "link" ? "Link" : "Vault";
+        relPath = buildVirtualDocRelPath(title, doc?.folderId ?? null, s.folders);
+      } else if (tab.sourceKind === "repo" && tab.repoId && tab.relPath) {
+        const repo = s.repos.find((r) => r.id === tab.repoId);
+        sourceLabel = repo?.name ?? "Repo";
+        const fileName = tab.relPath.split("/").pop() ?? tab.relPath;
+        title = fileName.replace(/\.(md|mdx)$/i, "");
+        relPath = tab.relPath;
+      }
+    }
+
+    const nextNote: MdIndexedNote = {
+      key,
+      sourceKind: tab.sourceKind,
+      sourceLabel,
+      docId: tab.docId,
+      repoId: tab.repoId,
+      relPath,
+      title,
+      stem: normalizeWikilinkNeedle(title),
+      mtimeMs: tab.mtimeMs || Date.now(),
+      headings: parsed.headings,
+      links: parsed.links,
+      tags: parsed.tags,
+    };
+
+    const patched = patchSingleNoteInMaps(
+      s.knowledgeNotesByKey,
+      s.knowledgeKeysByNeedle,
+      s.backlinksByTarget,
+      nextNote,
+    );
+    set({
+      knowledgeNotesByKey: patched.notesByKey,
+      knowledgeKeysByNeedle: patched.keysByNeedle,
+      backlinksByTarget: patched.backlinksByTarget,
+    });
+  },
 
   createFolder: async (name, parentId = null) => {
     const trimmed = name.trim();
@@ -474,6 +678,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
         t.sourceKind === "standalone" && t.docId === id ? { ...t, title: trimmed } : t,
       ),
     }));
+    void get().refreshKnowledgeIndex({ full: false, changedDocId: id });
   },
 
   moveStandaloneDoc: async (id, folderId) => {
@@ -490,6 +695,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
         d.id === id ? { ...d, folderId, updatedAt: Date.now() } : d,
       ),
     }));
+    void get().refreshKnowledgeIndex({ full: false, changedDocId: id });
   },
 
   toggleFavoriteDoc: async (id) => {
@@ -525,6 +731,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
     set((s) => ({
       documents: s.documents.filter((d) => d.id !== id),
     }));
+    void get().refreshKnowledgeIndex({ full: false, changedDocId: id });
   },
 
   relinkStandaloneDoc: async (id, newPath) => {
@@ -548,6 +755,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
       }));
       await get().loadRepoDir(repo.id, "");
       await get().refreshGitInfo(repo.id);
+      void get().refreshKnowledgeIndex({ full: false, changedRepoId: repo.id, changedRelPaths: [] });
       return repo;
     } catch (err) {
       set({ error: String(err) });
@@ -564,6 +772,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
       }));
       await get().loadRepoDir(repo.id, "");
       await get().refreshGitInfo(repo.id);
+      void get().refreshKnowledgeIndex({ full: false, changedRepoId: repo.id, changedRelPaths: [] });
       return repo;
     } catch (err) {
       set({ error: String(err) });
@@ -597,6 +806,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
       };
     });
     void get().persistOpenTabs();
+    void get().refreshKnowledgeIndex({ full: false, changedRepoId: id, changedRelPaths: [] });
   },
 
   toggleRepoShowAll: async (id) => {
@@ -664,6 +874,11 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
         : "";
       await get().loadRepoDir(repoId, parentDir);
       await get().openRepoFile(repoId, createdRel);
+      void get().refreshKnowledgeIndex({
+        full: false,
+        changedRepoId: repoId,
+        changedRelPaths: [createdRel],
+      });
     } catch (err) {
       set({ error: String(err) });
     }
@@ -932,6 +1147,34 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
 
     // 3. Làm mới trạng thái Git của repo
     void get().refreshGitInfo(repoId);
+
+    // 4. Quét tăng dần Knowledge Index với debounce 250 ms (gom bão sự kiện từ git checkout)
+    let pending = watcherIndexPending.get(repoId);
+    if (!pending) {
+      pending = new Set<string>();
+      watcherIndexPending.set(repoId, pending);
+    }
+    for (const rel of relPaths) {
+      pending.add(rel);
+    }
+    const prevTimer = watcherIndexTimers.get(repoId);
+    if (prevTimer) clearTimeout(prevTimer);
+    watcherIndexTimers.set(
+      repoId,
+      setTimeout(() => {
+        watcherIndexTimers.delete(repoId);
+        const batch = watcherIndexPending.get(repoId);
+        watcherIndexPending.delete(repoId);
+        if (!batch) return;
+        const paths = Array.from(batch);
+        // Nếu quá nhiều file thay đổi cùng lúc (ví dụ git checkout), gửi mảng rỗng để quét lại cả repo với mtime cache
+        void get().refreshKnowledgeIndex({
+          full: false,
+          changedRepoId: repoId,
+          changedRelPaths: paths.length > 60 ? [] : paths,
+        });
+      }, 250),
+    );
   },
 
   refreshGitInfo: async (repoId) => {
@@ -1070,6 +1313,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
       const doc = await markdownApi.createDoc(defaultTitle, folderId, starter);
       set((s) => ({ documents: [doc, ...s.documents] }));
       await get().openStandaloneDoc(doc.id);
+      void get().refreshKnowledgeIndex({ full: false, changedDocId: doc.id });
     } catch (err) {
       set({ error: String(err) });
     }
@@ -1286,6 +1530,18 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
       }));
       if (tab.sourceKind === "repo" && tab.repoId) {
         void get().refreshGitInfo(tab.repoId);
+        if (tab.relPath) {
+          void get().refreshKnowledgeIndex({
+            full: false,
+            changedRepoId: tab.repoId,
+            changedRelPaths: [tab.relPath],
+          });
+        }
+      } else if (tab.sourceKind === "standalone" && tab.docId) {
+        void get().refreshKnowledgeIndex({
+          full: false,
+          changedDocId: tab.docId,
+        });
       }
       return true;
     } catch (err) {

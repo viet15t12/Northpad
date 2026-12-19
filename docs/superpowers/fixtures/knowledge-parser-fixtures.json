@@ -1,0 +1,73 @@
+[
+  {
+    "name": "wikilinks_variants_and_exclusions",
+    "input": "# Intro\nSee [[Note A]] and [[Note B|Alias B]] and [[Note C#Section 1]] and [[Note D#Sub|Custom]].\nFolder link [[work/plan/Q1]].\nGFM table: | [[Table Note\\|Shown]] | col |\nIgnored: ![[embed.png]] and \\[[escaped]] and [[]] and [[#OnlyHeading]] and [[bad [bracket]]].\n",
+    "expected": {
+      "headings": [
+        { "text": "Intro", "lineNumber": 1 }
+      ],
+      "links": [
+        { "target": "Note A", "heading": null, "alias": null, "lineNumber": 2 },
+        { "target": "Note B", "heading": null, "alias": "Alias B", "lineNumber": 2 },
+        { "target": "Note C", "heading": "Section 1", "alias": null, "lineNumber": 2 },
+        { "target": "Note D", "heading": "Sub", "alias": "Custom", "lineNumber": 2 },
+        { "target": "work/plan/Q1", "heading": null, "alias": null, "lineNumber": 3 },
+        { "target": "Table Note", "heading": null, "alias": "Shown", "lineNumber": 4 }
+      ],
+      "tags": []
+    }
+  },
+  {
+    "name": "tags_unicode_frontmatter_and_exclusions",
+    "input": "---\ntitle: Demo\ntags: [alpha, beta/sub, \"#gamma\"]\ntag: delta, #epsilon/\n---\n# Heading Not Tag\nText with #rust, (#dev/rust-tauri), #tiếng-việt, #trailing- and #slash/.\nIgnored: #12345 #!/bin/bash https://example.com/a#anchor word#mid #×invalid #÷invalid.\n",
+    "expected": {
+      "headings": [
+        { "text": "Heading Not Tag", "lineNumber": 6 }
+      ],
+      "links": [],
+      "tags": [
+        "alpha",
+        "beta/sub",
+        "gamma",
+        "delta",
+        "epsilon",
+        "rust",
+        "dev/rust-tauri",
+        "tiếng-việt",
+        "trailing",
+        "slash"
+      ]
+    }
+  },
+  {
+    "name": "frontmatter_yaml_block_list",
+    "input": "---\nauthor: Viet\ntags:\n  - work/2026\n  - \"#personal\"\n  - 'notes-draft-'\n---\nBody with #work/2026 and #extra.\n",
+    "expected": {
+      "headings": [],
+      "links": [],
+      "tags": [
+        "work/2026",
+        "personal",
+        "notes-draft",
+        "extra"
+      ]
+    }
+  },
+  {
+    "name": "skip_fenced_code_and_inline_code",
+    "input": "Before [[Valid Link]] #valid_tag.\nInline `[[InCode]] #inline_tag` and ``[[DoubleTick]] #double_tag`` then [[AfterInline]] #after.\n```c\n#include <stdio.h>\n#!/bin/bash\n// [[InFence]] #fence_tag\n# Fake Heading\n```\n~~~md\n[[InTildeFence]] #tilde_tag\n~~~\nAfter fence [[Outside]] #outside.\n",
+    "expected": {
+      "headings": [],
+      "links": [
+        { "target": "Valid Link", "heading": null, "alias": null, "lineNumber": 1 },
+        { "target": "AfterInline", "heading": null, "alias": null, "lineNumber": 2 },
+        { "target": "Outside", "heading": null, "alias": null, "lineNumber": 12 }
+      ],
+      "tags": [
+        "valid_tag",
+        "after",
+        "outside"
+      ]
+    }
+  }
+]

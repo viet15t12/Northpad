@@ -186,6 +186,40 @@ export interface MdStandaloneSearchHit {
   lineText: string;
 }
 
+export interface MdIndexedHeading {
+  text: string;
+  lineNumber: number;
+}
+
+export interface MdExtractedLink {
+  target: string;
+  heading: string | null;
+  alias: string | null;
+  lineNumber: number;
+  context: string;
+}
+
+export interface MdIndexedNote {
+  key: string;
+  sourceKind: MdSourceKind;
+  sourceLabel: string;
+  docId: string | null;
+  repoId: string | null;
+  relPath: string | null;
+  title: string;
+  stem: string;
+  mtimeMs: number;
+  headings: MdIndexedHeading[];
+  links: MdExtractedLink[];
+  tags: string[];
+}
+
+export interface MdKnowledgeIndexDelta {
+  isFull: boolean;
+  notes: MdIndexedNote[];
+  removedKeys: string[];
+}
+
 export interface MdImageInfo {
   sizeBytes: number;
   width: number | null;
@@ -287,6 +321,18 @@ export const markdownApi = {
     invoke<void>("md_repo_delete_entry", { repoId, relPath }),
   searchInRepo: (repoId: string, query: string, caseSensitive = false) =>
     invoke<MdRepoSearchHit[]>("md_search_in_repo", { repoId, query, caseSensitive }),
+  scanKnowledgeIndex: (args: {
+    full: boolean;
+    changedRepoId?: string | null;
+    changedRelPaths?: string[] | null;
+    changedDocId?: string | null;
+  }) =>
+    invoke<MdKnowledgeIndexDelta>("md_scan_knowledge_index", {
+      full: args.full,
+      changedRepoId: args.changedRepoId ?? null,
+      changedRelPaths: args.changedRelPaths ?? null,
+      changedDocId: args.changedDocId ?? null,
+    }),
   searchStandalone: (query: string, caseSensitive = false) =>
     invoke<MdStandaloneSearchHit[]>("md_search_standalone", { query, caseSensitive }),
   imageInfo: (repoId: string, relPath: string) =>
