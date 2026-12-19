@@ -19,6 +19,7 @@ use crate::db::Database;
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct ChecklistLaunchIntent {
     pub open_checklist: bool,
+    pub open_calendar: bool,
     pub task_id: Option<i64>,
 }
 
@@ -26,8 +27,9 @@ pub struct LaunchIntentState(pub Mutex<Option<ChecklistLaunchIntent>>);
 
 fn parse_launch_intent() -> Option<ChecklistLaunchIntent> {
     let args: Vec<String> = std::env::args().collect();
-    let open = args.iter().any(|a| a == "--open-checklist");
-    if !open {
+    let open_cl = args.iter().any(|a| a == "--open-checklist");
+    let open_cal = args.iter().any(|a| a == "--open-calendar");
+    if !open_cl && !open_cal {
         return None;
     }
     let task_id = args
@@ -35,7 +37,8 @@ fn parse_launch_intent() -> Option<ChecklistLaunchIntent> {
         .find(|w| w[0] == "--task")
         .and_then(|w| w[1].parse::<i64>().ok());
     Some(ChecklistLaunchIntent {
-        open_checklist: true,
+        open_checklist: open_cl,
+        open_calendar: open_cal,
         task_id,
     })
 }
@@ -57,12 +60,17 @@ pub fn run() {
             std::fs::create_dir_all(&app_data_dir)?;
             let db_path = app_data_dir.join("esach.sqlite");
             let database = Database::open(&db_path)?;
+            if let Ok(mut conn) = database.lock_conn_pub() {
+                let _ = calendar::db::ensure_default_calendar(&conn);
+                let _ = calendar::reminders::rebuild_fire_queue(&mut conn, calendar::db::now_unix());
+            }
             let has_bg_work = database
                 .lock_conn_pub()
                 .ok()
                 .and_then(|c| checklist_core::db::has_pending_background_work(&c).ok())
                 .unwrap_or(false);
             app.manage(database);
+            app.manage(calendar::ics::IcsSessionStore::default());
 
             let sidecar = Arc::new(ChecklistSidecar::new(db_path.clone(), &app_data_dir));
             if has_bg_work {
@@ -275,6 +283,24 @@ pub fn run() {
             commands::markdown::md_bump_snippet_use,
             commands::markdown::md_export_snippets,
             commands::markdown::md_import_snippets,
+            commands::calendar::cal_list_calendars,
+            commands::calendar::cal_upsert_calendar,
+            commands::calendar::cal_delete_calendar,
+            commands::calendar::cal_query_range,
+            commands::calendar::cal_get_event,
+            commands::calendar::cal_upsert_event,
+            commands::calendar::cal_move_event,
+            commands::calendar::cal_delete_event,
+            commands::calendar::cal_search,
+            commands::calendar::cal_import_preview,
+            commands::calendar::cal_import_commit,
+            commands::calendar::cal_export_ics,
+            commands::calendar::cal_get_settings,
+            commands::calendar::cal_set_setting,
+            commands::calendar::cal_trash_list,
+            commands::calendar::cal_trash_restore,
+            commands::calendar::cal_trash_purge,
+            commands::calendar::cal_rebuild_fire_queue,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Northpad Tauri application");

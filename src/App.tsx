@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import {
   BookMarked,
+  Calendar,
   CheckSquare,
   FileCode2,
   FileText,
@@ -32,6 +33,9 @@ import {
 const MarkdownWorkspace = lazy(
   () => import("@/features/markdown/MarkdownWorkspace"),
 );
+const CalendarWorkspace = lazy(
+  () => import("@/features/calendar/CalendarWorkspace"),
+);
 
 const NAV_ITEMS: { id: NavSection; label: string; icon: typeof Library }[] = [
   { id: "home", label: "Trang chủ", icon: Home },
@@ -40,6 +44,7 @@ const NAV_ITEMS: { id: NavSection; label: string; icon: typeof Library }[] = [
   { id: "markdown", label: "Markdown", icon: FileCode2 },
   { id: "notes", label: "Ghi chú", icon: BookMarked },
   { id: "checklist", label: "Checklist", icon: CheckSquare },
+  { id: "calendar", label: "Lịch", icon: Calendar },
   { id: "settings", label: "Cài đặt", icon: Settings },
 ];
 
@@ -82,6 +87,8 @@ export default function App() {
     void checklistApi.takeLaunchIntent().then((intent) => {
       if (intent?.open_checklist) {
         setActiveSection("checklist");
+      } else if ((intent as { open_calendar?: boolean } | null)?.open_calendar) {
+        setActiveSection("calendar");
       }
     });
   }, [bootstrap, setActiveSection]);
@@ -281,7 +288,7 @@ export default function App() {
         </div>
       </aside>
 
-      <main className="flex-1 overflow-y-auto p-6">
+      <main className={activeSection === "calendar" ? "flex-1 overflow-hidden" : "flex-1 overflow-y-auto p-6"}>
         {error && (
           <div className="mb-4 flex items-center justify-between rounded-md border border-destructive/40 bg-destructive/10 px-4 py-2 text-sm text-destructive">
             <span>{error}</span>
@@ -306,6 +313,17 @@ export default function App() {
         )}
         {activeSection === "notes" && <NotesView />}
         {activeSection === "checklist" && <ChecklistPage />}
+        {activeSection === "calendar" && (
+          <Suspense
+            fallback={
+              <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+                Đang mở Lịch…
+              </div>
+            }
+          >
+            <CalendarWorkspace />
+          </Suspense>
+        )}
         {activeSection === "settings" && <SettingsView />}
       </main>
 
