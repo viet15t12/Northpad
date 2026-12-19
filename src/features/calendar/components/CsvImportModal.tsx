@@ -14,9 +14,12 @@ export function CsvImportModal({ onClose }: CsvImportModalProps) {
   const refreshRange = useCalendarStore((s) => s.refreshRange);
   const showToast = useCalendarStore((s) => s.showToast);
 
+  const writableCals = calendars.filter((c) => !c.readOnly);
   const [filePath, setFilePath] = useState<string | null>(null);
   const [preview, setPreview] = useState<CsvPreviewResponse | null>(null);
-  const [calendarId, setCalendarId] = useState<number>(calendars[0]?.id ?? 1);
+  const [calendarId, setCalendarId] = useState<number>(
+    writableCals[0]?.id ?? calendars[0]?.id ?? 1,
+  );
   const [colTitle, setColTitle] = useState(0);
   const [colStartDate, setColStartDate] = useState(1);
   const [colStartTime, setColStartTime] = useState<number | "">(2);
@@ -201,7 +204,7 @@ export function CsvImportModal({ onClose }: CsvImportModalProps) {
                     onChange={(e) => setCalendarId(Number(e.target.value))}
                     className="w-full rounded border border-input bg-background px-2 py-1"
                   >
-                    {calendars.map((c) => (
+                    {(writableCals.length > 0 ? writableCals : calendars).map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
                       </option>

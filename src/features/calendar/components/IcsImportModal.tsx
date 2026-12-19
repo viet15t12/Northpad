@@ -3,10 +3,11 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { FileUp, X } from "lucide-react";
 import { calendarApi } from "../api";
 import { useCalendarStore } from "../store/useCalendarStore";
-import type {
-  DuplicatePolicy,
-  IcsImportReport,
-  IcsPreviewResponse,
+import {
+  CALENDAR_COLORS,
+  type DuplicatePolicy,
+  type IcsImportReport,
+  type IcsPreviewResponse,
 } from "../types";
 
 interface IcsImportModalProps {
@@ -22,17 +23,22 @@ export function IcsImportModal({
   const bootstrap = useCalendarStore((s) => s.bootstrap);
   const showToast = useCalendarStore((s) => s.showToast);
 
+  const writableCals = calendars.filter((c) => !c.readOnly);
   const [preview, setPreview] = useState<IcsPreviewResponse | null>(
     initialPreview,
   );
   const [selected, setSelected] = useState<Set<number>>(
     () => new Set(initialPreview?.events.map((e) => e.index) ?? []),
   );
-  const [targetMode, setTargetMode] = useState<"existing" | "new">("existing");
-  const [calendarId, setCalendarId] = useState<number>(calendars[0]?.id ?? 1);
+  // Default to creating a dedicated new calendar so users never accidentally mix into "Cá nhân" or "Ngày lễ"
+  const [targetMode, setTargetMode] = useState<"new" | "existing">("new");
+  const [calendarId, setCalendarId] = useState<number>(
+    writableCals[0]?.id ?? calendars[0]?.id ?? 1,
+  );
   const [newCalName, setNewCalName] = useState(
     initialPreview?.calendarName || "Lịch đã nhập",
   );
+  const [newCalColor, setNewCalColor] = useState(CALENDAR_COLORS[0].hex);
   const [duplicatePolicy, setDuplicatePolicy] =
     useState<DuplicatePolicy>("skip");
   const [loading, setLoading] = useState(false);
@@ -51,7 +57,11 @@ export function IcsImportModal({
       const res = await calendarApi.importPreview({ path: chosen });
       setPreview(res);
       setSelected(new Set(res.events.map((e) => e.index)));
-      if (res.calendarName) setNewCalName(res.calendarName);
+      const fileBase = chosen
+        .split(/[\\/]/)
+        .pop()
+        ?.replace(/\.(ics|ical)$/i, "");
+      setNewCalName(res.calendarName || fileBase || "Lịch đã nhập");
     } catch (err) {
       setError(String(err));
     } finally {
@@ -68,6 +78,7 @@ export function IcsImportModal({
         sessionId: preview.sessionId,
         calendarId: targetMode === "existing" ? calendarId : null,
         newCalendarName: targetMode === "new" ? newCalName : null,
+        newCalendarColor: targetMode === "new" ? newCalColor : null,
         duplicatePolicy,
         selectedIndices: Array.from(selected),
       });
@@ -202,6 +213,42 @@ export function IcsImportModal({
                   <div className="font-medium text-muted-foreground">
                     Lịch đích
                   </div>
+                  <label className="flex items-center gap-2 font-medium text-foreground">
+                    <input
+                      type="radio"
+                      checked={targetMode === "new"}
+                      onChange={() => setTargetMode("new")}
+                      className="accent-[#1a73e8]"
+                    />
+                    <span>Tạo lịch mới (khuyên dùng)</span>
+                  </label>
+                  {targetMode === "new" && (
+                    <div className="space-y-2 pl-5">
+                      <input
+                        type="text"
+                        value={newCalName}
+                        onChange={(e) => setNewCalName(e.target.value)}
+                        placeholder="Tên lịch mới (VD: PTIT)"
+                        className="w-full rounded border border-input bg-background px-2 py-1"
+                      />
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {CALENDAR_COLORS.slice(0, 8).map((c) => (
+                          <button
+                            key={c.hex}
+                            type="button"
+                            title={c.name}
+                            onClick={() => setNewCalColor(c.hex)}
+                            className={`h-4 w-4 rounded-full ${
+                              newCalColor === c.hex
+                                ? "ring-2 ring-foreground ring-offset-1 ring-offset-card"
+                                : ""
+                            }`}
+                            style={{ backgroundColor: c.hex }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   <label className="flex items-center gap-2">
                     <input
                       type="radio"
@@ -209,37 +256,22 @@ export function IcsImportModal({
                       onChange={() => setTargetMode("existing")}
                       className="accent-[#1a73e8]"
                     />
-                    <span>Lịch có sẵn</span>
+                    <span>Gộp vào lịch có sẵn</span>
                   </label>
                   {targetMode === "existing" && (
-                    <select
-                      value={calendarId}
-                      onChange={(e) => setCalendarId(Number(e.target.value))}
-                      className="w-full rounded border border-input bg-background px-2 py-1"
-                    >
-                      {calendars.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  <label className="flex items-center gap-2">
-                    <input
-                      type="radio"
-                      checked={targetMode === "new"}
-                      onChange={() => setTargetMode("new")}
-                      className="accent-[#1a73e8]"
-                    />
-                    <span>Tạo lịch mới</span>
-                  </label>
-                  {targetMode === "new" && (
-                    <input
-                      type="text"
-                      value={newCalName}
-                      onChange={(e) => setNewCalName(e.target.value)}
-                      className="w-full rounded border border-input bg-background px-2 py-1"
-                    />
+                    <div className="pl-5">
+                      <select
+                        value={calendarId}
+                        onChange={(e) => setCalendarId(Number(e.target.value))}
+                        className="w-full rounded border border-input bg-background px-2 py-1"
+                      >
+                        {writableCals.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   )}
                 </div>
 
