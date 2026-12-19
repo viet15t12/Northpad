@@ -563,6 +563,72 @@ pub fn expand_event_occurrences(
         return out;
     };
 
+    // Support Vietnamese lunar yearly recurrence: `LUNAR:MM-DD`
+    if rrule_str.trim().starts_with("LUNAR:") {
+        let mut excluded: HashSet<String> = event.exdates.iter().cloned().collect();
+        for ex in exceptions {
+            if !ex.original_start.is_empty() {
+                excluded.insert(ex.original_start.clone());
+            }
+            if ex.deleted_at.is_none() && overlaps_range(ex, range_start_utc, range_end_utc) {
+                out.push(event_to_single_occurrence(
+                    ex,
+                    calendar_color,
+                    event.id,
+                    true,
+                    true,
+                ));
+            }
+        }
+        let from_year = chrono::DateTime::from_timestamp(range_start_utc, 0)
+            .map(|dt| dt.year())
+            .unwrap_or(2025);
+        let to_year = chrono::DateTime::from_timestamp(range_end_utc, 0)
+            .map(|dt| dt.year())
+            .unwrap_or(2030);
+        for d in crate::calendar::lunar::expand_lunar_yearly(rrule_str, from_year, to_year) {
+            let occ_key = format_date(d);
+            if excluded.contains(&occ_key) {
+                continue;
+            }
+            let ed = d + Duration::days(1);
+            let s_ts = d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp() - 86_400;
+            let e_ts = ed.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp() + 86_400;
+            if s_ts < range_end_utc && e_ts > range_start_utc {
+                out.push(CalOccurrence {
+                    event_id: event.id,
+                    master_id: event.id,
+                    calendar_id: event.calendar_id,
+                    uid: event.uid.clone(),
+                    kind: event.kind.clone(),
+                    title: event.title.clone(),
+                    description: event.description.clone(),
+                    location: event.location.clone(),
+                    meet_url: event.meet_url.clone(),
+                    all_day: true,
+                    tzid: event.tzid.clone(),
+                    start_utc: None,
+                    end_utc: None,
+                    start_local: None,
+                    end_local: None,
+                    start_date: Some(occ_key.clone()),
+                    end_date: Some(format_date(ed)),
+                    is_recurring: true,
+                    is_exception: false,
+                    occurrence_start: occ_key,
+                    rrule: event.rrule.clone(),
+                    status: event.status.clone(),
+                    busy: event.busy,
+                    visibility: event.visibility.clone(),
+                    color: event.color.clone(),
+                    calendar_color: calendar_color.to_string(),
+                    reminders: event.reminders.clone(),
+                });
+            }
+        }
+        return out;
+    }
+
     let Ok(parsed) = parse_rrule(rrule_str) else {
         if overlaps_range(event, range_start_utc, range_end_utc) {
             out.push(event_to_single_occurrence(
