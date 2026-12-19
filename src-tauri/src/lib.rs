@@ -62,6 +62,7 @@ pub fn run() {
             let database = Database::open(&db_path)?;
             if let Ok(mut conn) = database.lock_conn_pub() {
                 let _ = calendar::db::ensure_default_calendar(&conn);
+                let _ = calendar::lunar::ensure_vn_holidays_calendar(&conn);
                 let _ = calendar::reminders::rebuild_fire_queue(&mut conn, calendar::db::now_unix());
             }
             let has_bg_work = database
@@ -301,6 +302,39 @@ pub fn run() {
             commands::calendar::cal_trash_restore,
             commands::calendar::cal_trash_purge,
             commands::calendar::cal_rebuild_fire_queue,
+            commands::calendar::cal_solar_to_lunar,
+            commands::calendar::cal_year_density,
+            commands::calendar::cal_check_conflicts,
+            commands::calendar::cal_find_free_slots,
+            commands::calendar::cal_list_tags,
+            commands::calendar::cal_upsert_tag,
+            commands::calendar::cal_delete_tag,
+            commands::calendar::cal_list_event_tags,
+            commands::calendar::cal_set_event_tags,
+            commands::calendar::cal_list_links,
+            commands::calendar::cal_add_link,
+            commands::calendar::cal_remove_link,
+            commands::calendar::cal_list_checklist_tasks,
+            commands::calendar::cal_schedule_checklist_task,
+            commands::calendar::cal_toggle_checklist_task_done,
+            commands::calendar::cal_list_shift_templates,
+            commands::calendar::cal_upsert_shift_template,
+            commands::calendar::cal_delete_shift_template,
+            commands::calendar::cal_generate_shifts,
+            commands::calendar::cal_shift_stats,
+            commands::calendar::cal_export_shift_stats_csv,
+            commands::calendar::cal_list_terms,
+            commands::calendar::cal_upsert_term,
+            commands::calendar::cal_delete_term,
+            commands::calendar::cal_list_courses,
+            commands::calendar::cal_upsert_course,
+            commands::calendar::cal_delete_course,
+            commands::calendar::cal_get_period_map,
+            commands::calendar::cal_save_period_map,
+            commands::calendar::cal_generate_courses,
+            commands::calendar::cal_preview_csv,
+            commands::calendar::cal_import_csv,
+            commands::calendar::cal_export_csv,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Northpad Tauri application");
