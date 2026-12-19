@@ -20,9 +20,13 @@ const MIGRATIONS: &[Migration] = &[
         version: 4,
         sql: include_str!("migrations/004_checklist.sql"),
     },
+    Migration {
+        version: 5,
+        sql: include_str!("migrations/005_calendar.sql"),
+    },
 ];
 
-pub const LATEST_SCHEMA_VERSION: u32 = 4;
+pub const LATEST_SCHEMA_VERSION: u32 = 5;
 
 pub fn run_migrations(conn: &mut Connection) -> AppResult<u32> {
     conn.execute_batch(

@@ -1,4 +1,5 @@
 pub mod backup;
+pub mod calendar;
 pub mod checklist_sidecar;
 pub mod commands;
 pub mod db;
