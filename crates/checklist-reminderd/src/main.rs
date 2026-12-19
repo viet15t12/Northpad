@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use checklist_core::current_rss_kb;
 use checklist_core::db::{
-    mark_done, now_local, open_low_ram, recompute_all_fire_at, snooze_task,
+    mark_done, now_local, open_low_ram, recompute_all_fire_at, snooze_cal_fire, snooze_task,
 };
 use checklist_core::notify::{linux, send_notification, NotifyAction, NotifyPayload};
 use checklist_core::scheduler::{
@@ -76,6 +76,15 @@ fn flag_value(args: &[String], name: &str) -> Option<String> {
     args.windows(2)
         .find(|w| w[0] == name)
         .map(|w| w[1].clone())
+}
+
+fn launch_host_app_calendar(app_bin: Option<&Path>) {
+    let bin = app_bin
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("e-sach"));
+    let mut cmd = Command::new(bin);
+    cmd.arg("--open-calendar");
+    let _ = cmd.spawn();
 }
 
 fn launch_host_app(app_bin: Option<&Path>, task_id: i64) {
@@ -467,6 +476,50 @@ async fn handle_scheduler_action(
                 send_notification(&payload, Duration::from_secs(15)).await
             {
                 launch_host_app(app_bin, id);
+            }
+        }
+        SchedulerAction::FireCalendar(items) => {
+            if items.len() == 1 {
+                let c = &items[0];
+                let body = match &c.location {
+                    Some(loc) if !loc.is_empty() => format!("{} · {loc}", c.occurrence_start),
+                    _ => c.occurrence_start.clone(),
+                };
+                let payload = NotifyPayload {
+                    task_id: c.fire_id,
+                    summary: format!("Lịch: {}", c.title),
+                    body,
+                    with_actions: true,
+                };
+                let _ = events_tx.send(r#"{"event":"calendar_fired"}"#.into());
+                if let Ok((_, Some(act))) =
+                    send_notification(&payload, Duration::from_secs(30)).await
+                {
+                    match act {
+                        NotifyAction::Snooze10(fire_id) => {
+                            let now_utc = chrono::Utc::now().timestamp();
+                            let _ = snooze_cal_fire(conn, fire_id, 10, now_utc);
+                        }
+                        NotifyAction::Open(_) => {
+                            launch_host_app_calendar(app_bin);
+                        }
+                        NotifyAction::Done(_) | NotifyAction::Closed => {}
+                    }
+                }
+            } else {
+                let names: Vec<&str> = items.iter().take(3).map(|c| c.title.as_str()).collect();
+                let payload = NotifyPayload {
+                    task_id: 0,
+                    summary: format!("{} sự kiện lịch sắp diễn ra", items.len()),
+                    body: names.join(", "),
+                    with_actions: false,
+                };
+                let _ = events_tx.send(r#"{"event":"calendar_fired"}"#.into());
+                if let Ok((_, Some(NotifyAction::Open(_)))) =
+                    send_notification(&payload, Duration::from_secs(15)).await
+                {
+                    launch_host_app_calendar(app_bin);
+                }
             }
         }
         SchedulerAction::FireReview { today_todo_count } => {

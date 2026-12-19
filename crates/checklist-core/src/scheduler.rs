@@ -1,9 +1,12 @@
 use std::time::Duration;
 
-use chrono::{Duration as ChronoDuration, NaiveDateTime};
+use chrono::{DateTime, Duration as ChronoDuration, Local, NaiveDateTime, TimeZone};
 use rusqlite::Connection;
 
-use crate::db::{count_today_todo, due_tasks_up_to, get_setting, mark_fired, next_due_task, set_setting, DueTask};
+use crate::db::{
+    count_today_todo, due_cal_reminders_up_to, due_tasks_up_to, get_setting, mark_cal_fire_fired,
+    mark_fired, next_due_cal_reminder, next_due_task, set_setting, DueCalReminder, DueTask,
+};
 use crate::{format_dt, parse_dt, parse_remind_time, ChecklistResult};
 
 pub const MAX_SLEEP_WITH_REMINDER: Duration = Duration::from_secs(5 * 60);
@@ -15,6 +18,19 @@ pub enum SchedulerAction {
     FireTasks(Vec<DueTask>),
     FireMissedBatch(Vec<DueTask>),
     FireReview { today_todo_count: i64 },
+    FireCalendar(Vec<DueCalReminder>),
+}
+
+fn local_naive_to_utc_ts(now: NaiveDateTime) -> i64 {
+    Local
+        .from_local_datetime(&now)
+        .earliest()
+        .map(|dt| dt.timestamp())
+        .unwrap_or_else(|| now.and_utc().timestamp())
+}
+
+fn utc_ts_to_local_naive(ts: i64) -> Option<NaiveDateTime> {
+    DateTime::from_timestamp(ts, 0).map(|dt| dt.with_timezone(&Local).naive_local())
 }
 
 /// Compute next sleep duration given earliest task due and optional review reminder time.
@@ -27,6 +43,17 @@ pub fn compute_sleep_duration(
     if let Some(task) = next_due_task(conn)? {
         if let Ok(dt) = parse_dt(&task.due) {
             earliest = Some((dt, format!("task#{}:{}", task.id, task.due)));
+        }
+    }
+
+    if let Some(cal_due) = next_due_cal_reminder(conn)? {
+        if let Some(cal_dt) = utc_ts_to_local_naive(cal_due.fire_at_utc) {
+            let label = format!("cal#{}:{}", cal_due.event_id, format_dt(cal_dt));
+            match &earliest {
+                Some((t, _)) if cal_dt < *t => earliest = Some((cal_dt, label)),
+                None => earliest = Some((cal_dt, label)),
+                _ => {}
+            }
         }
     }
 
@@ -145,6 +172,14 @@ pub fn process_tick(
         actions.push(SchedulerAction::FireTasks(batched));
     }
 
+    let now_utc = local_naive_to_utc_ts(now);
+    let due_cal = due_cal_reminders_up_to(conn, now_utc)?;
+    if !due_cal.is_empty() {
+        let fire_ids: Vec<i64> = due_cal.iter().map(|c| c.fire_id).collect();
+        mark_cal_fire_fired(conn, &fire_ids)?;
+        actions.push(SchedulerAction::FireCalendar(due_cal));
+    }
+
     if let Some(review_dt) = next_review_due(conn, now)? {
         if review_dt <= now {
             let today_str = now.date().format("%Y-%m-%d").to_string();
@@ -170,6 +205,38 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA_SQL).unwrap();
         conn
+    }
+
+    #[test]
+    fn cal_and_checklist_coexistence() {
+        let mut conn = mem_conn();
+        conn.execute_batch(
+            "CREATE TABLE cal_events (id INTEGER PRIMARY KEY, title TEXT NOT NULL, location TEXT, deleted_at INTEGER);
+             CREATE TABLE cal_fire_queue (id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL, occurrence_start TEXT NOT NULL, fire_at_utc INTEGER NOT NULL, snoozed_until INTEGER, fired INTEGER NOT NULL DEFAULT 0);",
+        )
+        .unwrap();
+
+        let now = parse_dt("2026-12-19 10:00").unwrap();
+        let now_utc = local_naive_to_utc_ts(now);
+        conn.execute(
+            "INSERT INTO cal_events (id, title, location, deleted_at) VALUES (10, 'Họp lịch', 'Room A', NULL)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO cal_fire_queue (id, event_id, occurrence_start, fire_at_utc, fired) VALUES (1, 10, '2026-12-19T10:12', ?1, 0)",
+            [now_utc + 120],
+        )
+        .unwrap();
+
+        assert!(crate::db::has_pending_background_work(&conn).unwrap());
+        let (sleep, label) = compute_sleep_duration(&conn, now).unwrap();
+        assert_eq!(sleep.as_secs(), 120);
+        assert!(label.unwrap().starts_with("cal#10:"));
+
+        let actions = process_tick(&mut conn, now + ChronoDuration::seconds(120)).unwrap();
+        assert!(actions.iter().any(|a| matches!(a, SchedulerAction::FireCalendar(v) if v.len() == 1 && v[0].event_id == 10)));
+        assert!(!crate::db::has_pending_background_work(&conn).unwrap());
     }
 
     #[test]

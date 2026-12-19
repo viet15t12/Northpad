@@ -274,8 +274,125 @@ pub fn has_pending_background_work(conn: &Connection) -> ChecklistResult<bool> {
     if pending > 0 {
         return Ok(true);
     }
+    if cal_fire_queue_exists(conn) {
+        let cal_pending: i64 = conn.query_row(
+            "SELECT COUNT(1) FROM cal_fire_queue q
+             JOIN cal_events e ON e.id = q.event_id
+             WHERE q.fired = 0 AND e.deleted_at IS NULL",
+            [],
+            |r| r.get(0),
+        )?;
+        if cal_pending > 0 {
+            return Ok(true);
+        }
+    }
     let review = get_setting(conn, "review_remind_time")?.unwrap_or_default();
     Ok(!review.trim().is_empty())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DueCalReminder {
+    pub fire_id: i64,
+    pub event_id: i64,
+    pub title: String,
+    pub location: Option<String>,
+    pub occurrence_start: String,
+    pub fire_at_utc: i64,
+}
+
+pub fn cal_fire_queue_exists(conn: &Connection) -> bool {
+    conn.query_row(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cal_fire_queue'",
+        [],
+        |_| Ok(()),
+    )
+    .is_ok()
+}
+
+pub fn next_due_cal_reminder(conn: &Connection) -> ChecklistResult<Option<DueCalReminder>> {
+    if !cal_fire_queue_exists(conn) {
+        return Ok(None);
+    }
+    let mut stmt = conn.prepare(
+        "SELECT q.id, q.event_id, e.title, e.location, q.occurrence_start,
+                COALESCE(q.snoozed_until, q.fire_at_utc) AS eff_due
+         FROM cal_fire_queue q
+         JOIN cal_events e ON e.id = q.event_id
+         WHERE q.fired = 0 AND e.deleted_at IS NULL
+         ORDER BY eff_due ASC
+         LIMIT 1",
+    )?;
+    let row = stmt
+        .query_row([], |r| {
+            Ok(DueCalReminder {
+                fire_id: r.get(0)?,
+                event_id: r.get(1)?,
+                title: r.get(2)?,
+                location: r.get(3)?,
+                occurrence_start: r.get(4)?,
+                fire_at_utc: r.get(5)?,
+            })
+        })
+        .optional()?;
+    Ok(row)
+}
+
+pub fn due_cal_reminders_up_to(
+    conn: &Connection,
+    threshold_utc: i64,
+) -> ChecklistResult<Vec<DueCalReminder>> {
+    if !cal_fire_queue_exists(conn) {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare(
+        "SELECT q.id, q.event_id, e.title, e.location, q.occurrence_start,
+                COALESCE(q.snoozed_until, q.fire_at_utc) AS eff_due
+         FROM cal_fire_queue q
+         JOIN cal_events e ON e.id = q.event_id
+         WHERE q.fired = 0 AND e.deleted_at IS NULL
+           AND COALESCE(q.snoozed_until, q.fire_at_utc) <= ?1
+         ORDER BY eff_due ASC",
+    )?;
+    let rows = stmt
+        .query_map([threshold_utc], |r| {
+            Ok(DueCalReminder {
+                fire_id: r.get(0)?,
+                event_id: r.get(1)?,
+                title: r.get(2)?,
+                location: r.get(3)?,
+                occurrence_start: r.get(4)?,
+                fire_at_utc: r.get(5)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+pub fn mark_cal_fire_fired(conn: &Connection, fire_ids: &[i64]) -> ChecklistResult<()> {
+    if fire_ids.is_empty() || !cal_fire_queue_exists(conn) {
+        return Ok(());
+    }
+    for &id in fire_ids {
+        conn.execute("UPDATE cal_fire_queue SET fired = 1 WHERE id = ?1", [id])?;
+    }
+    Ok(())
+}
+
+pub fn snooze_cal_fire(
+    conn: &Connection,
+    fire_id: i64,
+    minutes: i64,
+    now_utc: i64,
+) -> ChecklistResult<()> {
+    if !cal_fire_queue_exists(conn) {
+        return Ok(());
+    }
+    let until = now_utc + minutes.max(1) * 60;
+    conn.execute(
+        "UPDATE cal_fire_queue SET snoozed_until = ?1, fired = 0 WHERE id = ?2",
+        params![until, fire_id],
+    )?;
+    Ok(())
 }
 
 pub fn now_local() -> NaiveDateTime {
