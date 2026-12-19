@@ -6,6 +6,7 @@ import { isTauriRuntime } from "@/lib/api";
 import { buildMdAssetUrl } from "@/lib/markdownApi";
 import { useAppStore } from "@/store/useAppStore";
 import { useMarkdownStore, type MdTabState } from "@/store/useMarkdownStore";
+import type { WikilinkHoverInfo } from "../editor/CodeMirrorEditor";
 import { normalizeWikilinkNeedle } from "../knowledge/wikilink";
 import { renderMarkdown } from "./markdownRenderer";
 import { interpolateScrollTop, type SourceLineAnchor } from "./scrollSync";
@@ -18,6 +19,7 @@ export interface MarkdownPreviewPaneProps {
   onToggleTaskLine?: (lineNumber: number, checked: boolean) => void;
   onOpenLink?: (href: string) => void;
   onOpenWikilink?: (target: string, heading: string | null) => void;
+  onHoverWikilink?: (info: WikilinkHoverInfo | null) => void;
 }
 
 export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
@@ -27,6 +29,7 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
   onToggleTaskLine,
   onOpenLink,
   onOpenWikilink,
+  onHoverWikilink,
 }: MarkdownPreviewPaneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -174,6 +177,30 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
     onOpenLink?.(rawHref);
   };
 
+  const handleContentMouseOver = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    const anchor = target?.closest<HTMLAnchorElement>("a.md-wikilink");
+    if (!anchor || anchor.classList.contains("md-wikilink-unresolved")) {
+      onHoverWikilink?.(null);
+      return;
+    }
+    const wikiTarget = anchor.dataset.wikilinkTarget;
+    if (!wikiTarget) return;
+    onHoverWikilink?.({
+      target: wikiTarget,
+      heading: anchor.dataset.wikilinkHeading ?? null,
+      rect: anchor.getBoundingClientRect(),
+      ctrlKey: e.ctrlKey || e.metaKey,
+    });
+  };
+
+  const handleContentMouseOut = (e: React.MouseEvent<HTMLDivElement>) => {
+    const related = e.relatedTarget as HTMLElement | null;
+    if (!related?.closest?.("a.md-wikilink")) {
+      onHoverWikilink?.(null);
+    }
+  };
+
   return (
     <div
       ref={containerRef}
@@ -200,6 +227,8 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
           ref={contentRef}
           className="md-preview-body"
           onClick={handleContentClick}
+          onMouseOver={handleContentMouseOver}
+          onMouseOut={handleContentMouseOut}
           onChange={handleContentChange}
           dangerouslySetInnerHTML={{ __html: html }}
         />

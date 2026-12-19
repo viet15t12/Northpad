@@ -27,17 +27,31 @@ import {
   CommandPaletteModal,
   type MarkdownPaletteCommand,
 } from "./components/CommandPaletteModal";
+import {
+  HoverPreviewPopover,
+  type HoverPreviewState,
+} from "./components/HoverPreviewPopover";
 import { QuickSwitcherModal } from "./components/QuickSwitcherModal";
 import { WikilinkDisambigModal } from "./components/WikilinkDisambigModal";
+import { WikilinkRenameModal } from "./components/WikilinkRenameModal";
 import { createAutosaveScheduler } from "./editor/autosave";
 import { BacklinksPanel } from "./editor/BacklinksPanel";
-import { CodeMirrorEditor, type MarkdownEditorHandle } from "./editor/CodeMirrorEditor";
+import {
+  CodeMirrorEditor,
+  type MarkdownEditorHandle,
+  type WikilinkHoverInfo,
+} from "./editor/CodeMirrorEditor";
 import { EditorToolbar } from "./editor/EditorToolbar";
 import { GitDiffView } from "./editor/GitDiffView";
 import { ImageViewer } from "./editor/ImageViewer";
 import { MathEditorPopup } from "./editor/MathEditorPopup";
 import { OutlinePanel } from "./editor/OutlinePanel";
+import { PropertiesBar } from "./editor/PropertiesBar";
 import { TableToolbar } from "./editor/TableToolbar";
+import {
+  applyTextRangePatch,
+  type TextRangePatch,
+} from "./knowledge/frontmatter";
 import {
   normalizeForSearch,
   noteKeyForTab,
@@ -88,6 +102,11 @@ export default function MarkdownWorkspace() {
     setBrowserPreviewSession,
     stopBrowserPreview,
     patchTabKnowledgeInRam,
+    pendingRenamePlan,
+    dismissPendingRenamePlan,
+    applyPendingRenamePlan,
+    settings,
+    setSetting,
     clearError,
   } = useMarkdownStore();
 
@@ -114,6 +133,11 @@ export default function MarkdownWorkspace() {
     heading: string | null;
     candidates: MdIndexedNote[];
   } | null>(null);
+  const [propertiesForceOpen, setPropertiesForceOpen] = useState(false);
+  const [hoverPreview, setHoverPreview] = useState<HoverPreviewState | null>(null);
+  const hoverShowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const plainHoverEnabled = settings["editor.hoverPreviewPlain"] !== "false";
 
   const [mathPopup, setMathPopup] = useState<{
     open: boolean;
@@ -293,6 +317,8 @@ export default function MarkdownWorkspace() {
     setCursorInTable(false);
     setTablePickerOpen(false);
     setEditTarget(null);
+    setPropertiesForceOpen(false);
+    setHoverPreview(null);
     const cur = useMarkdownStore.getState().tabs.find((t) => t.id === activeTabId);
     setCursorPos({ line: cur?.cursorLine ?? 1, col: cur?.cursorCol ?? 1 });
   }, [activeTabId]);
@@ -552,6 +578,56 @@ export default function MarkdownWorkspace() {
     }
   };
 
+  const handleHoverWikilink = (info: WikilinkHoverInfo | null) => {
+    if (hoverShowTimerRef.current) {
+      clearTimeout(hoverShowTimerRef.current);
+      hoverShowTimerRef.current = null;
+    }
+    if (!info) {
+      if (hoverHideTimerRef.current) clearTimeout(hoverHideTimerRef.current);
+      hoverHideTimerRef.current = setTimeout(() => {
+        setHoverPreview(null);
+      }, 180);
+      return;
+    }
+    if (!info.ctrlKey && !plainHoverEnabled) return;
+    if (hoverHideTimerRef.current) {
+      clearTimeout(hoverHideTimerRef.current);
+      hoverHideTimerRef.current = null;
+    }
+
+    const delay = info.ctrlKey ? 200 : 500;
+    hoverShowTimerRef.current = setTimeout(() => {
+      const store = useMarkdownStore.getState();
+      const curKey = activeTab ? noteKeyForTab(activeTab) : null;
+      const sourceNote = curKey ? store.knowledgeNotesByKey[curKey] ?? null : null;
+      const res = resolveWikilink(
+        info.target,
+        sourceNote,
+        store.knowledgeNotesByKey,
+        store.knowledgeKeysByNeedle,
+      );
+      if (res.status === "resolved") {
+        setHoverPreview({
+          note: res.note,
+          heading: info.heading,
+          rect: info.rect,
+        });
+      }
+    }, delay);
+  };
+
+  const handleApplyFrontmatterPatch = (patch: TextRangePatch) => {
+    if (!activeTab || activeTab.isImage) return;
+    // Ưu tiên dispatch trực tiếp 1 transaction lên CodeMirror để giữ Undo history & vị trí con trỏ
+    const appliedInCm = editorRef.current?.replaceRange(patch.from, patch.to, patch.insert);
+    if (!appliedInCm) {
+      const nextContent = applyTextRangePatch(activeTab.content, patch);
+      updateTabContent(activeTab.id, nextContent);
+      patchTabKnowledgeInRam(activeTab.id, nextContent);
+    }
+  };
+
   const paletteCommands = useMemo<MarkdownPaletteCommand[]>(() => {
     const store = useMarkdownStore.getState();
     const list: MarkdownPaletteCommand[] = [
@@ -699,6 +775,33 @@ export default function MarkdownWorkspace() {
           shortcut: "Ctrl+Shift+B",
           run: () => void toggleBrowserPreview(),
         },
+        {
+          id: "fold-all",
+          category: "Soạn thảo",
+          label: "Gập tất cả tiêu đề & khối (Fold All)",
+          run: () => editorRef.current?.foldAll(),
+        },
+        {
+          id: "unfold-all",
+          category: "Soạn thảo",
+          label: "Mở tất cả tiêu đề & khối (Unfold All)",
+          run: () => editorRef.current?.unfoldAll(),
+        },
+        {
+          id: "toggle-properties",
+          category: "Thuộc tính",
+          label: "Hiển thị / Thêm thuộc tính tài liệu (Properties)",
+          run: () => setPropertiesForceOpen((v) => !v),
+        },
+        {
+          id: "toggle-plain-hover",
+          category: "Cài đặt",
+          label: plainHoverEnabled
+            ? "Hover Preview: Chuyển sang chỉ hiện khi giữ Ctrl"
+            : "Hover Preview: Bật xem trước khi rê chuột thường (500ms)",
+          run: () =>
+            void setSetting("editor.hoverPreviewPlain", plainHoverEnabled ? "false" : "true"),
+        },
       );
     }
 
@@ -710,6 +813,7 @@ export default function MarkdownWorkspace() {
     activeSidePanel,
     outlineOpen,
     rightPanelTab,
+    plainHoverEnabled,
     createStandaloneDoc,
     setSidebarTab,
     toggleSidebar,
@@ -717,6 +821,7 @@ export default function MarkdownWorkspace() {
     setRightPanelTab,
     saveTab,
     setTabViewMode,
+    setSetting,
   ]);
 
   return (
@@ -957,6 +1062,11 @@ export default function MarkdownWorkspace() {
                   visible={cursorInTable && activeTab.viewMode !== "preview"}
                   onAction={(action) => editorRef.current?.runTableAction(action)}
                 />
+                <PropertiesBar
+                  content={activeTab.content}
+                  forceOpen={propertiesForceOpen}
+                  onApplyPatch={handleApplyFrontmatterPatch}
+                />
               </>
             )}
 
@@ -1002,6 +1112,7 @@ export default function MarkdownWorkspace() {
                         onOpenTablePicker={() => setTablePickerOpen(true)}
                         onOpenLink={handleOpenMarkdownLink}
                         onOpenWikilink={handleOpenWikilink}
+                        onHoverWikilink={handleHoverWikilink}
                       />
                     </div>
                   )}
@@ -1025,6 +1136,7 @@ export default function MarkdownWorkspace() {
                         }
                         onOpenLink={handleOpenMarkdownLink}
                         onOpenWikilink={handleOpenWikilink}
+                        onHoverWikilink={handleHoverWikilink}
                       />
                     </div>
                   )}
@@ -1189,6 +1301,30 @@ export default function MarkdownWorkspace() {
           openIndexedNote(note, heading);
         }}
         onClose={() => setDisambigState(null)}
+      />
+
+      {/* Xem trước nhanh nội dung Wikilink khi rê chuột (Hover Page Preview) */}
+      <HoverPreviewPopover
+        preview={hoverPreview}
+        onMouseEnter={() => {
+          if (hoverHideTimerRef.current) {
+            clearTimeout(hoverHideTimerRef.current);
+            hoverHideTimerRef.current = null;
+          }
+        }}
+        onMouseLeave={() => {
+          if (hoverHideTimerRef.current) clearTimeout(hoverHideTimerRef.current);
+          hoverHideTimerRef.current = setTimeout(() => setHoverPreview(null), 160);
+        }}
+        onOpenNote={(note, heading) => openIndexedNote(note, heading)}
+        onClose={() => setHoverPreview(null)}
+      />
+
+      {/* Xác nhận & báo kết quả cập nhật Wikilinks sau khi Rename / Move */}
+      <WikilinkRenameModal
+        plan={pendingRenamePlan}
+        onApply={applyPendingRenamePlan}
+        onClose={dismissPendingRenamePlan}
       />
     </div>
   );

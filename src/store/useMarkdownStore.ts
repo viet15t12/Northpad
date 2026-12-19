@@ -19,6 +19,13 @@ import {
 } from "@/lib/markdownApi";
 import { parseMarkdownKnowledge } from "@/features/markdown/knowledge/parser";
 import {
+  buildRenameLinkPlan,
+  hasInvalidWikilinkTitleChars,
+  rewriteWikilinksInMarkdown,
+  type RenameLinkPlan,
+} from "@/features/markdown/knowledge/renameLinks";
+import type { RenameSyncSummary } from "@/features/markdown/components/WikilinkRenameModal";
+import {
   buildKnowledgeMaps,
   normalizeWikilinkNeedle,
   noteKeyForTab,
@@ -160,6 +167,7 @@ interface MarkdownStoreState {
   knowledgeKeysByNeedle: Record<string, string[]>;
   backlinksByTarget: Record<string, MdBacklinkHit[]>;
   knowledgeLoaded: boolean;
+  pendingRenamePlan: RenameLinkPlan | null;
   settings: Record<string, string>;
   snippets: MdSnippet[];
   gitInfoByRepo: Record<string, MdGitRepoInfo>;
@@ -185,6 +193,8 @@ interface MarkdownStoreState {
     changedDocId?: string | null;
   }) => Promise<void>;
   patchTabKnowledgeInRam: (tabId: string, content: string) => void;
+  dismissPendingRenamePlan: () => void;
+  applyPendingRenamePlan: (plan: RenameLinkPlan) => Promise<RenameSyncSummary>;
 
   createFolder: (name: string, parentId?: string | null) => Promise<MdFolder | null>;
   renameFolder: (id: string, name: string) => Promise<void>;
@@ -299,6 +309,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
   knowledgeKeysByNeedle: {},
   backlinksByTarget: {},
   knowledgeLoaded: false,
+  pendingRenamePlan: null,
   settings: {},
   snippets: DEFAULT_BROWSER_SNIPPETS,
   gitInfoByRepo: {},
@@ -566,6 +577,98 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
     });
   },
 
+  dismissPendingRenamePlan: () => set({ pendingRenamePlan: null }),
+
+  applyPendingRenamePlan: async (plan) => {
+    let updatedFiles = 0;
+    let updatedLinks = 0;
+    const failures: RenameSyncSummary["failures"] = [];
+
+    for (const { sourceNote } of plan.affectedSources) {
+      const openTab = get().tabs.find(
+        (t) =>
+          t.loaded &&
+          !t.isImage &&
+          ((sourceNote.sourceKind === "standalone" &&
+            t.sourceKind === "standalone" &&
+            t.docId === sourceNote.docId) ||
+            (sourceNote.sourceKind === "repo" &&
+              t.sourceKind === "repo" &&
+              t.repoId === sourceNote.repoId &&
+              t.relPath === sourceNote.relPath)),
+      );
+
+      if (openTab) {
+        const res = rewriteWikilinksInMarkdown(openTab.content, sourceNote, plan);
+        if (res.replacedCount === 0) continue;
+        const wasDirty = openTab.isDirty;
+        get().updateTabContent(openTab.id, res.content);
+        get().patchTabKnowledgeInRam(openTab.id, res.content);
+        if (!wasDirty) {
+          const ok = await get().saveTab(openTab.id);
+          if (!ok) {
+            failures.push({
+              title: sourceNote.title,
+              relPath: sourceNote.relPath,
+              reason: "Không thể lưu tab do xung đột mtime ngoài đĩa (đã giữ bản sửa trên RAM).",
+            });
+            continue;
+          }
+        }
+        updatedFiles++;
+        updatedLinks += res.replacedCount;
+        continue;
+      }
+
+      if (!isTauriRuntime()) continue;
+      try {
+        const file = await markdownApi.readFile({
+          sourceKind: sourceNote.sourceKind,
+          docId: sourceNote.docId,
+          repoId: sourceNote.repoId,
+          relPath: sourceNote.relPath,
+        });
+        const res = rewriteWikilinksInMarkdown(file.content, sourceNote, plan);
+        if (res.replacedCount === 0) continue;
+
+        await markdownApi.writeFile({
+          sourceKind: sourceNote.sourceKind,
+          docId: sourceNote.docId,
+          repoId: sourceNote.repoId,
+          relPath: sourceNote.relPath,
+          content: res.content,
+          expectedMtimeMs: file.mtimeMs,
+        });
+        updatedFiles++;
+        updatedLinks += res.replacedCount;
+
+        if (sourceNote.sourceKind === "standalone" && sourceNote.docId) {
+          void get().refreshKnowledgeIndex({ full: false, changedDocId: sourceNote.docId });
+        } else if (sourceNote.sourceKind === "repo" && sourceNote.repoId && sourceNote.relPath) {
+          void get().refreshKnowledgeIndex({
+            full: false,
+            changedRepoId: sourceNote.repoId,
+            changedRelPaths: [sourceNote.relPath],
+          });
+        }
+      } catch (err) {
+        const msg = String(err);
+        failures.push({
+          title: sourceNote.title,
+          relPath: sourceNote.relPath,
+          reason: msg.includes("CONFLICT:")
+            ? "File đã thay đổi ngoài đĩa trong lúc cập nhật (lệch mtime) — đã bỏ qua."
+            : msg,
+        });
+      }
+    }
+
+    if (failures.length === 0) {
+      set({ pendingRenamePlan: null });
+    }
+    return { updatedFiles, updatedLinks, failures };
+  },
+
   createFolder: async (name, parentId = null) => {
     const trimmed = name.trim();
     if (!trimmed) return null;
@@ -662,6 +765,34 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
   renameStandaloneDoc: async (id, title) => {
     const trimmed = title.trim();
     if (!trimmed) return;
+    if (hasInvalidWikilinkTitleChars(trimmed)) {
+      set({
+        error: "Tên tài liệu không được chứa các ký tự |, #, [, ] vì sẽ làm hỏng cú pháp wikilink.",
+      });
+      return;
+    }
+
+    // Chụp snapshot TRƯỚC khi rename để tránh race với watcher/index
+    const preState = get();
+    const oldNote = preState.knowledgeNotesByKey[`standalone:${id}`] ?? null;
+    const oldDoc = preState.documents.find((d) => d.id === id) ?? null;
+    const newVirtualRel = buildVirtualDocRelPath(
+      trimmed,
+      oldDoc?.folderId ?? null,
+      preState.folders,
+    );
+    const renamePlan =
+      oldNote && oldNote.title !== trimmed
+        ? buildRenameLinkPlan({
+            oldNote,
+            newTitle: trimmed,
+            newRelPath: newVirtualRel,
+            preNotesByKey: preState.knowledgeNotesByKey,
+            preKeysByNeedle: preState.knowledgeKeysByNeedle,
+            preBacklinksByTarget: preState.backlinksByTarget,
+          })
+        : null;
+
     if (isTauriRuntime()) {
       try {
         await markdownApi.renameDoc(id, trimmed);
@@ -677,6 +808,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
       tabs: s.tabs.map((t) =>
         t.sourceKind === "standalone" && t.docId === id ? { ...t, title: trimmed } : t,
       ),
+      ...(renamePlan ? { pendingRenamePlan: renamePlan } : {}),
     }));
     void get().refreshKnowledgeIndex({ full: false, changedDocId: id });
   },
@@ -899,8 +1031,28 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
 
   renameRepoEntry: async (repoId, oldRelPath, newRelPath) => {
     if (!isTauriRuntime()) return;
+    // Chụp snapshot TRƯỚC khi rename/move để không bị watcher xoá key cũ trước khi tính backlinks
+    const preState = get();
+    const normOld = oldRelPath.replace(/\\/g, "/").replace(/^\/+/, "");
+    const oldNote = preState.knowledgeNotesByKey[`repo:${repoId}:${normOld}`] ?? null;
+
     try {
       const finalRel = await markdownApi.repoRenameEntry(repoId, oldRelPath, newRelPath);
+      const normFinal = finalRel.replace(/\\/g, "/").replace(/^\/+/, "");
+      const newFileName = normFinal.split("/").pop() ?? normFinal;
+      const newTitle = newFileName.replace(/\.(md|mdx)$/i, "");
+      const renamePlan =
+        oldNote && /\.(md|mdx)$/i.test(normFinal) && normOld !== normFinal
+          ? buildRenameLinkPlan({
+              oldNote,
+              newTitle,
+              newRelPath: normFinal,
+              preNotesByKey: preState.knowledgeNotesByKey,
+              preKeysByNeedle: preState.knowledgeKeysByNeedle,
+              preBacklinksByTarget: preState.backlinksByTarget,
+            })
+          : null;
+
       const repo = get().repos.find((r) => r.id === repoId);
       const oldPrefix = `${oldRelPath}/`;
       const cachePrefix = `${repoId}:${oldRelPath}`;
@@ -914,6 +1066,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
         }
         return {
           repoTreeCache: nextCache,
+          ...(renamePlan ? { pendingRenamePlan: renamePlan } : {}),
           tabs: s.tabs.map((t) => {
             if (t.sourceKind !== "repo" || t.repoId !== repoId || !t.relPath) return t;
             if (t.relPath === oldRelPath) {
@@ -947,6 +1100,11 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
       if (newParent !== oldParent) {
         await get().loadRepoDir(repoId, newParent);
       }
+      void get().refreshKnowledgeIndex({
+        full: false,
+        changedRepoId: repoId,
+        changedRelPaths: [normOld, normFinal],
+      });
     } catch (err) {
       set({ error: String(err) });
     }
