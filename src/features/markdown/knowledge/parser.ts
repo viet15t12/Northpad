@@ -4,6 +4,8 @@
 // - Trích heading `# ...` (ngoài code fence)
 // - Bỏ qua hoàn toàn fenced code block (``` / ~~~) và inline code (`...`).
 
+import { parseFrontmatterDocument } from "./frontmatter.ts";
+
 export interface MdIndexedHeading {
   text: string;
   lineNumber: number;
@@ -215,54 +217,17 @@ function extractTagsFromSegment(segment: string, tags: string[], seen: Set<strin
   }
 }
 
-function parseFrontmatterTags(lines: string[], tags: string[], seen: Set<string>): number {
-  if (lines.length === 0 || lines[0].trim() !== "---") return 0;
-  let endIdx = -1;
-  for (let i = 1; i < lines.length; i++) {
-    const trimmed = lines[i].trim();
-    if (trimmed === "---" || trimmed === "...") {
-      endIdx = i;
-      break;
-    }
-  }
-  if (endIdx === -1) return 0;
-
-  let inTagList = false;
-  for (let i = 1; i < endIdx; i++) {
-    const line = lines[i];
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-
-    if (inTagList) {
-      if (trimmed.startsWith("- ")) {
-        pushUniqueTag(tags, seen, trimmed.slice(2));
-        continue;
-      } else if (line.startsWith(" ") || line.startsWith("\t")) {
-        continue;
-      } else {
-        inTagList = false;
+function extractFrontmatterTags(source: string, tags: string[], seen: Set<string>): number {
+  const fm = parseFrontmatterDocument(source);
+  if (!fm.hasFrontmatter) return 0;
+  for (const entry of fm.entries) {
+    if (entry.kind === "tags" && Array.isArray(entry.value)) {
+      for (const rawTag of entry.value) {
+        pushUniqueTag(tags, seen, rawTag);
       }
     }
-
-    const colonIdx = line.indexOf(":");
-    if (colonIdx === -1) continue;
-    const key = line.slice(0, colonIdx).trim().toLowerCase();
-    if (key !== "tags" && key !== "tag") continue;
-
-    const rest = line.slice(colonIdx + 1).trim();
-    if (!rest) {
-      inTagList = true;
-      continue;
-    }
-
-    const inner =
-      rest.startsWith("[") && rest.endsWith("]") ? rest.slice(1, -1) : rest;
-    for (const part of inner.split(",")) {
-      pushUniqueTag(tags, seen, part);
-    }
   }
-
-  return endIdx + 1;
+  return fm.bodyStartLineIndex;
 }
 
 function parseFenceOpen(trimmed: string): { ch: string; len: number } | null {
@@ -288,7 +253,7 @@ export function parseMarkdownKnowledge(source: string): MdParsedKnowledge {
   const tags: string[] = [];
   const seenTags = new Set<string>();
 
-  const startIdx = parseFrontmatterTags(lines, tags, seenTags);
+  const startIdx = extractFrontmatterTags(source, tags, seenTags);
   let activeFence: { ch: string; len: number } | null = null;
 
   for (let i = startIdx; i < lines.length; i++) {

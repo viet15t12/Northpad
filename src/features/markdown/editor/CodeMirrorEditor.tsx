@@ -51,6 +51,13 @@ import {
 import { createSnippetExtension } from "./snippetExpansion";
 import type { TableToolbarAction } from "./TableToolbar";
 import {
+  createMarkdownFoldExtension,
+  restoreTabFoldedLines,
+  runFoldAll,
+  runUnfoldAll,
+  saveTabFoldedLines,
+} from "./markdownFold";
+import {
   createWikilinkCompletionSource,
   extractWikilinkAtPos,
   wikilinkDecorationPlugin,
@@ -76,8 +83,18 @@ export interface MarkdownEditorHandle {
   scrollToLine: (lineNumber: number) => void;
   openSearch: () => void;
   toggleTaskAtLine: (lineNumber: number, checked: boolean) => void;
+  replaceRange: (from: number, to: number, insert: string) => boolean;
+  foldAll: () => void;
+  unfoldAll: () => void;
   flushContent: () => string | null;
   focus: () => void;
+}
+
+export interface WikilinkHoverInfo {
+  target: string;
+  heading: string | null;
+  rect: DOMRect;
+  ctrlKey: boolean;
 }
 
 export interface CodeMirrorEditorProps {
@@ -90,6 +107,7 @@ export interface CodeMirrorEditorProps {
   onOpenTablePicker?: () => void;
   onOpenLink?: (href: string) => void;
   onOpenWikilink?: (target: string, heading: string | null) => void;
+  onHoverWikilink?: (info: WikilinkHoverInfo | null) => void;
 }
 
 function extractMarkdownLinkAtPos(
@@ -321,6 +339,24 @@ const northpadEditorTheme = EditorView.theme({
     borderRadius: "3px",
     backgroundColor: "color-mix(in srgb, var(--primary) 8%, transparent)",
   },
+  ".cm-foldGutter .cm-gutterElement": {
+    padding: "0 3px",
+    cursor: "pointer",
+    color: "var(--muted-foreground)",
+    userSelect: "none",
+  },
+  ".cm-foldGutter .cm-gutterElement:hover": {
+    color: "var(--foreground)",
+  },
+  ".cm-foldPlaceholder": {
+    backgroundColor: "color-mix(in srgb, var(--primary) 12%, transparent)",
+    border: "1px solid color-mix(in srgb, var(--primary) 30%, transparent)",
+    color: "var(--primary)",
+    borderRadius: "4px",
+    padding: "0 4px",
+    margin: "0 3px",
+    fontSize: "0.85em",
+  },
 });
 
 // Decoration hiển thị trực tiếp màu chữ/nền của <span style="color:..."> và <mark style="background-color:..."> trong Editor
@@ -375,6 +411,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       onOpenTablePicker,
       onOpenLink,
       onOpenWikilink,
+      onHoverWikilink,
     } = props;
     const hostRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
@@ -403,6 +440,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       onOpenTablePicker,
       onOpenLink,
       onOpenWikilink,
+      onHoverWikilink,
       title: tab.title,
     });
     callbacksRef.current = {
@@ -414,6 +452,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       onOpenTablePicker,
       onOpenLink,
       onOpenWikilink,
+      onHoverWikilink,
       title: tab.title,
     };
 
@@ -489,6 +528,23 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
           changes: { from: boxPos, to: boxPos + 1, insert: checked ? "x" : " " },
         });
       },
+      replaceRange: (from, to, insert) => {
+        const view = viewRef.current;
+        if (!view) return false;
+        const docLen = view.state.doc.length;
+        const safeFrom = Math.max(0, Math.min(docLen, from));
+        const safeTo = Math.max(safeFrom, Math.min(docLen, to));
+        view.dispatch({
+          changes: { from: safeFrom, to: safeTo, insert },
+        });
+        return true;
+      },
+      foldAll: () => {
+        if (viewRef.current) runFoldAll(viewRef.current);
+      },
+      unfoldAll: () => {
+        if (viewRef.current) runUnfoldAll(viewRef.current);
+      },
       flushContent: () => flushPendingContent(),
       focus: () => {
         viewRef.current?.focus();
@@ -504,6 +560,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
         doc: tab.content,
         extensions: [
           lineNumbers(),
+          createMarkdownFoldExtension(),
           highlightActiveLine(),
           drawSelection(),
           history(),
@@ -612,6 +669,30 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
               }
               return false;
             },
+            mousemove: (event, view) => {
+              const targetEl = event.target as HTMLElement | null;
+              const wikiEl = targetEl?.closest?.(".cm-md-wikilink") as HTMLElement | null;
+              if (!wikiEl) {
+                callbacksRef.current.onHoverWikilink?.(null);
+                return false;
+              }
+              const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+              if (pos === null) return false;
+              const wiki = extractWikilinkAtPos(view.state.doc, pos);
+              if (wiki) {
+                callbacksRef.current.onHoverWikilink?.({
+                  target: wiki.target,
+                  heading: wiki.heading,
+                  rect: wikiEl.getBoundingClientRect(),
+                  ctrlKey: event.ctrlKey || event.metaKey,
+                });
+              }
+              return false;
+            },
+            mouseleave: () => {
+              callbacksRef.current.onHoverWikilink?.(null);
+              return false;
+            },
             paste: (event, view) =>
               handleSmartPaste(view, event, async (bytes, ext) => {
                 if (!isTauriRuntime()) {
@@ -679,6 +760,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       lastSyncedContentRef.current = tab.content;
       const view = new EditorView({ state, parent: host });
       viewRef.current = view;
+      restoreTabFoldedLines(tab.id, view);
 
       // Ctrl + lăn chuột để phóng to / thu nhỏ cỡ chữ trong trình soạn thảo
       let saveFontTimer: ReturnType<typeof setTimeout> | null = null;
@@ -706,6 +788,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       return () => {
         host.removeEventListener("wheel", onWheel);
         if (saveFontTimer) clearTimeout(saveFontTimer);
+        saveTabFoldedLines(tab.id, view);
         flushPendingContent();
         if (cursorTimerRef.current) {
           clearTimeout(cursorTimerRef.current);
