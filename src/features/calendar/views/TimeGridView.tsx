@@ -27,7 +27,7 @@ export interface QuickCreateSlot {
 }
 
 interface TimeGridViewProps {
-  mode: "day" | "week";
+  mode: "day" | "week" | "ndays";
   onQuickCreate: (slot: QuickCreateSlot) => void;
   onSelectEvent: (occ: CalOccurrence, rect: DOMRect) => void;
   onEditEvent: (occ: CalOccurrence) => void;
@@ -77,17 +77,26 @@ export function TimeGridView({
   const [drag, setDrag] = useState<DragState | null>(null);
 
   const days = useMemo(() => {
+    const base = new Date(
+      anchorDate.getFullYear(),
+      anchorDate.getMonth(),
+      anchorDate.getDate(),
+    );
     if (mode === "day") {
-      return [
-        new Date(
-          anchorDate.getFullYear(),
-          anchorDate.getMonth(),
-          anchorDate.getDate(),
-        ),
-      ];
+      return [base];
+    }
+    if (mode === "ndays") {
+      return Array.from({ length: settings.nDaysCount }, (_, i) => {
+        const d = new Date(base);
+        d.setDate(d.getDate() + i);
+        return d;
+      });
     }
     return getWeekDays(anchorDate, settings.weekStart, settings.hideWeekends);
-  }, [mode, anchorDate, settings.weekStart, settings.hideWeekends]);
+  }, [mode, anchorDate, settings.weekStart, settings.hideWeekends, settings.nDaysCount]);
+
+  const workStartHour = Number(settings.workStart.split(":")[0]) || 8;
+  const workEndHour = Number(settings.workEnd.split(":")[0]) || 17;
 
   useEffect(() => {
     const id = window.setInterval(() => setNowTick(new Date()), 60_000);
@@ -472,13 +481,18 @@ export function TimeGridView({
                   });
                 }}
               >
-                {HOURS.map((h) => (
-                  <div
-                    key={h}
-                    style={{ height: `${hourHeight}px` }}
-                    className="border-b border-border/50"
-                  />
-                ))}
+                {HOURS.map((h) => {
+                  const outsideWork = h < workStartHour || h >= workEndHour;
+                  return (
+                    <div
+                      key={h}
+                      style={{ height: `${hourHeight}px` }}
+                      className={`border-b border-border/50 ${
+                        outsideWork ? "bg-muted/25" : ""
+                      }`}
+                    />
+                  );
+                })}
 
                 {/* Current Time Indicator */}
                 {today && (
@@ -552,6 +566,10 @@ export function TimeGridView({
                         left: `calc(${leftPct}% + 2px)`,
                         width: `calc(${widthPct}% - 4px)`,
                         backgroundColor: bg,
+                        backgroundImage:
+                          item.occ.kind === "ooo"
+                            ? "repeating-linear-gradient(45deg, rgba(255,255,255,0.18) 0, rgba(255,255,255,0.18) 6px, transparent 6px, transparent 12px)"
+                            : undefined,
                       }}
                       onPointerDown={(e) => {
                         if (e.button !== 0) return;
@@ -613,6 +631,15 @@ export function TimeGridView({
                       />
 
                       <div className="truncate font-medium leading-tight">
+                        {item.occ.kind === "focus"
+                          ? "🎯 "
+                          : item.occ.kind === "ooo"
+                            ? "🚫 "
+                            : item.occ.kind === "workloc"
+                              ? "📍 "
+                              : item.occ.kind === "task"
+                                ? "☑ "
+                                : ""}
                         {item.occ.title}
                       </div>
                       <div className="truncate text-[10px] opacity-90">

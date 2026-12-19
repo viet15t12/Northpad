@@ -1,14 +1,26 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  BreakRange,
   CalCalendar,
+  CalCourse,
   CalEvent,
+  CalLink,
   CalOccurrence,
+  CalTag,
+  CalTerm,
+  CalendarChecklistTask,
+  CsvColumnMap,
+  CsvPreviewResponse,
   EventScope,
+  FreeSlot,
   IcsExportScope,
   IcsImportOptions,
   IcsImportReport,
   IcsPreviewResponse,
+  PeriodSlot,
   SearchFilter,
+  ShiftStatsReport,
+  ShiftTemplate,
   UpsertCalendarInput,
   UpsertEventInput,
 } from "./types";
@@ -101,4 +113,143 @@ export const calendarApi = {
     invoke<number>("cal_trash_purge", { olderThanDays: olderThanDays ?? null }),
 
   rebuildFireQueue: () => invoke<number>("cal_rebuild_fire_queue"),
+
+  // Stage 2
+  yearDensity: (year: number, calendarIds: number[]) =>
+    invoke<Record<string, number>>("cal_year_density", { year, calendarIds }),
+
+  checkConflicts: (startUtc: number, endUtc: number, excludeEventId?: number | null) =>
+    invoke<CalOccurrence[]>("cal_check_conflicts", {
+      startUtc,
+      endUtc,
+      excludeEventId: excludeEventId ?? null,
+    }),
+
+  findFreeSlots: (params: {
+    fromDate: string;
+    toDate: string;
+    durationMin: number;
+    workStart: string;
+    workEnd: string;
+    tzid?: string;
+    calendarIds: number[];
+  }) => invoke<FreeSlot[]>("cal_find_free_slots", params),
+
+  listTags: () => invoke<CalTag[]>("cal_list_tags"),
+  upsertTag: (name: string, color?: string | null) =>
+    invoke<CalTag>("cal_upsert_tag", { name, color: color ?? null }),
+  deleteTag: (id: number) => invoke<void>("cal_delete_tag", { id }),
+  listEventTags: (eventId: number) =>
+    invoke<CalTag[]>("cal_list_event_tags", { eventId }),
+  setEventTags: (eventId: number, tagIds: number[]) =>
+    invoke<CalTag[]>("cal_set_event_tags", { eventId, tagIds }),
+
+  listLinks: (eventId: number) => invoke<CalLink[]>("cal_list_links", { eventId }),
+  addLink: (eventId: number, module: string, refId: string) =>
+    invoke<void>("cal_add_link", { eventId, module, refId }),
+  removeLink: (eventId: number, module: string, refId: string) =>
+    invoke<void>("cal_remove_link", { eventId, module, refId }),
+
+  listChecklistTasks: () =>
+    invoke<CalendarChecklistTask[]>("cal_list_checklist_tasks"),
+  scheduleChecklistTask: (taskId: number, planDate: string | null) =>
+    invoke<void>("cal_schedule_checklist_task", { taskId, planDate }),
+  toggleChecklistTaskDone: (taskId: number, done: boolean) =>
+    invoke<void>("cal_toggle_checklist_task_done", { taskId, done }),
+
+  listShiftTemplates: (calendarId: number) =>
+    invoke<ShiftTemplate[]>("cal_list_shift_templates", { calendarId }),
+  upsertShiftTemplate: (input: {
+    id?: number;
+    calendarId: number;
+    name: string;
+    startTime?: string | null;
+    endTime?: string | null;
+    color?: string | null;
+    weight?: number;
+    reminderMin?: number | null;
+  }) => invoke<ShiftTemplate>("cal_upsert_shift_template", { input }),
+  deleteShiftTemplate: (id: number) =>
+    invoke<void>("cal_delete_shift_template", { id }),
+  generateShifts: (input: {
+    calendarId: number;
+    name: string;
+    cycle: (number | null)[];
+    startDate: string;
+    endDate: string;
+    tzid?: string;
+  }) => invoke<number>("cal_generate_shifts", { input }),
+  shiftStats: (calendarId: number, fromUtc: number, toUtc: number) =>
+    invoke<ShiftStatsReport>("cal_shift_stats", { calendarId, fromUtc, toUtc }),
+  exportShiftStatsCsv: (
+    calendarId: number,
+    fromUtc: number,
+    toUtc: number,
+    path: string,
+  ) =>
+    invoke<string>("cal_export_shift_stats_csv", {
+      calendarId,
+      fromUtc,
+      toUtc,
+      path,
+    }),
+
+  listTerms: (calendarId: number) =>
+    invoke<CalTerm[]>("cal_list_terms", { calendarId }),
+  upsertTerm: (input: {
+    id?: number;
+    calendarId: number;
+    name: string;
+    startDate: string;
+    endDate: string;
+    breaks?: BreakRange[];
+  }) => invoke<CalTerm>("cal_upsert_term", { input }),
+  deleteTerm: (id: number) => invoke<void>("cal_delete_term", { id }),
+
+  listCourses: (termId: number) =>
+    invoke<CalCourse[]>("cal_list_courses", { termId }),
+  upsertCourse: (input: {
+    id?: number;
+    termId: number;
+    code?: string | null;
+    name: string;
+    teacher?: string | null;
+    room?: string | null;
+    color?: string | null;
+  }) => invoke<CalCourse>("cal_upsert_course", { input }),
+  deleteCourse: (id: number) => invoke<void>("cal_delete_course", { id }),
+
+  getPeriodMap: () => invoke<PeriodSlot[]>("cal_get_period_map"),
+  savePeriodMap: (slots: PeriodSlot[]) =>
+    invoke<PeriodSlot[]>("cal_save_period_map", { slots }),
+  generateCourses: (
+    termId: number,
+    sessions: {
+      courseId: number;
+      weekday: number;
+      startPeriod?: number | null;
+      endPeriod?: number | null;
+      startTime?: string | null;
+      endTime?: string | null;
+      room?: string | null;
+    }[],
+    tzid?: string,
+  ) => invoke<number>("cal_generate_courses", { termId, sessions, tzid }),
+
+  previewCsv: (path: string) =>
+    invoke<CsvPreviewResponse>("cal_preview_csv", { path }),
+  importCsv: (
+    path: string,
+    calendarId: number,
+    columnMap: CsvColumnMap,
+    tzid?: string,
+  ) =>
+    invoke<number>("cal_import_csv", {
+      path,
+      calendarId,
+      columnMap,
+      tzid: tzid ?? null,
+    }),
+  exportCsv: (calendarIds: number[], path: string) =>
+    invoke<string>("cal_export_csv", { calendarIds, path }),
 };

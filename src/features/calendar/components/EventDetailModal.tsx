@@ -1,12 +1,16 @@
-import { useState } from "react";
-import { Bell, Plus, Repeat, Trash2, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { AlertTriangle, Bell, Plus, Repeat, Trash2, X } from "lucide-react";
+import { calendarApi } from "../api";
 import { useCalendarStore } from "../store/useCalendarStore";
 import {
   CALENDAR_COLORS,
+  type CalOccurrence,
+  type EventKind,
   type ReminderInput,
   type UpsertEventInput,
 } from "../types";
 import { parseDateStr, toDateStr, toLocalIso } from "../utils/dateUtils";
+import { solarToLunar } from "../utils/lunarUtils";
 import { RecurrenceModal } from "./RecurrenceModal";
 
 interface EventDetailModalProps {
@@ -28,6 +32,9 @@ export function EventDetailModal({
   const settings = useCalendarStore((s) => s.settings);
 
   const [title, setTitle] = useState(initial.title || "");
+  const [kind, setKind] = useState<EventKind>(
+    (initial.kind as EventKind) || "event",
+  );
   const [calendarId, setCalendarId] = useState(
     initial.calendarId || calendars[0]?.id || 1,
   );
@@ -65,9 +72,33 @@ export function EventDetailModal({
     initial.reminders ?? [{ minutesBefore: settings.defaultReminderMin }],
   );
   const [saving, setSaving] = useState(false);
+  const [conflicts, setConflicts] = useState<CalOccurrence[]>([]);
 
   const anchorDate = parseDateStr(startDate);
   const anchorCode = JS_DAY_TO_CODE[anchorDate.getDay()];
+  const anchorLunar = solarToLunar(anchorDate);
+  const lunarRuleValue = `LUNAR:${String(anchorLunar.month).padStart(2, "0")}-${String(anchorLunar.day).padStart(2, "0")}`;
+
+  useEffect(() => {
+    if (allDay || !busy) {
+      setConflicts([]);
+      return;
+    }
+    const sDt = new Date(`${startDate}T${startTime}:00`);
+    const eDt = new Date(`${endDate}T${endTime}:00`);
+    if (isNaN(sDt.getTime()) || isNaN(eDt.getTime()) || eDt <= sDt) {
+      setConflicts([]);
+      return;
+    }
+    void calendarApi
+      .checkConflicts(
+        Math.floor(sDt.getTime() / 1000),
+        Math.floor(eDt.getTime() / 1000),
+        initial.id ?? null,
+      )
+      .then(setConflicts)
+      .catch(() => setConflicts([]));
+  }, [allDay, busy, startDate, endDate, startTime, endTime, initial.id]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,6 +119,7 @@ export function EventDetailModal({
         payload = {
           ...initial,
           calendarId,
+          kind,
           title: title.trim(),
           allDay: true,
           tzid,
@@ -115,6 +147,7 @@ export function EventDetailModal({
         payload = {
           ...initial,
           calendarId,
+          kind,
           title: title.trim(),
           allDay: false,
           tzid,
@@ -170,6 +203,45 @@ export function EventDetailModal({
             placeholder="Thêm tiêu đề sự kiện"
             className="w-full border-b border-border bg-transparent pb-2 text-xl font-medium text-foreground outline-none focus:border-[#1a73e8]"
           />
+
+          {/* Event Kind Selector */}
+          <div className="flex flex-wrap gap-1.5 text-xs">
+            {(
+              [
+                { id: "event", label: "Sự kiện" },
+                { id: "task", label: "Việc cần làm" },
+                { id: "ooo", label: "Vắng mặt" },
+                { id: "focus", label: "Tập trung" },
+                { id: "workloc", label: "Địa điểm làm việc" },
+              ] as const
+            ).map((k) => (
+              <button
+                key={k.id}
+                type="button"
+                onClick={() => {
+                  setKind(k.id);
+                  if (k.id === "ooo" || k.id === "focus") setBusy(true);
+                }}
+                className={`rounded-full px-3 py-1 transition ${
+                  kind === k.id
+                    ? "bg-[#1a73e8] font-medium text-white"
+                    : "border border-border bg-background text-muted-foreground hover:bg-accent"
+                }`}
+              >
+                {k.label}
+              </button>
+            ))}
+          </div>
+
+          {conflicts.length > 0 && (
+            <div className="flex items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-600 dark:text-amber-400">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>
+                Trùng giờ với:{" "}
+                <strong>{conflicts.map((c) => c.title).join(", ")}</strong>
+              </span>
+            </div>
+          )}
 
           {/* Date & Time */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -252,6 +324,7 @@ export function EventDetailModal({
                   "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
                   `FREQ=MONTHLY;BYMONTHDAY=${anchorDate.getDate()}`,
                   "FREQ=YEARLY",
+                  lunarRuleValue,
                 ].includes(rrule)
                   ? rrule
                   : "__custom__"
@@ -276,7 +349,10 @@ export function EventDetailModal({
               <option value={`FREQ=MONTHLY;BYMONTHDAY=${anchorDate.getDate()}`}>
                 Hằng tháng vào ngày {anchorDate.getDate()}
               </option>
-              <option value="FREQ=YEARLY">Hằng năm</option>
+              <option value="FREQ=YEARLY">Hằng năm (dương lịch)</option>
+              <option value={lunarRuleValue}>
+                Hằng năm theo âm lịch ({anchorLunar.day}/{anchorLunar.month} ÂL)
+              </option>
               <option value="__custom__">
                 {rrule ? `Tuỳ chỉnh (${rrule})` : "Tuỳ chỉnh…"}
               </option>

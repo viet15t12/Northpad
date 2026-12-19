@@ -109,9 +109,12 @@ export function formatTimeShort(
 
 export function formatHeaderRange(
   anchor: Date,
-  viewMode: "day" | "week" | "month" | "agenda",
+  viewMode: "day" | "week" | "ndays" | "month" | "year" | "agenda",
   weekStart: 0 | 1,
 ): string {
+  if (viewMode === "year") {
+    return `Năm ${anchor.getFullYear()}`;
+  }
   if (viewMode === "day") {
     return `${WEEKDAY_FULL_VI[anchor.getDay()]}, ${anchor.getDate()} tháng ${anchor.getMonth() + 1}, ${anchor.getFullYear()}`;
   }

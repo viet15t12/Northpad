@@ -9,6 +9,7 @@ import {
   isToday,
   toDateStr,
 } from "../utils/dateUtils";
+import { formatLunarShort } from "../utils/lunarUtils";
 import {
   getOccurrenceLocalTimes,
   segmentAllDayRow,
@@ -151,7 +152,7 @@ export function MonthView({
                       !inMonth ? "bg-muted/20" : ""
                     }`}
                   >
-                    <div className="mb-0.5 flex items-center justify-center">
+                    <div className="mb-0.5 flex items-center justify-between px-1">
                       <span
                         className={`flex h-6 w-6 items-center justify-center rounded-full text-xs ${
                           today
@@ -163,6 +164,20 @@ export function MonthView({
                       >
                         {day.getDate()}
                       </span>
+                      {settings.showLunar && (() => {
+                        const lunar = formatLunarShort(day);
+                        return (
+                          <span
+                            className={`text-[10px] ${
+                              lunar.isSpecial
+                                ? "font-semibold text-red-500"
+                                : "text-muted-foreground/75"
+                            }`}
+                          >
+                            {lunar.label}
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     {/* Spacer for spanning all-day bars */}

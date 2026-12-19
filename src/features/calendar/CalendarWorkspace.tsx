@@ -27,6 +27,7 @@ import { parseDateStr, parseLocalIso, toLocalIso } from "./utils/dateUtils";
 import { AgendaView } from "./views/AgendaView";
 import { MonthView } from "./views/MonthView";
 import { TimeGridView, type QuickCreateSlot } from "./views/TimeGridView";
+import { YearView } from "./views/YearView";
 
 type PendingScopeAction =
   | {
@@ -372,7 +373,7 @@ export default function CalendarWorkspace() {
         <main className="flex flex-1 flex-col overflow-hidden bg-background">
           {searchActive ? (
             <CalendarSearchView onJumpToEvent={handleJumpFromSearch} />
-          ) : viewMode === "day" || viewMode === "week" ? (
+          ) : viewMode === "day" || viewMode === "week" || viewMode === "ndays" ? (
             <TimeGridView
               mode={viewMode}
               onQuickCreate={(slot) => {
@@ -406,6 +407,8 @@ export default function CalendarWorkspace() {
                 setContextMenu({ occ, x, y });
               }}
             />
+          ) : viewMode === "year" ? (
+            <YearView />
           ) : (
             <AgendaView
               onSelectEvent={(occ, rect) => {

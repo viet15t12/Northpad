@@ -147,9 +147,59 @@ export function CalendarSettingsModal({ onClose }: CalendarSettingsModalProps) {
                 <option value="America/New_York">America/New_York</option>
               </select>
             </div>
+            <div>
+              <label className="mb-1 block text-muted-foreground">
+                Số ngày chế độ N ngày
+              </label>
+              <select
+                value={settings.nDaysCount}
+                onChange={(e) =>
+                  void updateSetting("nDaysCount", Number(e.target.value))
+                }
+                className="w-full rounded border border-input bg-background px-2 py-1.5"
+              >
+                {[2, 3, 4, 5, 6, 7].map((n) => (
+                  <option key={n} value={n}>
+                    {n} ngày
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-muted-foreground">
+                Giờ làm việc
+              </label>
+              <div className="flex items-center gap-1">
+                <input
+                  type="time"
+                  value={settings.workStart}
+                  onChange={(e) => void updateSetting("workStart", e.target.value)}
+                  className="w-full rounded border border-input bg-background px-1.5 py-1"
+                />
+                <span>–</span>
+                <input
+                  type="time"
+                  value={settings.workEnd}
+                  onChange={(e) => void updateSetting("workEnd", e.target.value)}
+                  className="w-full rounded border border-input bg-background px-1.5 py-1"
+                />
+              </div>
+            </div>
           </div>
 
           <div className="space-y-2 text-xs">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={settings.showLunar}
+                onChange={(e) =>
+                  void updateSetting("showLunar", e.target.checked)
+                }
+                className="accent-[#1a73e8]"
+              />
+              <span>Hiển thị ngày âm lịch (chế độ Tháng)</span>
+            </label>
             <label className="flex items-center gap-2">
               <input
                 type="checkbox"

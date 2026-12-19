@@ -30,6 +30,10 @@ function parseSettings(raw: Record<string, string>): CalendarSettings {
     timeFormat: raw.timeFormat === "12h" ? "12h" : "24h",
     hideWeekends: raw.hideWeekends === "true",
     dimPastEvents: raw.dimPastEvents !== "false",
+    showLunar: raw.showLunar === "true",
+    nDaysCount: Math.max(2, Math.min(7, Number(raw.nDaysCount) || 4)),
+    workStart: raw.workStart || "08:00",
+    workEnd: raw.workEnd || "17:30",
     defaultDurationMin: Number(raw.defaultDurationMin) || 60,
     defaultReminderMin:
       raw.defaultReminderMin !== undefined ? Number(raw.defaultReminderMin) : 10,
@@ -242,11 +246,15 @@ export const useCalendarStore = create<CalendarState>((set, get) => {
     },
 
     navigate: (delta) => {
-      const { anchorDate, viewMode } = get();
+      const { anchorDate, viewMode, settings } = get();
       const next = new Date(anchorDate);
       if (viewMode === "day") next.setDate(next.getDate() + delta);
+      else if (viewMode === "ndays")
+        next.setDate(next.getDate() + delta * settings.nDaysCount);
       else if (viewMode === "week") next.setDate(next.getDate() + delta * 7);
       else if (viewMode === "month") next.setMonth(next.getMonth() + delta);
+      else if (viewMode === "year")
+        next.setFullYear(next.getFullYear() + delta);
       else next.setDate(next.getDate() + delta * 14);
       set({ anchorDate: next });
       void get().refreshRange();

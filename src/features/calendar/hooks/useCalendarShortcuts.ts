@@ -74,6 +74,12 @@ export function useCalendarShortcuts({
       } else if (k === "m" || k === "3") {
         e.preventDefault();
         store.setViewMode("month");
+      } else if (k === "x" || k === "4") {
+        e.preventDefault();
+        store.setViewMode("ndays");
+      } else if (k === "y" || k === "5") {
+        e.preventDefault();
+        store.setViewMode("year");
       } else if (k === "a" || k === "6") {
         e.preventDefault();
         store.setViewMode("agenda");

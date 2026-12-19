@@ -1,4 +1,6 @@
-export type CalendarViewMode = "day" | "week" | "month" | "agenda";
+export type CalendarViewMode = "day" | "week" | "ndays" | "month" | "year" | "agenda";
+
+export type EventKind = "event" | "task" | "ooo" | "focus" | "workloc";
 
 export type EventScope = "this" | "following" | "all";
 
@@ -207,6 +209,10 @@ export interface CalendarSettings {
   timeFormat: "24h" | "12h";
   hideWeekends: boolean;
   dimPastEvents: boolean;
+  showLunar: boolean;
+  nDaysCount: number;
+  workStart: string;
+  workEnd: string;
   defaultDurationMin: number;
   defaultReminderMin: number;
   snapMinutes: number;
@@ -219,12 +225,110 @@ export const DEFAULT_CALENDAR_SETTINGS: CalendarSettings = {
   timeFormat: "24h",
   hideWeekends: false,
   dimPastEvents: true,
+  showLunar: false,
+  nDaysCount: 4,
+  workStart: "08:00",
+  workEnd: "17:30",
   defaultDurationMin: 60,
   defaultReminderMin: 10,
   snapMinutes: 15,
   primaryTz: "Asia/Ho_Chi_Minh",
   secondaryTz: "",
 };
+
+export interface FreeSlot {
+  startUtc: number;
+  endUtc: number;
+  startLocal: string;
+  endLocal: string;
+  durationMin: number;
+}
+
+export interface CalTag {
+  id: number;
+  name: string;
+  color: string | null;
+}
+
+export interface CalLink {
+  eventId: number;
+  module: string;
+  refId: string;
+}
+
+export interface CalendarChecklistTask {
+  id: number;
+  title: string;
+  note: string;
+  planDate: string | null;
+  status: string;
+  remindTime: string | null;
+}
+
+export interface ShiftTemplate {
+  id: number;
+  calendarId: number;
+  name: string;
+  startTime: string | null;
+  endTime: string | null;
+  color: string | null;
+  weight: number;
+  reminderMin: number | null;
+}
+
+export interface ShiftStatsReport {
+  totalShifts: number;
+  totalHours: number;
+  nightHours: number;
+  byType: { name: string; count: number; totalHours: number }[];
+}
+
+export interface BreakRange {
+  startDate: string;
+  endDate: string;
+}
+
+export interface CalTerm {
+  id: number;
+  calendarId: number;
+  name: string;
+  startDate: string;
+  endDate: string;
+  breaks: BreakRange[];
+}
+
+export interface CalCourse {
+  id: number;
+  termId: number;
+  code: string | null;
+  name: string;
+  teacher: string | null;
+  room: string | null;
+  color: string | null;
+}
+
+export interface PeriodSlot {
+  period: number;
+  startTime: string;
+  endTime: string;
+}
+
+export interface CsvPreviewResponse {
+  headers: string[];
+  sampleRows: string[][];
+  totalRows: number;
+}
+
+export interface CsvColumnMap {
+  title: number;
+  startDate: number;
+  startTime?: number | null;
+  endDate?: number | null;
+  endTime?: number | null;
+  allDay?: number | null;
+  location?: number | null;
+  description?: number | null;
+}
 
 export const CALENDAR_COLORS = [
   { name: "Xanh dương", hex: "#1a73e8" },

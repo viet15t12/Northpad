@@ -25,7 +25,9 @@ interface CalendarHeaderProps {
 const VIEW_LABELS: Record<CalendarViewMode, string> = {
   day: "Ngày",
   week: "Tuần",
+  ndays: "N ngày",
   month: "Tháng",
+  year: "Năm",
   agenda: "Lịch biểu",
 };
 
@@ -228,7 +230,9 @@ export function CalendarHeader({
                 [
                   { id: "day", label: "Ngày", key: "D" },
                   { id: "week", label: "Tuần", key: "W" },
+                  { id: "ndays", label: `${settings.nDaysCount} ngày`, key: "X" },
                   { id: "month", label: "Tháng", key: "M" },
+                  { id: "year", label: "Năm", key: "Y" },
                   { id: "agenda", label: "Lịch biểu", key: "A" },
                 ] as const
               ).map((item) => (
