@@ -55,8 +55,6 @@ export function CalendarHeader({
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [jumpOpen, setJumpOpen] = useState(false);
 
-  const todayNum = new Date().getDate();
-
   return (
     <header className="flex h-16 shrink-0 items-center justify-between border-b border-border bg-card px-3 select-none">
       <div className="flex items-center gap-1.5">
@@ -69,19 +67,10 @@ export function CalendarHeader({
           <Menu className="h-5 w-5" />
         </button>
 
-        <div className="flex items-center gap-2 pr-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#1a73e8] text-sm font-semibold text-white shadow-sm">
-            {todayNum}
-          </div>
-          <span className="text-xl font-normal tracking-tight text-foreground">
-            Lịch
-          </span>
-        </div>
-
         <button
           type="button"
           onClick={goToday}
-          className="ml-2 rounded-full border border-border px-4 py-1.5 text-sm font-medium text-foreground hover:bg-accent transition"
+          className="ml-1 rounded-full border border-border px-4 py-1.5 text-sm font-medium text-foreground hover:bg-accent transition"
           title="Về hôm nay (T)"
         >
           Hôm nay

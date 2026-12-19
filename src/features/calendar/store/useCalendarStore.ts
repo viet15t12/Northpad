@@ -309,6 +309,18 @@ export const useCalendarStore = create<CalendarState>((set, get) => {
     saveEvent: async (input, scope = "all", occurrenceStart = null) => {
       const prev = input.id ? await calendarApi.getEvent(input.id) : null;
       const saved = await calendarApi.upsertEvent(input, scope, occurrenceStart);
+      const targetCal = get().calendars.find((c) => c.id === saved.calendarId);
+      if (targetCal && !targetCal.visible) {
+        const updatedCal = await calendarApi.upsertCalendar({
+          id: targetCal.id,
+          name: targetCal.name,
+          color: targetCal.color,
+          visible: true,
+        });
+        set((s) => ({
+          calendars: s.calendars.map((c) => (c.id === updatedCal.id ? updatedCal : c)),
+        }));
+      }
       pushUndo({
         label: prev ? "Cập nhật sự kiện" : "Tạo sự kiện",
         undo: async () => {

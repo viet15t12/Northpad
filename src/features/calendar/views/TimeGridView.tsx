@@ -326,6 +326,19 @@ export function TimeGridView({
                     anchorY: e.clientY,
                   });
                 }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const next = new Date(d);
+                  next.setDate(next.getDate() + 1);
+                  onQuickCreate({
+                    allDay: true,
+                    start: d,
+                    end: next,
+                    anchorX: e.clientX,
+                    anchorY: e.clientY,
+                  });
+                }}
                 className="min-h-[28px] cursor-pointer border-r border-border/50 last:border-r-0 hover:bg-accent/40"
               />
             ))}
@@ -369,7 +382,10 @@ export function TimeGridView({
       {/* Scrollable 24-hour Time Grid */}
       <div ref={scrollRef} className="relative flex flex-1 overflow-y-auto">
         {/* Hours Axis */}
-        <div className="w-16 shrink-0 border-r border-border bg-card/30">
+        <div
+          className="w-16 shrink-0 border-r border-border bg-card/30"
+          style={{ height: `${24 * hourHeight}px` }}
+        >
           {HOURS.map((h) => (
             <div
               key={h}
@@ -402,6 +418,37 @@ export function TimeGridView({
               <div
                 key={toDateStr(d)}
                 className="relative border-r border-border last:border-r-0"
+                onContextMenu={(e) => {
+                  if ((e.target as HTMLElement).closest("[data-cal-event]")) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const y = e.clientY - rect.top;
+                  const sMin = snapMinutes(
+                    Math.max(0, Math.min(24 * 60 - settings.snapMinutes, y / pxPerMin)),
+                    settings.snapMinutes,
+                  );
+                  const eMin = Math.min(24 * 60, sMin + settings.defaultDurationMin);
+                  onQuickCreate({
+                    allDay: false,
+                    start: new Date(
+                      d.getFullYear(),
+                      d.getMonth(),
+                      d.getDate(),
+                      Math.floor(sMin / 60),
+                      sMin % 60,
+                    ),
+                    end: new Date(
+                      d.getFullYear(),
+                      d.getMonth(),
+                      d.getDate(),
+                      Math.floor(eMin / 60),
+                      eMin % 60,
+                    ),
+                    anchorX: e.clientX,
+                    anchorY: e.clientY,
+                  });
+                }}
                 onPointerDown={(e) => {
                   if (e.button !== 0) return;
                   if ((e.target as HTMLElement).closest("[data-cal-event]")) return;

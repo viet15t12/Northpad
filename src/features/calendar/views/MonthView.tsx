@@ -133,6 +133,20 @@ export function MonthView({
                         anchorY: e.clientY,
                       });
                     }}
+                    onContextMenu={(e) => {
+                      if ((e.target as HTMLElement).closest("button")) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const next = new Date(day);
+                      next.setDate(next.getDate() + 1);
+                      onQuickCreate({
+                        allDay: true,
+                        start: day,
+                        end: next,
+                        anchorX: e.clientX,
+                        anchorY: e.clientY,
+                      });
+                    }}
                     className={`flex flex-col border-r border-border p-1 last:border-r-0 hover:bg-accent/30 cursor-pointer overflow-hidden ${
                       !inMonth ? "bg-muted/20" : ""
                     }`}

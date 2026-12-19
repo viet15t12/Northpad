@@ -640,11 +640,11 @@ CREATE TABLE cal_sync_accounts (
 - Các loại mục Vắng mặt, Địa điểm làm việc, Thời gian tập trung
 - Nhãn, tìm kiếm nâng cao, thùng rác
 
-### Giai đoạn 3
-- Đồng bộ Google Calendar (OAuth, sync token, xung đột)
-- Người tham dự, đọc free/busy
-- Nhận dạng ngôn ngữ tự nhiên khi tạo nhanh
-- Appointment schedule (nếu có dịch vụ đi kèm)
+### Giai đoạn 3 (Đã huỷ — không triển khai)
+- ~~Đồng bộ Google Calendar (OAuth, sync token, xung đột)~~
+- ~~Người tham dự, đọc free/busy~~
+- ~~Nhận dạng ngôn ngữ tự nhiên khi tạo nhanh~~
+- ~~Appointment schedule~~
 
 ---
 
