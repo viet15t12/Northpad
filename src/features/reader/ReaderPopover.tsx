@@ -41,7 +41,14 @@ export function ReaderPopover({
 
     return () => {
       window.cancelAnimationFrame(rafId);
-      returnFocusRef.current?.focus();
+      const active = document.activeElement;
+      if (
+        (el?.contains(active) ?? false) ||
+        active === document.body ||
+        active === null
+      ) {
+        returnFocusRef.current?.focus();
+      }
     };
   }, []);
 

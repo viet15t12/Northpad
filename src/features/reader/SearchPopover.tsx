@@ -103,6 +103,9 @@ export function SearchPopover({
   };
 
   const showResultCount = flatMatches.length > 0 || (hasSearched && !searching);
+  const isBookDark = palette.colorScheme === "dark";
+  const hoverBtn = isBookDark ? "hover:bg-white/10" : "hover:bg-black/5";
+  const hoverRow = isBookDark ? "hover:bg-white/5" : "hover:bg-black/5";
 
   return (
     <ReaderPopover
@@ -130,7 +133,7 @@ export function SearchPopover({
           aria-label="Đóng tìm kiếm"
           onClick={onClose}
           style={{ color: palette.muted }}
-          className="rounded-lg p-1.5 transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+          className={`rounded-lg p-1.5 transition-colors ${hoverBtn}`}
         >
           <X className="h-4 w-4" />
         </button>
@@ -175,7 +178,7 @@ export function SearchPopover({
             type="submit"
             aria-label="Tìm kiếm"
             style={{ color: palette.accent }}
-            className="absolute right-1 rounded p-1.5 hover:bg-black/5 dark:hover:bg-white/10"
+            className={`absolute right-1 rounded p-1.5 ${hoverBtn}`}
           >
             {searching ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -240,7 +243,7 @@ export function SearchPopover({
                 aria-label="Kết quả trước"
                 onClick={() => stepMatch(-1)}
                 style={{ borderColor: palette.border }}
-                className="rounded-md border p-0.5 transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+                className={`rounded-md border p-0.5 transition-colors ${hoverBtn}`}
               >
                 <ChevronUp className="h-3.5 w-3.5" />
               </button>
@@ -249,7 +252,7 @@ export function SearchPopover({
                 aria-label="Kết quả tiếp theo"
                 onClick={() => stepMatch(1)}
                 style={{ borderColor: palette.border }}
-                className="rounded-md border p-0.5 transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+                className={`rounded-md border p-0.5 transition-colors ${hoverBtn}`}
               >
                 <ChevronDown className="h-3.5 w-3.5" />
               </button>
@@ -309,7 +312,7 @@ export function SearchPopover({
                           }
                         : { borderColor: palette.border }
                     }
-                    className="w-full rounded-xl border p-2.5 text-left text-xs leading-relaxed transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+                    className={`w-full rounded-xl border p-2.5 text-left text-xs leading-relaxed transition-colors ${hoverRow}`}
                   >
                     <span className="opacity-80">{item.excerpt.pre}</span>
                     <mark

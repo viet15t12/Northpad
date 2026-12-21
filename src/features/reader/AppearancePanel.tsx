@@ -59,6 +59,7 @@ function Stepper({
   decContent,
   incContent,
 }: StepperProps) {
+  const hoverBtn = palette.colorScheme === "dark" ? "hover:bg-white/10" : "hover:bg-black/5";
   return (
     <div className="flex items-center justify-between gap-3">
       <span style={{ color: palette.muted }} className="text-xs font-medium">
@@ -75,7 +76,7 @@ function Stepper({
           disabled={decDisabled}
           onClick={onDec}
           style={{ borderColor: palette.border }}
-          className="flex h-7 w-8 items-center justify-center rounded-lg border transition-colors hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-35 dark:hover:bg-white/10"
+          className={`flex h-7 w-8 items-center justify-center rounded-lg border transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${hoverBtn}`}
         >
           {decContent ?? <Minus className="h-3.5 w-3.5" />}
         </button>
@@ -91,7 +92,7 @@ function Stepper({
           disabled={incDisabled}
           onClick={onInc}
           style={{ borderColor: palette.border }}
-          className="flex h-7 w-8 items-center justify-center rounded-lg border transition-colors hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-35 dark:hover:bg-white/10"
+          className={`flex h-7 w-8 items-center justify-center rounded-lg border transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${hoverBtn}`}
         >
           {incContent ?? <Plus className="h-3.5 w-3.5" />}
         </button>
@@ -128,6 +129,9 @@ export function AppearancePanel({
   const [minFontSize, maxFontSize] = READER_LIMITS.fontSize;
   const [minLineHeight, maxLineHeight] = READER_LIMITS.lineHeight;
   const [minLetterSpacing, maxLetterSpacing] = READER_LIMITS.letterSpacing;
+  const isBookDark = palette.colorScheme === "dark";
+  const hoverBtn = isBookDark ? "hover:bg-white/10" : "hover:bg-black/5";
+  const hoverRow = isBookDark ? "hover:bg-white/5" : "hover:bg-black/5";
 
   const activeCardStyle = (active: boolean): React.CSSProperties =>
     active
@@ -160,7 +164,7 @@ export function AppearancePanel({
           aria-label="Đóng tùy chọn hiển thị"
           onClick={onClose}
           style={{ color: palette.muted }}
-          className="rounded-lg p-1.5 transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+          className={`rounded-lg p-1.5 transition-colors ${hoverBtn}`}
         >
           <X className="h-4 w-4" />
         </button>
@@ -227,7 +231,7 @@ export function AppearancePanel({
                     backgroundColor: active ? palette.accentSoft : undefined,
                     color: active ? palette.accent : palette.fg,
                   }}
-                  className="flex w-full items-center justify-between px-3 py-2 text-left text-sm transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+                  className={`flex w-full items-center justify-between px-3 py-2 text-left text-sm transition-colors ${hoverRow}`}
                 >
                   <span
                     style={{ fontFamily: font.stack || "inherit" }}
@@ -332,7 +336,7 @@ export function AppearancePanel({
                   aria-pressed={active}
                   onClick={() => onChange({ textAlign: value })}
                   style={activeCardStyle(active)}
-                  className="flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+                  className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${hoverRow}`}
                 >
                   <Icon className="h-4 w-4" />
                   <span>{label}</span>
@@ -357,7 +361,7 @@ export function AppearancePanel({
                   aria-pressed={active}
                   onClick={() => onChange({ layoutMode: mode })}
                   style={activeCardStyle(active)}
-                  className="flex flex-col items-center justify-center gap-1.5 rounded-xl border px-1.5 py-2.5 text-[11px] font-medium transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+                  className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border px-1.5 py-2.5 text-[11px] font-medium transition-colors ${hoverRow}`}
                 >
                   <Icon className="h-4 w-4" />
                   <span className="leading-tight">{label}</span>
@@ -406,7 +410,7 @@ export function AppearancePanel({
                   aria-pressed={active}
                   onClick={() => onChange({ maxWidth: preset.value })}
                   style={activeCardStyle(active)}
-                  className="rounded-lg border px-1.5 py-1.5 text-[11px] font-medium transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+                  className={`rounded-lg border px-1.5 py-1.5 text-[11px] font-medium transition-colors ${hoverRow}`}
                 >
                   {preset.label}
                 </button>

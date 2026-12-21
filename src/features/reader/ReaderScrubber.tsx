@@ -90,7 +90,10 @@ export function ReaderScrubber({
 
   useEffect(() => {
     if (!dragging) return;
-    const handleWindowRelease = () => {
+    const handleWindowRelease = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse") {
+        setHover(null);
+      }
       const pending = pendingSeekRef.current;
       setDragFraction(null);
       setDragging(false);
@@ -194,7 +197,14 @@ export function ReaderScrubber({
             pendingSeekRef.current = val;
             setDragFraction(val);
           }}
-          onPointerUp={(e) => commitSeek(Number(e.currentTarget.value))}
+          onPointerUp={(e) => {
+            if (e.pointerType !== "mouse") setHover(null);
+            commitSeek(Number(e.currentTarget.value));
+          }}
+          onPointerCancel={(e) => {
+            if (e.pointerType !== "mouse") setHover(null);
+            commitSeek(Number(e.currentTarget.value));
+          }}
           onMouseUp={(e) => commitSeek(Number(e.currentTarget.value))}
           onTouchEnd={(e) => commitSeek(Number(e.currentTarget.value))}
           onKeyUp={(e) => {

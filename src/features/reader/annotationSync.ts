@@ -2,7 +2,6 @@ import type { FoliateAnnotation } from "@/features/reader/foliate";
 import type { Highlight } from "@/lib/api";
 
 export const SEARCH_ACTIVE_COLOR = "__search_active__";
-export const SEARCH_ALL_COLOR = "__search_all__";
 export const SEARCH_ALL_RGBA = "rgba(251, 146, 60, 0.35)";
 export const SEARCH_ACTIVE_RGBA = "rgba(249, 115, 22, 0.65)";
 

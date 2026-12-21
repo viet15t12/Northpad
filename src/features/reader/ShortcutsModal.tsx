@@ -3,6 +3,7 @@ import { Keyboard, X } from "lucide-react";
 interface ShortcutsModalProps {
   onClose: () => void;
   style?: React.CSSProperties;
+  isDark?: boolean;
 }
 
 const SHORTCUT_GROUPS: { title: string; items: { keys: string; desc: string }[] }[] = [
@@ -37,7 +38,7 @@ const SHORTCUT_GROUPS: { title: string; items: { keys: string; desc: string }[] 
   },
 ];
 
-export function ShortcutsModal({ onClose, style }: ShortcutsModalProps) {
+export function ShortcutsModal({ onClose, style, isDark = false }: ShortcutsModalProps) {
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
@@ -76,7 +77,11 @@ export function ShortcutsModal({ onClose, style }: ShortcutsModalProps) {
                     className="flex items-center justify-between gap-3 text-xs"
                   >
                     <span className="opacity-85">{item.desc}</span>
-                    <kbd className="shrink-0 rounded border border-current/20 bg-black/5 px-1.5 py-0.5 font-mono text-[11px] dark:bg-white/10">
+                    <kbd
+                      className={`shrink-0 rounded border border-current/20 px-1.5 py-0.5 font-mono text-[11px] ${
+                        isDark ? "bg-white/10" : "bg-black/5"
+                      }`}
+                    >
                       {item.keys}
                     </kbd>
                   </div>

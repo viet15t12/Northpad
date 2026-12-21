@@ -39,6 +39,9 @@ export function TocPopover({
   const [tab, setTab] = useState<"toc" | "bookmarks">(initialTab);
   const [bookmarkTitle, setBookmarkTitle] = useState("");
   const activeRowRef = useRef<HTMLButtonElement | null>(null);
+  const isBookDark = palette.colorScheme === "dark";
+  const hoverBtn = isBookDark ? "hover:bg-white/10" : "hover:bg-black/5";
+  const hoverRow = isBookDark ? "hover:bg-white/5" : "hover:bg-black/5";
 
   useEffect(() => {
     if (tab === "toc") {
@@ -103,7 +106,7 @@ export function TocPopover({
           aria-label="Đóng mục lục"
           onClick={onClose}
           style={{ color: palette.muted }}
-          className="rounded-lg p-1.5 transition-colors hover:bg-black/5 dark:hover:bg-white/10"
+          className={`rounded-lg p-1.5 transition-colors ${hoverBtn}`}
         >
           <X className="h-4 w-4" />
         </button>
@@ -156,7 +159,7 @@ export function TocPopover({
               type="submit"
               disabled={!currentCfi}
               style={{ borderColor: palette.border }}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg border py-1.5 text-xs font-medium transition-colors hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10"
+              className={`flex w-full items-center justify-center gap-1.5 rounded-lg border py-1.5 text-xs font-medium transition-colors disabled:opacity-50 ${hoverBtn}`}
             >
               <Bookmark className="h-3.5 w-3.5" />
               <span>Đánh dấu vị trí hiện tại</span>
@@ -176,7 +179,7 @@ export function TocPopover({
                 <div
                   key={bm.id}
                   style={{ borderColor: palette.border }}
-                  className="group flex items-start justify-between gap-2 rounded-xl border p-3 transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+                  className={`group flex items-start justify-between gap-2 rounded-xl border p-3 transition-colors ${hoverRow}`}
                 >
                   <button
                     type="button"
@@ -228,6 +231,7 @@ function TocList({
   activeRowRef: React.MutableRefObject<HTMLButtonElement | null>;
   onSelect: (href: string) => void;
 }) {
+  const hoverRow = palette.colorScheme === "dark" ? "hover:bg-white/5" : "hover:bg-black/5";
   return (
     <ul className="space-y-0.5">
       {items.map((item, idx) => {
@@ -247,7 +251,7 @@ function TocList({
               className={`flex w-full items-center gap-2 rounded-lg pr-3 py-2 text-left text-sm transition-colors ${
                 isActive
                   ? "font-semibold"
-                  : "opacity-85 hover:bg-black/5 hover:opacity-100 dark:hover:bg-white/5"
+                  : `opacity-85 ${hoverRow} hover:opacity-100`
               }`}
             >
               {isActive && (

@@ -3,7 +3,6 @@ import {
   annotationsToRestoreAfterSearch,
   SEARCH_ACTIVE_COLOR,
   SEARCH_ACTIVE_RGBA,
-  SEARCH_ALL_COLOR,
   SEARCH_ALL_RGBA,
   userAnnotations,
 } from "@/features/reader/annotationSync";
@@ -15,7 +14,6 @@ const h = (id: string, cfi: string) =>
 describe("annotationSync", () => {
   it("exports two-tone search constants", () => {
     expect(SEARCH_ACTIVE_COLOR).toBe("__search_active__");
-    expect(SEARCH_ALL_COLOR).toBe("__search_all__");
     expect(SEARCH_ALL_RGBA).toBe("rgba(251, 146, 60, 0.35)");
     expect(SEARCH_ACTIVE_RGBA).toBe("rgba(249, 115, 22, 0.65)");
   });

@@ -21,7 +21,6 @@ import {
   annotationsToRestoreAfterSearch,
   SEARCH_ACTIVE_COLOR,
   SEARCH_ACTIVE_RGBA,
-  SEARCH_ALL_COLOR,
   SEARCH_ALL_RGBA,
   userAnnotations,
 } from "@/features/reader/annotationSync";
@@ -358,7 +357,6 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const [activeSearchCfi, setActiveSearchCfi] = useState<string | null>(null);
   const activeSearchCfiRef = useRef<string | null>(null);
   const searchMatchCfisRef = useRef<string[]>([]);
-  const visitedSearchCfisRef = useRef<Set<string>>(new Set());
   const [searchAutoRunToken, setSearchAutoRunToken] = useState(0);
 
   chapterTitleRef.current = chapterTitle;
@@ -435,12 +433,6 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     if (!view) return;
     if (prevCfi && prevCfi !== cfi) {
       void view.deleteAnnotation({ value: prevCfi });
-      void view.addAnnotation({
-        value: prevCfi,
-        color: SEARCH_ALL_COLOR,
-        style: "highlight",
-      });
-      visitedSearchCfisRef.current.add(prevCfi);
     }
     void view.addAnnotation({
       value: cfi,
@@ -458,19 +450,14 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
     const runId = ++searchRunIdRef.current;
     const prevActiveCfi = activeSearchCfiRef.current;
-    const prevVisitedCfis = Array.from(visitedSearchCfisRef.current);
     const prevMatchCfis = searchMatchCfisRef.current;
     activeSearchCfiRef.current = null;
     searchMatchCfisRef.current = [];
-    visitedSearchCfisRef.current.clear();
 
     try {
       view.clearSearch();
       if (prevActiveCfi) {
         void view.deleteAnnotation({ value: prevActiveCfi });
-      }
-      for (const cfi of prevVisitedCfis) {
-        void view.deleteAnnotation({ value: cfi });
       }
       for (const ann of annotationsToRestoreAfterSearch(
         bookHighlightsRef.current,
@@ -530,11 +517,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const clearSearch = useCallback(() => {
     searchRunIdRef.current++;
     const prevActiveCfi = activeSearchCfiRef.current;
-    const prevVisitedCfis = Array.from(visitedSearchCfisRef.current);
     const prevMatchCfis = searchMatchCfisRef.current;
     activeSearchCfiRef.current = null;
     searchMatchCfisRef.current = [];
-    visitedSearchCfisRef.current.clear();
 
     setSearchQuery("");
     setSearchGroups([]);
@@ -548,9 +533,6 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       view.clearSearch();
       if (prevActiveCfi) {
         void view.deleteAnnotation({ value: prevActiveCfi });
-      }
-      for (const cfi of prevVisitedCfis) {
-        void view.deleteAnnotation({ value: cfi });
       }
       for (const ann of annotationsToRestoreAfterSearch(
         bookHighlightsRef.current,
@@ -697,13 +679,14 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       }
 
       if (e.key === "Escape") {
+        if (showShortcutsRef.current) {
+          e.preventDefault();
+          setShowShortcuts(false);
+          return;
+        }
         if (activePopoverRef.current !== null) {
           e.preventDefault();
           closeActivePopoverRef.current();
-          return;
-        }
-        if (showShortcutsRef.current) {
-          setShowShortcuts(false);
           return;
         }
         if (popoverRef.current) {
@@ -843,10 +826,6 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       const { draw, annotation } = detail;
       if (annotation.color === SEARCH_ACTIVE_COLOR) {
         draw(Overlayer.highlight, { color: SEARCH_ACTIVE_RGBA });
-        return;
-      }
-      if (annotation.color === SEARCH_ALL_COLOR) {
-        draw(Overlayer.highlight, { color: SEARCH_ALL_RGBA });
         return;
       }
       const colorInfo = colorLabelsRef.current.find((c) => c.color === annotation.color);
@@ -1451,11 +1430,13 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const remainingText = locationInfo
     ? formatRemainingTime(locationInfo.current, locationInfo.total)
     : null;
+  const isBookDark = bookPalette.colorScheme === "dark";
+  const hoverBtnClass = isBookDark ? "hover:bg-white/10" : "hover:bg-black/5";
 
   return (
     <div
       style={{ backgroundColor: bookPalette.bg, color: bookPalette.fg }}
-      className={`${bookPalette.colorScheme === "dark" ? "dark " : ""}relative flex h-screen w-screen flex-col overflow-hidden select-none`}
+      className={`${isBookDark ? "dark " : ""}relative flex h-screen w-screen flex-col overflow-hidden select-none`}
       onMouseDown={() => {
         setPopover(null);
         closeActivePopover();
@@ -1477,7 +1458,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               type="button"
               aria-label="Quay lại thư viện"
               onClick={() => void handleBack()}
-              className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium hover:bg-black/5 dark:hover:bg-white/10"
+              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium ${hoverBtnClass}`}
             >
               <ArrowLeft className="h-4 w-4" />
               <span className="hidden sm:inline">Thư viện</span>
@@ -1491,7 +1472,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
                   aria-label="Quay lại"
                   disabled={!canGoBack}
                   onClick={() => viewRef.current?.history?.back()}
-                  className="rounded-md p-1.5 hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10"
+                  className={`rounded-md p-1.5 disabled:opacity-30 ${hoverBtnClass}`}
                 >
                   <Undo2 className="h-3.5 w-3.5" />
                 </button>
@@ -1501,7 +1482,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
                   aria-label="Tiến tới"
                   disabled={!canGoForward}
                   onClick={() => viewRef.current?.history?.forward()}
-                  className="rounded-md p-1.5 hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10"
+                  className={`rounded-md p-1.5 disabled:opacity-30 ${hoverBtnClass}`}
                 >
                   <Redo2 className="h-3.5 w-3.5" />
                 </button>
@@ -1537,7 +1518,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
                   ? { backgroundColor: bookPalette.accentSoft, color: bookPalette.accent }
                   : undefined
               }
-              className="rounded-md p-2 hover:bg-black/5 dark:hover:bg-white/10"
+              className={`rounded-md p-2 ${hoverBtnClass}`}
             >
               <Search className="h-4 w-4" />
             </button>
@@ -1555,7 +1536,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
                   ? { backgroundColor: bookPalette.accentSoft, color: bookPalette.accent }
                   : undefined
               }
-              className="rounded-md p-2 hover:bg-black/5 dark:hover:bg-white/10"
+              className={`rounded-md p-2 ${hoverBtnClass}`}
             >
               <Type className="h-4 w-4" />
             </button>
@@ -1573,7 +1554,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
                   ? { backgroundColor: bookPalette.accentSoft, color: bookPalette.accent }
                   : undefined
               }
-              className="rounded-md p-2 hover:bg-black/5 dark:hover:bg-white/10"
+              className={`rounded-md p-2 ${hoverBtnClass}`}
             >
               <List className="h-4 w-4" />
             </button>
@@ -1589,7 +1570,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
                   ? { backgroundColor: bookPalette.accentSoft, color: bookPalette.accent }
                   : undefined
               }
-              className="flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium hover:bg-black/5 dark:hover:bg-white/10"
+              className={`flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium ${hoverBtnClass}`}
             >
               <Highlighter className="h-4 w-4" />
               {bookHighlights.length + bookNotes.length > 0 && (
@@ -1603,7 +1584,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               aria-label="Bookmark"
               aria-pressed={isCurrentBookmarked}
               onClick={() => void handleQuickBookmark()}
-              className={`rounded-md p-2 hover:bg-black/5 dark:hover:bg-white/10 ${
+              className={`rounded-md p-2 ${hoverBtnClass} ${
                 isCurrentBookmarked ? "text-amber-500" : ""
               }`}
             >
@@ -1615,7 +1596,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               title="Phím tắt (?)"
               aria-label="Phím tắt"
               onClick={() => setShowShortcuts(true)}
-              className="rounded-md p-2 hover:bg-black/5 dark:hover:bg-white/10"
+              className={`rounded-md p-2 ${hoverBtnClass}`}
             >
               <Keyboard className="h-4 w-4" />
             </button>
@@ -1630,7 +1611,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
                 setPopover(null);
                 setFocusMode(true);
               }}
-              className="rounded-md p-2 hover:bg-black/5 dark:hover:bg-white/10"
+              className={`rounded-md p-2 ${hoverBtnClass}`}
             >
               <Maximize2 className="h-4 w-4" />
             </button>
@@ -1736,6 +1717,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       {showShortcuts && (
         <ShortcutsModal
           onClose={() => setShowShortcuts(false)}
+          isDark={isBookDark}
           style={{
             backgroundColor: bookPalette.popoverBg,
             borderColor: bookPalette.border,
@@ -1776,6 +1758,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               : undefined
           }
           onClose={() => setPopover(null)}
+          isDark={isBookDark}
           style={{
             backgroundColor: bookPalette.popoverBg,
             borderColor: bookPalette.border,
@@ -1879,6 +1862,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               await exportNotes(bookId, "markdown", book?.title ?? "esach-notes");
             }}
             onClose={() => setShowHighlights(false)}
+            isDark={isBookDark}
             style={{
               backgroundColor: bookPalette.popoverBg,
               borderColor: bookPalette.border,
@@ -1924,7 +1908,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
                   void navigator.clipboard.writeText(readerCtxMenu.selectedText).catch(() => {});
                   setReaderCtxMenu(null);
                 }}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/10"
+                className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${hoverBtnClass}`}
               >
                 <Copy className="h-3.5 w-3.5" style={{ color: bookPalette.muted }} />
                 <span>Sao chép chữ</span>
@@ -1935,7 +1919,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
                   void quickHighlightRef.current();
                   setReaderCtxMenu(null);
                 }}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/10"
+                className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${hoverBtnClass}`}
               >
                 <Highlighter className="h-3.5 w-3.5 text-amber-500" />
                 <span>Highlight nhanh</span>
@@ -1949,7 +1933,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               void viewRef.current?.goLeft();
               setReaderCtxMenu(null);
             }}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/10"
+            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${hoverBtnClass}`}
           >
             <ChevronLeft className="h-3.5 w-3.5" style={{ color: bookPalette.muted }} />
             <span>Trang trước</span>
@@ -1960,7 +1944,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               void viewRef.current?.goRight();
               setReaderCtxMenu(null);
             }}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/10"
+            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${hoverBtnClass}`}
           >
             <ChevronRight className="h-3.5 w-3.5" style={{ color: bookPalette.muted }} />
             <span>Trang sau</span>
@@ -1972,7 +1956,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               void quickBookmarkRef.current();
               setReaderCtxMenu(null);
             }}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/10"
+            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${hoverBtnClass}`}
           >
             <Bookmark className="h-3.5 w-3.5 text-amber-500" />
             <span>Đánh dấu trang (Bookmark)</span>
@@ -1983,7 +1967,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               togglePopover("toc");
               setReaderCtxMenu(null);
             }}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/10"
+            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${hoverBtnClass}`}
           >
             <List className="h-3.5 w-3.5" style={{ color: bookPalette.muted }} />
             <span>Mục lục</span>
@@ -1994,7 +1978,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               togglePopover("search");
               setReaderCtxMenu(null);
             }}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/10"
+            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${hoverBtnClass}`}
           >
             <Search className="h-3.5 w-3.5" style={{ color: bookPalette.muted }} />
             <span>Tìm kiếm (Ctrl+F)</span>
@@ -2005,7 +1989,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               togglePopover("appearance");
               setReaderCtxMenu(null);
             }}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/10"
+            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${hoverBtnClass}`}
           >
             <Type className="h-3.5 w-3.5" style={{ color: bookPalette.muted }} />
             <span>Cài đặt hiển thị</span>

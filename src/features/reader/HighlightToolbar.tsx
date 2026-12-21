@@ -15,6 +15,7 @@ interface HighlightToolbarProps {
   onDelete?: () => void;
   onClose: () => void;
   style?: React.CSSProperties;
+  isDark?: boolean;
 }
 
 const STYLE_OPTIONS: { id: HighlightStyle; label: string; icon: typeof Highlighter }[] = [
@@ -37,6 +38,7 @@ export function HighlightToolbar({
   onDelete,
   onClose,
   style,
+  isDark = false,
 }: HighlightToolbarProps) {
   // Clamp toolbar within viewport so it never overflows
   const clampedX = Math.max(160, Math.min(window.innerWidth - 160, x));
@@ -97,7 +99,9 @@ export function HighlightToolbar({
             onClick={() => onSelectStyle(id)}
             className={`rounded p-1 transition-colors ${
               activeStyle === id
-                ? "bg-black/15 dark:bg-white/20"
+                ? isDark
+                  ? "bg-white/20"
+                  : "bg-black/15"
                 : "opacity-65 hover:opacity-100"
             }`}
           >

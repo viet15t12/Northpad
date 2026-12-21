@@ -46,6 +46,7 @@ interface HighlightsPanelProps {
   onExportMarkdown: () => Promise<void>;
   onClose: () => void;
   style?: React.CSSProperties;
+  isDark?: boolean;
 }
 
 const STYLE_LABELS: Record<string, string> = {
@@ -79,7 +80,12 @@ export function HighlightsPanel({
   onExportMarkdown,
   onClose,
   style,
+  isDark = false,
 }: HighlightsPanelProps) {
+  const hoverBtn = isDark ? "hover:bg-white/10" : "hover:bg-black/5";
+  const hoverRow = isDark ? "hover:bg-white/5" : "hover:bg-black/5";
+  const subtleTint = isDark ? "bg-white/5" : "bg-black/5";
+  const tagBg = isDark ? "bg-white/15" : "bg-black/10";
   const [query, setQuery] = useState("");
   const [colorFilter, setColorFilter] = useState<string>("all");
   const [chapterFilter, setChapterFilter] = useState<string>("all");
@@ -220,10 +226,10 @@ export function HighlightsPanel({
           <button
             type="button"
             title={highlightsVisible ? "Ẩn highlight trên trang" : "Hiện highlight trên trang"}
-            aria-label={highlightsVisible ? "Ẩn highlight trên trang" : "Hiện highlight trên trang"}
+            aria-label="Hiển thị highlight trên trang"
             aria-pressed={highlightsVisible}
             onClick={onToggleHighlightsVisible}
-            className={`rounded p-1.5 hover:bg-black/5 dark:hover:bg-white/10 ${
+            className={`rounded p-1.5 ${hoverBtn} ${
               highlightsVisible ? "opacity-75 hover:opacity-100" : "text-amber-500 opacity-100"
             }`}
           >
@@ -234,7 +240,7 @@ export function HighlightsPanel({
             title="Xuất Markdown cho sách này"
             aria-label="Xuất Markdown"
             onClick={() => void onExportMarkdown()}
-            className="rounded p-1.5 opacity-75 hover:bg-black/5 hover:opacity-100 dark:hover:bg-white/10"
+            className={`rounded p-1.5 opacity-75 ${hoverBtn} hover:opacity-100`}
           >
             <Download className="h-3.5 w-3.5" />
           </button>
@@ -370,7 +376,7 @@ export function HighlightsPanel({
                 return (
                   <div
                     key={h.id}
-                    className="group rounded-lg border border-current/15 p-3 space-y-2 transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+                    className={`group rounded-lg border border-current/15 p-3 space-y-2 transition-colors ${hoverRow}`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <button
@@ -450,7 +456,7 @@ export function HighlightsPanel({
                     ) : attachedNote && attachedNote.bodyMd.trim() ? (
                       <div
                         onClick={() => openHighlightNoteEditor(h)}
-                        className="cursor-pointer rounded-md bg-black/5 p-2 dark:bg-white/5"
+                        className={`cursor-pointer rounded-md ${subtleTint} p-2`}
                       >
                         <MarkdownPreview content={attachedNote.bodyMd} />
                       </div>
@@ -506,7 +512,7 @@ export function HighlightsPanel({
             <button
               type="submit"
               disabled={!currentCfi}
-              className="flex w-full items-center justify-center gap-1.5 rounded-md border border-current/20 py-1.5 text-xs font-medium hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/10"
+              className={`flex w-full items-center justify-center gap-1.5 rounded-md border border-current/20 py-1.5 text-xs font-medium ${hoverBtn} disabled:opacity-50`}
             >
               <Bookmark className="h-3.5 w-3.5" />
               <span>Đánh dấu vị trí hiện tại</span>
@@ -522,7 +528,7 @@ export function HighlightsPanel({
               bookmarks.map((bm) => (
                 <div
                   key={bm.id}
-                  className="group flex items-start justify-between gap-2 rounded-lg border border-current/15 p-3 hover:bg-black/5 dark:hover:bg-white/5"
+                  className={`group flex items-start justify-between gap-2 rounded-lg border border-current/15 p-3 ${hoverRow}`}
                 >
                   <button
                     type="button"
@@ -559,7 +565,7 @@ export function HighlightsPanel({
               <button
                 type="button"
                 onClick={() => setShowNewNoteForm(true)}
-                className="flex w-full items-center justify-center gap-1.5 rounded-md border border-current/20 py-1.5 text-xs font-medium hover:bg-black/5 dark:hover:bg-white/10"
+                className={`flex w-full items-center justify-center gap-1.5 rounded-md border border-current/20 py-1.5 text-xs font-medium ${hoverBtn}`}
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Tạo ghi chú mới</span>
@@ -722,7 +728,7 @@ export function HighlightsPanel({
                             {n.tags.map((t) => (
                               <span
                                 key={t}
-                                className="rounded-full bg-black/10 px-2 py-0.5 text-[10px] dark:bg-white/15"
+                                className={`rounded-full ${tagBg} px-2 py-0.5 text-[10px]`}
                               >
                                 #{t}
                               </span>
