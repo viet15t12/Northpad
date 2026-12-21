@@ -14,6 +14,7 @@ export interface ReaderScrubberProps {
   locationInfo: { current: number; total: number } | null;
   marks: ChapterMark[];
   palette: ReaderThemePalette;
+  showTopBorder?: boolean;
   remainingText: string | null;
   onSeek: (fraction: number) => void;
   onPrev: () => void;
@@ -29,6 +30,7 @@ export function ReaderScrubber({
   locationInfo,
   marks,
   palette,
+  showTopBorder = false,
   remainingText,
   onSeek,
   onPrev,
@@ -140,6 +142,7 @@ export function ReaderScrubber({
       style={{
         backgroundColor: palette.bg,
         color: palette.fg,
+        borderTop: showTopBorder ? `1px solid ${palette.border}` : undefined,
       }}
       className="relative z-20 flex h-11 shrink-0 items-center gap-3 px-4"
     >

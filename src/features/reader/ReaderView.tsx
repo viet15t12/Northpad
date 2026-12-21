@@ -244,6 +244,7 @@ function collectChapterImages(
 
 export function ReaderView({ bookId }: ReaderViewProps) {
   const book = useAppStore((s) => s.books.find((b) => b.id === bookId) ?? null);
+  const appTheme = useAppStore((s) => s.theme);
   const allHighlights = useAppStore((s) => s.highlights);
   const allNotes = useAppStore((s) => s.notes);
   const allTags = useAppStore((s) => s.tags);
@@ -358,6 +359,19 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const activeSearchCfiRef = useRef<string | null>(null);
   const searchMatchCfisRef = useRef<string[]>([]);
   const [searchAutoRunToken, setSearchAutoRunToken] = useState(0);
+  const [systemDark, setSystemDark] = useState<boolean>(() =>
+    typeof window !== "undefined"
+      ? window.matchMedia("(prefers-color-scheme: dark)").matches
+      : false,
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const listener = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    mq.addEventListener("change", listener);
+    return () => mq.removeEventListener("change", listener);
+  }, []);
 
   chapterTitleRef.current = chapterTitle;
   const popoverRef = useRef(popover);
@@ -1430,8 +1444,12 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const remainingText = locationInfo
     ? formatRemainingTime(locationInfo.current, locationInfo.total)
     : null;
+  const isAppDark = appTheme === "dark" || (appTheme === "system" && systemDark);
+  const chromePalette = isAppDark ? READER_THEMES.dark : READER_THEMES.light;
+  const chromeHoverBtnClass = isAppDark ? "hover:bg-white/10" : "hover:bg-black/5";
   const isBookDark = bookPalette.colorScheme === "dark";
   const hoverBtnClass = isBookDark ? "hover:bg-white/10" : "hover:bg-black/5";
+  const chromeDiffersFromBook = chromePalette.bg !== bookPalette.bg;
 
   return (
     <div
@@ -1446,8 +1464,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       {!focusMode && (
         <header
           style={{
-            backgroundColor: bookPalette.bg,
-            color: bookPalette.fg,
+            backgroundColor: chromePalette.bg,
+            color: chromePalette.fg,
+            borderBottom: chromeDiffersFromBook ? `1px solid ${chromePalette.border}` : undefined,
             boxShadow:
               effectiveLayout.flow === "scrolled" ? "0 1px 3px rgba(0, 0, 0, 0.08)" : undefined,
           }}
@@ -1458,7 +1477,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               type="button"
               aria-label="Quay lại thư viện"
               onClick={() => void handleBack()}
-              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium ${hoverBtnClass}`}
+              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium ${chromeHoverBtnClass}`}
             >
               <ArrowLeft className="h-4 w-4" />
               <span className="hidden sm:inline">Thư viện</span>
@@ -1472,7 +1491,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
                   aria-label="Quay lại"
                   disabled={!canGoBack}
                   onClick={() => viewRef.current?.history?.back()}
-                  className={`rounded-md p-1.5 disabled:opacity-30 ${hoverBtnClass}`}
+                  className={`rounded-md p-1.5 disabled:opacity-30 ${chromeHoverBtnClass}`}
                 >
                   <Undo2 className="h-3.5 w-3.5" />
                 </button>
@@ -1482,7 +1501,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
                   aria-label="Tiến tới"
                   disabled={!canGoForward}
                   onClick={() => viewRef.current?.history?.forward()}
-                  className={`rounded-md p-1.5 disabled:opacity-30 ${hoverBtnClass}`}
+                  className={`rounded-md p-1.5 disabled:opacity-30 ${chromeHoverBtnClass}`}
                 >
                   <Redo2 className="h-3.5 w-3.5" />
                 </button>
@@ -1495,7 +1514,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               </p>
               {chapterTitle && (
                 <p
-                  style={{ color: bookPalette.muted }}
+                  style={{ color: chromePalette.muted }}
                   className="truncate text-[11px]"
                 >
                   {chapterTitle}
@@ -1515,10 +1534,10 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               onClick={() => togglePopover("search")}
               style={
                 activePopover === "search"
-                  ? { backgroundColor: bookPalette.accentSoft, color: bookPalette.accent }
+                  ? { backgroundColor: chromePalette.accentSoft, color: chromePalette.accent }
                   : undefined
               }
-              className={`rounded-md p-2 ${hoverBtnClass}`}
+              className={`rounded-md p-2 ${chromeHoverBtnClass}`}
             >
               <Search className="h-4 w-4" />
             </button>
@@ -1533,10 +1552,10 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               onClick={() => togglePopover("appearance")}
               style={
                 activePopover === "appearance"
-                  ? { backgroundColor: bookPalette.accentSoft, color: bookPalette.accent }
+                  ? { backgroundColor: chromePalette.accentSoft, color: chromePalette.accent }
                   : undefined
               }
-              className={`rounded-md p-2 ${hoverBtnClass}`}
+              className={`rounded-md p-2 ${chromeHoverBtnClass}`}
             >
               <Type className="h-4 w-4" />
             </button>
@@ -1551,10 +1570,10 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               onClick={() => togglePopover("toc")}
               style={
                 activePopover === "toc"
-                  ? { backgroundColor: bookPalette.accentSoft, color: bookPalette.accent }
+                  ? { backgroundColor: chromePalette.accentSoft, color: chromePalette.accent }
                   : undefined
               }
-              className={`rounded-md p-2 ${hoverBtnClass}`}
+              className={`rounded-md p-2 ${chromeHoverBtnClass}`}
             >
               <List className="h-4 w-4" />
             </button>
@@ -1567,10 +1586,10 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               onClick={() => setShowHighlights((v) => !v)}
               style={
                 showHighlights
-                  ? { backgroundColor: bookPalette.accentSoft, color: bookPalette.accent }
+                  ? { backgroundColor: chromePalette.accentSoft, color: chromePalette.accent }
                   : undefined
               }
-              className={`flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium ${hoverBtnClass}`}
+              className={`flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium ${chromeHoverBtnClass}`}
             >
               <Highlighter className="h-4 w-4" />
               {bookHighlights.length + bookNotes.length > 0 && (
@@ -1584,7 +1603,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               aria-label="Bookmark"
               aria-pressed={isCurrentBookmarked}
               onClick={() => void handleQuickBookmark()}
-              className={`rounded-md p-2 ${hoverBtnClass} ${
+              className={`rounded-md p-2 ${chromeHoverBtnClass} ${
                 isCurrentBookmarked ? "text-amber-500" : ""
               }`}
             >
@@ -1596,7 +1615,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               title="Phím tắt (?)"
               aria-label="Phím tắt"
               onClick={() => setShowShortcuts(true)}
-              className={`rounded-md p-2 ${hoverBtnClass}`}
+              className={`rounded-md p-2 ${chromeHoverBtnClass}`}
             >
               <Keyboard className="h-4 w-4" />
             </button>
@@ -1611,7 +1630,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
                 setPopover(null);
                 setFocusMode(true);
               }}
-              className={`rounded-md p-2 ${hoverBtnClass}`}
+              className={`rounded-md p-2 ${chromeHoverBtnClass}`}
             >
               <Maximize2 className="h-4 w-4" />
             </button>
@@ -1878,7 +1897,8 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           fraction={fraction}
           locationInfo={locationInfo}
           marks={chapterMarks}
-          palette={bookPalette}
+          palette={chromePalette}
+          showTopBorder={chromeDiffersFromBook}
           remainingText={remainingText}
           onSeek={commitSliderSeek}
           onPrev={handleScrubberPrev}
