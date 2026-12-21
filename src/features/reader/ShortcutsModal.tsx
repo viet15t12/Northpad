@@ -28,7 +28,7 @@ const SHORTCUT_GROUPS: { title: string; items: { keys: string; desc: string }[] 
   {
     title: "Giao diện",
     items: [
-      { keys: "T", desc: "Bật / tắt Mục lục (TOC)" },
+      { keys: "T", desc: "Mở / đóng Mục lục & Dấu trang" },
       { keys: "F", desc: "Bật / tắt chế độ tập trung" },
       { keys: "+ / - hoặc Ctrl+Cuộn", desc: "Tăng / giảm cỡ chữ" },
       { keys: "?", desc: "Mở / đóng bảng phím tắt này" },

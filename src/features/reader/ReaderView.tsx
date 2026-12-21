@@ -245,7 +245,6 @@ function collectChapterImages(
 
 export function ReaderView({ bookId }: ReaderViewProps) {
   const book = useAppStore((s) => s.books.find((b) => b.id === bookId) ?? null);
-  const appTheme = useAppStore((s) => s.theme);
   const allHighlights = useAppStore((s) => s.highlights);
   const allNotes = useAppStore((s) => s.notes);
   const allTags = useAppStore((s) => s.tags);
@@ -370,22 +369,6 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const quickBookmarkRef = useRef<() => Promise<void>>(async () => {});
   const quickHighlightRef = useRef<() => Promise<void>>(async () => {});
 
-  const [systemDark, setSystemDark] = useState<boolean>(() =>
-    typeof window !== "undefined"
-      ? window.matchMedia("(prefers-color-scheme: dark)").matches
-      : false,
-  );
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const listener = (e: MediaQueryListEvent) => setSystemDark(e.matches);
-    mq.addEventListener("change", listener);
-    return () => mq.removeEventListener("change", listener);
-  }, []);
-
-  const isAppDark = appTheme === "dark" || (appTheme === "system" && systemDark);
-  const chromePalette = isAppDark ? READER_THEMES.dark : READER_THEMES.light;
   const bookPalette = READER_THEMES[readerSettings.theme];
 
   const syncAllAnnotations = useCallback((view: FoliateViewElement) => {
@@ -1472,7 +1455,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   return (
     <div
       style={{ backgroundColor: bookPalette.bg, color: bookPalette.fg }}
-      className={`${isAppDark ? "dark " : ""}relative flex h-screen w-screen flex-col overflow-hidden select-none`}
+      className={`${bookPalette.colorScheme === "dark" ? "dark " : ""}relative flex h-screen w-screen flex-col overflow-hidden select-none`}
       onMouseDown={() => {
         setPopover(null);
         closeActivePopover();
@@ -1485,7 +1468,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
             backgroundColor: bookPalette.bg,
             color: bookPalette.fg,
             boxShadow:
-              effectiveLayout.flow === "scrolled" ? "0 1px 3px rgba(0,0,0,.08)" : undefined,
+              effectiveLayout.flow === "scrolled" ? "0 1px 3px rgba(0, 0, 0, 0.08)" : undefined,
           }}
           className="z-20 flex h-13 shrink-0 items-center justify-between gap-3 px-3"
         >
@@ -1659,9 +1642,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       {fontSizeToast !== null && (
         <div
           style={{
-            backgroundColor: chromePalette.popoverBg,
-            borderColor: chromePalette.border,
-            color: chromePalette.fg,
+            backgroundColor: bookPalette.popoverBg,
+            borderColor: bookPalette.border,
+            color: bookPalette.fg,
           }}
           className="pointer-events-none fixed bottom-16 left-1/2 z-40 -translate-x-1/2 rounded-full border px-3.5 py-1 text-xs font-medium shadow-md tabular-nums"
         >
@@ -1677,9 +1660,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           aria-label="Thoát chế độ tập trung"
           onClick={() => setFocusMode(false)}
           style={{
-            backgroundColor: chromePalette.popoverBg,
-            borderColor: chromePalette.border,
-            color: chromePalette.fg,
+            backgroundColor: bookPalette.popoverBg,
+            borderColor: bookPalette.border,
+            color: bookPalette.fg,
           }}
           className="fixed top-3 right-3 z-30 rounded-md border p-2 opacity-35 shadow transition-opacity hover:opacity-100"
         >
@@ -1754,9 +1737,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         <ShortcutsModal
           onClose={() => setShowShortcuts(false)}
           style={{
-            backgroundColor: chromePalette.popoverBg,
-            borderColor: chromePalette.border,
-            color: chromePalette.fg,
+            backgroundColor: bookPalette.popoverBg,
+            borderColor: bookPalette.border,
+            color: bookPalette.fg,
           }}
         />
       )}
@@ -1924,8 +1907,14 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         <div
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
-          style={{ left: readerCtxMenu.x, top: readerCtxMenu.y }}
-          className="fixed z-50 w-52 rounded-lg border border-border bg-popover p-1 text-xs text-popover-foreground shadow-xl"
+          style={{
+            left: readerCtxMenu.x,
+            top: readerCtxMenu.y,
+            backgroundColor: bookPalette.popoverBg,
+            borderColor: bookPalette.border,
+            color: bookPalette.fg,
+          }}
+          className="fixed z-50 w-52 rounded-lg border p-1 text-xs shadow-xl"
         >
           {readerCtxMenu.selectedText && (
             <>
@@ -1935,9 +1924,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
                   void navigator.clipboard.writeText(readerCtxMenu.selectedText).catch(() => {});
                   setReaderCtxMenu(null);
                 }}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-accent"
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/10"
               >
-                <Copy className="h-3.5 w-3.5 text-muted-foreground" />
+                <Copy className="h-3.5 w-3.5" style={{ color: bookPalette.muted }} />
                 <span>Sao chép chữ</span>
               </button>
               <button
@@ -1946,12 +1935,12 @@ export function ReaderView({ bookId }: ReaderViewProps) {
                   void quickHighlightRef.current();
                   setReaderCtxMenu(null);
                 }}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-accent"
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/10"
               >
                 <Highlighter className="h-3.5 w-3.5 text-amber-500" />
                 <span>Highlight nhanh</span>
               </button>
-              <div className="my-1 border-t border-border/70" />
+              <div className="my-1 border-t" style={{ borderColor: bookPalette.border }} />
             </>
           )}
           <button
@@ -1960,9 +1949,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               void viewRef.current?.goLeft();
               setReaderCtxMenu(null);
             }}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-accent"
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/10"
           >
-            <ChevronLeft className="h-3.5 w-3.5 text-muted-foreground" />
+            <ChevronLeft className="h-3.5 w-3.5" style={{ color: bookPalette.muted }} />
             <span>Trang trước</span>
           </button>
           <button
@@ -1971,19 +1960,19 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               void viewRef.current?.goRight();
               setReaderCtxMenu(null);
             }}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-accent"
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/10"
           >
-            <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />
+            <ChevronRight className="h-3.5 w-3.5" style={{ color: bookPalette.muted }} />
             <span>Trang sau</span>
           </button>
-          <div className="my-1 border-t border-border/70" />
+          <div className="my-1 border-t" style={{ borderColor: bookPalette.border }} />
           <button
             type="button"
             onClick={() => {
               void quickBookmarkRef.current();
               setReaderCtxMenu(null);
             }}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-accent"
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/10"
           >
             <Bookmark className="h-3.5 w-3.5 text-amber-500" />
             <span>Đánh dấu trang (Bookmark)</span>
@@ -1994,9 +1983,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               togglePopover("toc");
               setReaderCtxMenu(null);
             }}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-accent"
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/10"
           >
-            <List className="h-3.5 w-3.5 text-muted-foreground" />
+            <List className="h-3.5 w-3.5" style={{ color: bookPalette.muted }} />
             <span>Mục lục</span>
           </button>
           <button
@@ -2005,9 +1994,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               togglePopover("search");
               setReaderCtxMenu(null);
             }}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-accent"
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/10"
           >
-            <Search className="h-3.5 w-3.5 text-muted-foreground" />
+            <Search className="h-3.5 w-3.5" style={{ color: bookPalette.muted }} />
             <span>Tìm kiếm (Ctrl+F)</span>
           </button>
           <button
@@ -2016,9 +2005,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               togglePopover("appearance");
               setReaderCtxMenu(null);
             }}
-            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-accent"
+            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-black/5 dark:hover:bg-white/10"
           >
-            <Type className="h-3.5 w-3.5 text-muted-foreground" />
+            <Type className="h-3.5 w-3.5" style={{ color: bookPalette.muted }} />
             <span>Cài đặt hiển thị</span>
           </button>
         </div>
