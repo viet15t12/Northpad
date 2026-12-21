@@ -49,13 +49,21 @@ export const READER_THEMES: Record<ReaderTheme, ReaderThemePalette> = {
 };
 
 export const READER_FONTS: Record<ReaderFontFamily, { label: string; stack: string }> = {
+  original: {
+    label: "Nguyên gốc",
+    stack: "",
+  },
   serif: {
-    label: "Serif",
+    label: "Serif (Garamond)",
     stack: '"Noto Serif", Georgia, Cambria, "Times New Roman", serif',
   },
   sans: {
     label: "Sans",
     stack: 'Inter, "Noto Sans", system-ui, -apple-system, sans-serif',
+  },
+  legible: {
+    label: "Dễ đọc (Atkinson)",
+    stack: '"Atkinson Hyperlegible Next", Verdana, "Noto Sans", sans-serif',
   },
   mono: {
     label: "Mono",
@@ -70,6 +78,7 @@ export const READER_FONTS: Record<ReaderFontFamily, { label: string; stack: stri
 export function buildReaderCss(settings: ReaderSettings): string {
   const palette = READER_THEMES[settings.theme];
   const fontStack = READER_FONTS[settings.fontFamily].stack;
+  const fontRule = fontStack ? `font-family: ${fontStack} !important;` : "";
 
   return `
 @namespace epub "http://www.idpf.org/2007/ops";
@@ -82,14 +91,14 @@ html {
 body {
   background: ${palette.bg} !important;
   color: ${palette.fg} !important;
-  font-family: ${fontStack} !important;
+  ${fontRule}
   font-size: ${settings.fontSize}px !important;
   line-height: ${settings.lineHeight} !important;
   text-align: ${settings.textAlign} !important;
   max-width: none !important;
 }
 p, li, blockquote, dd, dt, td, th {
-  font-family: ${fontStack} !important;
+  ${fontRule}
   font-size: ${settings.fontSize}px !important;
   line-height: ${settings.lineHeight} !important;
   text-align: ${settings.textAlign} !important;
@@ -99,7 +108,7 @@ p span, li span, blockquote span {
   line-height: inherit !important;
 }
 h1, h2, h3, h4, h5, h6 {
-  font-family: ${fontStack} !important;
+  ${fontRule}
   color: ${palette.fg} !important;
 }
 a:link, a:visited {

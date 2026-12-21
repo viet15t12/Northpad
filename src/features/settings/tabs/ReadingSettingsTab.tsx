@@ -4,8 +4,8 @@ import { Button } from "@/components/ui/button";
 import {
   DEFAULT_READER_SETTINGS,
   useAppStore,
-  type ReaderFlow,
   type ReaderFontFamily,
+  type ReaderLayoutMode,
   type ReaderTextAlign,
   type ReaderTheme,
 } from "@/store/useAppStore";
@@ -18,15 +18,19 @@ const READER_THEMES: { id: ReaderTheme; label: string }[] = [
   { id: "dark", label: "Tối" },
 ];
 
-const READER_FLOWS: { id: ReaderFlow; label: string }[] = [
-  { id: "paginated", label: "Lật trang" },
-  { id: "scrolled", label: "Cuộn dọc" },
+const READER_LAYOUTS: { id: ReaderLayoutMode; label: string }[] = [
+  { id: "auto", label: "Tự động" },
+  { id: "single", label: "1 trang" },
+  { id: "double", label: "2 trang" },
+  { id: "scrolled", label: "Cuộn" },
 ];
 
 const READER_FONTS: { id: ReaderFontFamily; label: string }[] = [
-  { id: "serif", label: "Serif" },
-  { id: "sans", label: "Sans-serif" },
-  { id: "mono", label: "Monospace" },
+  { id: "original", label: "Nguyên gốc" },
+  { id: "serif", label: "Serif (Garamond)" },
+  { id: "sans", label: "Sans" },
+  { id: "legible", label: "Dễ đọc (Atkinson)" },
+  { id: "mono", label: "Mono" },
   { id: "system", label: "Hệ thống" },
 ];
 
@@ -105,15 +109,15 @@ export function ReadingSettingsTab() {
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-muted-foreground">Chế độ đọc</label>
-            <div className="flex gap-1.5">
-              {READER_FLOWS.map((item) => (
+            <label className="text-xs font-medium text-muted-foreground">Bố cục trang</label>
+            <div className="flex flex-wrap gap-1.5">
+              {READER_LAYOUTS.map((item) => (
                 <Button
                   key={item.id}
                   type="button"
                   size="sm"
-                  variant={readerSettings.flow === item.id ? "default" : "outline"}
-                  onClick={() => void updateReaderSettings({ flow: item.id })}
+                  variant={readerSettings.layoutMode === item.id ? "default" : "outline"}
+                  onClick={() => void updateReaderSettings({ layoutMode: item.id })}
                 >
                   {item.label}
                 </Button>
@@ -139,7 +143,7 @@ export function ReadingSettingsTab() {
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-medium text-muted-foreground">Căn lề &amp; Số cột</label>
+            <label className="text-xs font-medium text-muted-foreground">Căn lề</label>
             <div className="flex flex-wrap gap-1.5">
               {READER_ALIGNS.map((item) => (
                 <Button
@@ -152,22 +156,6 @@ export function ReadingSettingsTab() {
                   {item.label}
                 </Button>
               ))}
-              <Button
-                type="button"
-                size="sm"
-                variant={readerSettings.columns === 1 ? "secondary" : "outline"}
-                onClick={() => void updateReaderSettings({ columns: 1 })}
-              >
-                1 cột
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={readerSettings.columns === 2 ? "secondary" : "outline"}
-                onClick={() => void updateReaderSettings({ columns: 2 })}
-              >
-                2 cột
-              </Button>
             </div>
           </div>
 

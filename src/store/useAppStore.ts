@@ -20,36 +20,17 @@ import {
   type UpdateNoteInput,
 } from "@/lib/api";
 
+import {
+  DEFAULT_READER_SETTINGS,
+  parseReaderSettings,
+  syncLegacyLayoutFields,
+  type ReaderSettings,
+} from "@/features/reader/readerSettings";
+
+export * from "@/features/reader/readerSettings";
+
 export type NavSection = "home" | "library" | "pdf" | "markdown" | "notes" | "checklist" | "calendar" | "settings";
 export type ThemeMode = "light" | "dark" | "system";
-export type ReaderTheme = "light" | "dark" | "sepia";
-export type ReaderFlow = "paginated" | "scrolled";
-export type ReaderFontFamily = "serif" | "sans" | "mono" | "system";
-export type ReaderTextAlign = "left" | "justify";
-
-export interface ReaderSettings {
-  theme: ReaderTheme;
-  flow: ReaderFlow;
-  columns: 1 | 2;
-  fontFamily: ReaderFontFamily;
-  fontSize: number; // px
-  lineHeight: number;
-  margin: number; // px
-  maxWidth: number; // px
-  textAlign: ReaderTextAlign;
-}
-
-export const DEFAULT_READER_SETTINGS: ReaderSettings = {
-  theme: "light",
-  flow: "paginated",
-  columns: 1,
-  fontFamily: "serif",
-  fontSize: 18,
-  lineHeight: 1.65,
-  margin: 28,
-  maxWidth: 0, // 0 = full width (fills available reader viewport)
-  textAlign: "left",
-};
 
 interface AppState {
   activeSection: NavSection;
@@ -107,20 +88,6 @@ export function applyThemeClass(theme: ThemeMode) {
   document.documentElement.classList.toggle("dark", isDark);
 }
 
-function parseReaderSettings(raw: string | undefined): ReaderSettings {
-  if (!raw) return DEFAULT_READER_SETTINGS;
-  try {
-    const parsed = JSON.parse(raw) as Partial<ReaderSettings>;
-    // Upgrade legacy narrow 740px default to full-width (0)
-    if (parsed.maxWidth === 740) {
-      parsed.maxWidth = 0;
-    }
-    return { ...DEFAULT_READER_SETTINGS, ...parsed };
-  } catch {
-    return DEFAULT_READER_SETTINGS;
-  }
-}
-
 export const useAppStore = create<AppState>((set, get) => ({
   activeSection: "home",
   activeBookId: null,
@@ -154,7 +121,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   updateReaderSettings: async (patch) => {
-    const next = { ...get().readerSettings, ...patch };
+    const next = syncLegacyLayoutFields({ ...get().readerSettings, ...patch });
     set({ readerSettings: next });
     if (isTauriRuntime()) {
       try {
