@@ -1,14 +1,17 @@
 // Trang chủ mặc định của Northpad:
 // Tìm kiếm thống nhất xuyên suốt tài liệu (PDF, Markdown, Repo Git, EPUB, Ghi chú, Checklist)
-// + tổng quan nhanh, mở gần đây, Checklist hôm nay và danh sách tài liệu liên kết.
+// + Tiếp tục đọc, tổng quan nhanh, mở gần đây, Checklist hôm nay và danh sách tài liệu liên kết.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  ArrowRight,
   BookMarked,
   BookOpen,
+  CalendarDays,
   CheckCircle2,
   CheckSquare,
+  ChevronRight,
   Circle,
   Clock,
   FileCode2,
@@ -41,6 +44,41 @@ interface UnifiedResult {
   onOpen: () => void;
 }
 
+function getGreeting(): string {
+  const h = new Date().getHours();
+  if (h < 12) return "Chào buổi sáng";
+  if (h < 18) return "Chào buổi chiều";
+  return "Chào buổi tối";
+}
+
+function formatTodayVi(): string {
+  try {
+    const formatted = new Intl.DateTimeFormat("vi-VN", {
+      weekday: "long",
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+    }).format(new Date());
+    return formatted.charAt(0).toUpperCase() + formatted.slice(1);
+  } catch {
+    return new Date().toLocaleDateString("vi-VN");
+  }
+}
+
+function formatRelativeTime(ts: number): string {
+  const ms = ts < 1e12 ? ts * 1000 : ts;
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+  if (diffSec < 60) return "Vừa xong";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins} phút trước`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} giờ trước`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return "Hôm qua";
+  if (days < 7) return `${days} ngày trước`;
+  return new Date(ms).toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit" });
+}
+
 export function HomeView() {
   const { books, notes, openBook, setActiveSection } = useAppStore();
   const pdfDocs = usePdfStore((s) => s.documents);
@@ -64,6 +102,9 @@ export function HomeView() {
   const [todayTasks, setTodayTasks] = useState<ChecklistTask[]>([]);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
+  const greeting = useMemo(() => getGreeting(), []);
+  const todayLabel = useMemo(() => formatTodayVi(), []);
+
   // Nạp dữ liệu tổng quan từ các phân hệ độc lập khi vào Trang chủ
   useEffect(() => {
     if (pdfDocs.length === 0) {
@@ -79,7 +120,7 @@ export function HomeView() {
       .catch(() => {});
   }, [pdfDocs.length, refreshPdf, mdInitialized, bootstrapMd]);
 
-  // Phím tắt `/` hoặc `Ctrl+K` để focus nhanh ô tìm kiếm trên Trang chủ
+  // Phím tắt `Ctrl+K` để focus nhanh ô tìm kiếm trên Trang chủ
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -262,6 +303,56 @@ export function HomeView() {
     return results.slice(0, 40);
   }, [query, scope, pdfDocs, mdDocs, mdRepos, repoHits, books, notes, todayTasks]);
 
+  // Tiếp tục đọc (Top 3 sách EPUB / PDF mở gần nhất)
+  const continueReading = useMemo(() => {
+    const list: {
+      id: string;
+      kind: "epub" | "pdf";
+      title: string;
+      subtitle: string;
+      progress: number;
+      progressLabel: string;
+      ts: number;
+      onOpen: () => void;
+    }[] = [];
+
+    for (const b of books) {
+      if (b.lastOpenedAt) {
+        const pct = Math.min(100, Math.max(0, Math.round(b.progressPercent * 100)));
+        list.push({
+          id: `cr-epub-${b.id}`,
+          kind: "epub",
+          title: b.title ?? "Sách chưa đặt tên",
+          subtitle: b.author || "EPUB",
+          progress: pct,
+          progressLabel: `${pct}%`,
+          ts: b.lastOpenedAt,
+          onOpen: () => void openBook(b.id),
+        });
+      }
+    }
+
+    for (const d of pdfDocs) {
+      if (d.lastOpenedAt) {
+        const page = d.progressPage ?? 1;
+        const pct =
+          d.pageCount > 0 ? Math.min(100, Math.max(0, Math.round((page / d.pageCount) * 100))) : 0;
+        list.push({
+          id: `cr-pdf-${d.id}`,
+          kind: "pdf",
+          title: d.title,
+          subtitle: d.author || "PDF",
+          progress: pct,
+          progressLabel: `Trang ${page}/${d.pageCount}`,
+          ts: d.lastOpenedAt,
+          onOpen: () => jumpToPdf(d.id),
+        });
+      }
+    }
+
+    return list.sort((a, b) => b.ts - a.ts).slice(0, 3);
+  }, [books, pdfDocs]);
+
   // Mở gần đây xuyên phân hệ (PDF + Markdown + EPUB)
   const recentItems = useMemo(() => {
     const items: {
@@ -377,6 +468,8 @@ export function HomeView() {
     }
   };
 
+  const todayDoneCount = todayTasks.filter((t) => t.status === "done").length;
+
   const scopeTabs: { id: SearchScope; label: string }[] = [
     { id: "all", label: "Tất cả" },
     { id: "pdf", label: "PDF" },
@@ -390,42 +483,85 @@ export function HomeView() {
   const renderKindIcon = (kind: UnifiedResult["kind"]) => {
     switch (kind) {
       case "pdf":
-        return <FileText className="h-4 w-4 shrink-0 text-rose-500" />;
+        return (
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-rose-500/10 text-rose-500">
+            <FileText className="h-3.5 w-3.5" />
+          </span>
+        );
       case "markdown":
-        return <FileCode2 className="h-4 w-4 shrink-0 text-sky-500" />;
+        return (
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-sky-500/10 text-sky-500">
+            <FileCode2 className="h-3.5 w-3.5" />
+          </span>
+        );
       case "repo":
-        return <FolderGit2 className="h-4 w-4 shrink-0 text-orange-500" />;
+        return (
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-orange-500/10 text-orange-500">
+            <FolderGit2 className="h-3.5 w-3.5" />
+          </span>
+        );
       case "epub":
-        return <BookOpen className="h-4 w-4 shrink-0 text-emerald-500" />;
+        return (
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-emerald-500/10 text-emerald-500">
+            <BookOpen className="h-3.5 w-3.5" />
+          </span>
+        );
       case "notes":
-        return <BookMarked className="h-4 w-4 shrink-0 text-violet-500" />;
+        return (
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-violet-500/10 text-violet-500">
+            <BookMarked className="h-3.5 w-3.5" />
+          </span>
+        );
       case "checklist":
-        return <CheckSquare className="h-4 w-4 shrink-0 text-amber-500" />;
+        return (
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-amber-500/10 text-amber-500">
+            <CheckSquare className="h-3.5 w-3.5" />
+          </span>
+        );
     }
   };
 
   return (
-    <section className="mx-auto max-w-5xl space-y-6">
-      {/* Header + Hành động nhanh */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Trang chủ</h1>
-          <p className="text-sm text-muted-foreground">
-            Tìm kiếm nhanh trong toàn bộ tài liệu, tệp liên kết và dự án Git của bạn.
-          </p>
+    <section className="mx-auto max-w-6xl space-y-6 pb-8">
+      {/* Header thương hiệu + lời chào + hành động nhanh */}
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border/70 pb-5">
+        <div className="flex items-center gap-3.5">
+          <img
+            src="/logo.svg"
+            alt="Northpad"
+            className="h-10 w-10 rounded-xl shadow-sm ring-1 ring-border/60"
+          />
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{greeting}</h1>
+            </div>
+            <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+              <CalendarDays className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+              <span>{todayLabel}</span>
+            </p>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
+
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
-            variant="outline"
-            className="gap-1.5"
+            className="gap-1.5 bg-sky-600 text-white hover:bg-sky-700 dark:bg-sky-500 dark:hover:bg-sky-600"
             onClick={() => {
               setActiveSection("markdown");
               void createMdDoc();
             }}
           >
             <FilePlus2 className="h-4 w-4" />
-            Ghi chú Markdown mới
+            Ghi chú mới
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="gap-1.5"
+            onClick={() => setActiveSection("library")}
+          >
+            <BookOpen className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+            Thư viện EPUB
           </Button>
           <Button
             size="sm"
@@ -433,33 +569,37 @@ export function HomeView() {
             className="gap-1.5"
             onClick={() => setActiveSection("pdf")}
           >
-            <FileText className="h-4 w-4" />
-            Mở kho PDF
+            <FileText className="h-4 w-4 text-rose-500" />
+            Kho PDF
           </Button>
         </div>
       </div>
 
       {/* Thanh tìm kiếm hợp nhất toàn ứng dụng */}
-      <div className="rounded-xl border bg-card p-4 shadow-xs space-y-3">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+      <div className="rounded-2xl border border-border bg-card p-4 shadow-xs space-y-3">
+        <div className="relative flex items-center">
+          <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-muted-foreground" />
           <input
             ref={searchInputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tìm tài liệu PDF, Markdown, tệp liên kết, nội dung trong Repo Git, sách EPUB… (Ctrl+K)"
-            className="h-10 w-full rounded-lg border bg-background pl-9 pr-9 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40"
+            placeholder="Tìm tài liệu PDF, Markdown, tệp liên kết, nội dung Repo Git, sách EPUB…"
+            className="h-11 w-full rounded-xl border border-input bg-background pl-10 pr-16 text-sm transition-shadow focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/25"
           />
-          {query && (
+          {query ? (
             <button
               type="button"
               onClick={() => setQuery("")}
-              className="absolute right-2.5 top-2.5 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="absolute right-3 rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
               aria-label="Xoá từ khoá"
             >
               <X className="h-4 w-4" />
             </button>
+          ) : (
+            <kbd className="pointer-events-none absolute right-3 hidden rounded-md border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground sm:inline-block">
+              Ctrl K
+            </kbd>
           )}
         </div>
 
@@ -469,17 +609,17 @@ export function HomeView() {
               key={t.id}
               type="button"
               onClick={() => setScope(t.id)}
-              className={`rounded-full px-2.5 py-1 text-xs transition-colors ${
+              className={`rounded-full px-3 py-1 text-xs transition-colors ${
                 scope === t.id
-                  ? "bg-primary text-primary-foreground font-medium"
-                  : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  ? "bg-sky-600 font-medium text-white shadow-xs dark:bg-sky-500"
+                  : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"
               }`}
             >
               {t.label}
             </button>
           ))}
           {searchingRepos && (
-            <span className="ml-auto text-[11px] text-muted-foreground">
+            <span className="ml-auto text-[11px] text-sky-600 dark:text-sky-400">
               Đang quét nội dung trong dự án…
             </span>
           )}
@@ -487,9 +627,9 @@ export function HomeView() {
 
         {/* Danh sách kết quả tìm kiếm */}
         {query.trim() && (
-          <div className="max-h-80 space-y-1 overflow-y-auto border-t pt-3">
+          <div className="max-h-80 space-y-1 overflow-y-auto border-t border-border/70 pt-3">
             {searchResults.length === 0 && !searchingRepos ? (
-              <p className="py-4 text-center text-xs text-muted-foreground">
+              <p className="py-6 text-center text-xs text-muted-foreground">
                 Không tìm thấy kết quả nào khớp với &ldquo;{query}&rdquo;.
               </p>
             ) : (
@@ -498,7 +638,7 @@ export function HomeView() {
                   key={r.id}
                   type="button"
                   onClick={r.onOpen}
-                  className="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-muted"
+                  className="group flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-muted/80"
                 >
                   {renderKindIcon(r.kind)}
                   <div className="min-w-0 flex-1">
@@ -513,10 +653,11 @@ export function HomeView() {
                     </p>
                   </div>
                   {r.badge && (
-                    <span className="shrink-0 rounded bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
+                    <span className="shrink-0 rounded-md bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
                       {r.badge}
                     </span>
                   )}
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
                 </button>
               ))
             )}
@@ -529,14 +670,18 @@ export function HomeView() {
         <button
           type="button"
           onClick={() => setActiveSection("pdf")}
-          className="rounded-lg border bg-card p-4 text-left transition-colors hover:border-primary/50"
+          className="group rounded-xl border border-border bg-card p-4 text-left transition-all hover:border-sky-500/50 hover:shadow-sm"
         >
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-medium">Tài liệu PDF</span>
-            <FileText className="h-4 w-4 text-rose-500" />
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-muted-foreground">Tài liệu PDF</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-500/10 text-rose-500">
+              <FileText className="h-4 w-4" />
+            </span>
           </div>
-          <p className="mt-2 text-2xl font-semibold">{pdfDocs.length}</p>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="mt-2.5 text-2xl font-semibold tracking-tight tabular-nums">
+            {pdfDocs.length}
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
             {pdfDocs.filter((d) => d.storageMode === "link").length} tệp liên kết
           </p>
         </button>
@@ -544,14 +689,18 @@ export function HomeView() {
         <button
           type="button"
           onClick={() => setActiveSection("markdown")}
-          className="rounded-lg border bg-card p-4 text-left transition-colors hover:border-primary/50"
+          className="group rounded-xl border border-border bg-card p-4 text-left transition-all hover:border-sky-500/50 hover:shadow-sm"
         >
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-medium">Markdown &amp; Git</span>
-            <FileCode2 className="h-4 w-4 text-sky-500" />
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-muted-foreground">Markdown &amp; Git</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-500/10 text-sky-600 dark:text-sky-400">
+              <FileCode2 className="h-4 w-4" />
+            </span>
           </div>
-          <p className="mt-2 text-2xl font-semibold">{mdDocs.length}</p>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="mt-2.5 text-2xl font-semibold tracking-tight tabular-nums">
+            {mdDocs.length}
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
             {mdRepos.length} dự án / repo đã gắn
           </p>
         </button>
@@ -559,14 +708,18 @@ export function HomeView() {
         <button
           type="button"
           onClick={() => setActiveSection("library")}
-          className="rounded-lg border bg-card p-4 text-left transition-colors hover:border-primary/50"
+          className="group rounded-xl border border-border bg-card p-4 text-left transition-all hover:border-sky-500/50 hover:shadow-sm"
         >
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-medium">Thư viện EPUB</span>
-            <Library className="h-4 w-4 text-emerald-500" />
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-muted-foreground">Thư viện EPUB</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+              <Library className="h-4 w-4" />
+            </span>
           </div>
-          <p className="mt-2 text-2xl font-semibold">{books.length}</p>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="mt-2.5 text-2xl font-semibold tracking-tight tabular-nums">
+            {books.length}
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
             {books.filter((b) => b.status === "reading").length} sách đang đọc
           </p>
         </button>
@@ -574,14 +727,18 @@ export function HomeView() {
         <button
           type="button"
           onClick={() => setActiveSection("checklist")}
-          className="rounded-lg border bg-card p-4 text-left transition-colors hover:border-primary/50"
+          className="group rounded-xl border border-border bg-card p-4 text-left transition-all hover:border-sky-500/50 hover:shadow-sm"
         >
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-medium">Checklist hôm nay</span>
-            <CheckSquare className="h-4 w-4 text-amber-500" />
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-muted-foreground">Checklist hôm nay</span>
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400">
+              <CheckSquare className="h-4 w-4" />
+            </span>
           </div>
-          <p className="mt-2 text-2xl font-semibold">{clSummary?.today.n ?? 0}</p>
-          <p className="text-[11px] text-muted-foreground">
+          <p className="mt-2.5 text-2xl font-semibold tracking-tight tabular-nums">
+            {clSummary?.today.n ?? 0}
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
             {clSummary && clSummary.overdue_count > 0
               ? `${clSummary.overdue_count} việc quá hạn`
               : `${clSummary?.backlog_count ?? 0} việc tồn đọng`}
@@ -589,108 +746,148 @@ export function HomeView() {
         </button>
       </div>
 
-      {/* Nội dung chính 2 cột: Mở gần đây + Tài liệu liên kết & Checklist */}
-      <div className="grid gap-4 lg:grid-cols-2">
-        {/* Cột trái: Mở gần đây */}
-        <div className="rounded-xl border bg-card p-4 space-y-3">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            <Clock className="h-4 w-4 text-muted-foreground" />
-            Mở gần đây
+      {/* Dải Tiếp tục đọc (khi có sách EPUB / PDF vừa mở) */}
+      {continueReading.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="flex items-center gap-2 text-sm font-semibold">
+              <BookOpen className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+              Tiếp tục đọc
+            </h2>
+            <button
+              type="button"
+              onClick={() => setActiveSection("library")}
+              className="inline-flex items-center gap-1 text-xs font-medium text-sky-600 hover:underline dark:text-sky-400"
+            >
+              Mở thư viện
+              <ArrowRight className="h-3 w-3" />
+            </button>
+          </div>
+          <div className="grid gap-3 md:grid-cols-3">
+            {continueReading.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={item.onOpen}
+                className="group flex flex-col justify-between rounded-xl border border-border bg-card p-4 text-left transition-all hover:border-sky-500/50 hover:shadow-sm"
+              >
+                <div className="flex items-start gap-2.5">
+                  {renderKindIcon(item.kind)}
+                  <div className="min-w-0 flex-1">
+                    <p className="line-clamp-2 text-sm font-medium leading-snug group-hover:text-sky-600 dark:group-hover:text-sky-400">
+                      {item.title}
+                    </p>
+                    <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                      {item.subtitle}
+                    </p>
+                  </div>
+                </div>
+                <div className="mt-4 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+                    <span>{item.progressLabel}</span>
+                    <span>{formatRelativeTime(item.ts)}</span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full rounded-full bg-sky-500 transition-all"
+                      style={{ width: `${Math.max(item.progress, 2)}%` }}
+                    />
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Nội dung chính 2 cột: Mở gần đây + Việc cần làm hôm nay & Tài liệu liên kết */}
+      <div className="grid gap-4 lg:grid-cols-5">
+        {/* Cột trái (3/5): Mở gần đây */}
+        <div className="rounded-xl border border-border bg-card p-4 space-y-3 lg:col-span-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <Clock className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+              Hoạt động gần đây
+            </div>
+            <span className="text-[11px] text-muted-foreground tabular-nums">
+              {recentItems.length} mục
+            </span>
           </div>
           {recentItems.length === 0 ? (
-            <p className="py-6 text-center text-xs text-muted-foreground">
-              Chưa có tài liệu nào được mở gần đây.
-            </p>
+            <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border/80 py-10 text-center">
+              <Clock className="mb-2 h-6 w-6 text-muted-foreground/50" />
+              <p className="text-xs text-muted-foreground">
+                Chưa có tài liệu nào được mở gần đây.
+              </p>
+            </div>
           ) : (
-            <div className="space-y-1">
+            <div className="divide-y divide-border/50">
               {recentItems.map((item) => (
                 <button
                   key={item.id}
                   type="button"
                   onClick={item.onOpen}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted"
+                  className="group flex w-full items-center gap-3 py-2.5 px-1.5 first:pt-1 last:pb-1 text-left transition-colors hover:bg-muted/60 rounded-lg"
                 >
                   {renderKindIcon(item.kind)}
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{item.title}</p>
+                    <p className="truncate text-sm font-medium group-hover:text-sky-600 dark:group-hover:text-sky-400">
+                      {item.title}
+                    </p>
                     <p className="truncate text-[11px] text-muted-foreground">{item.meta}</p>
                   </div>
-                  <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                    {item.badge}
-                  </span>
+                  <div className="flex shrink-0 flex-col items-end gap-0.5">
+                    <span className="rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                      {item.badge}
+                    </span>
+                    <span className="text-[10px] text-muted-foreground/80 tabular-nums">
+                      {formatRelativeTime(item.ts)}
+                    </span>
+                  </div>
                 </button>
               ))}
             </div>
           )}
         </div>
 
-        {/* Cột phải: Tài liệu liên kết / Dự án Git + Checklist hôm nay */}
-        <div className="space-y-4">
-          <div className="rounded-xl border bg-card p-4 space-y-3">
+        {/* Cột phải (2/5): Việc cần làm hôm nay + Tài liệu liên kết / Dự án Git */}
+        <div className="space-y-4 lg:col-span-2">
+          <div className="rounded-xl border border-border bg-card p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm font-semibold">
-                <Link2 className="h-4 w-4 text-sky-500" />
-                Tài liệu liên kết &amp; Dự án ({linkedResources.length})
-              </div>
-            </div>
-            {linkedResources.length === 0 ? (
-              <p className="py-3 text-xs text-muted-foreground">
-                Chưa có tệp liên kết (Link) hay thư mục Git nào. Bạn có thể gắn dự án ở mục{" "}
-                <button
-                  type="button"
-                  className="text-primary underline"
-                  onClick={() => setActiveSection("markdown")}
-                >
-                  Markdown
-                </button>{" "}
-                hoặc nhập PDF dạng Link.
-              </p>
-            ) : (
-              <div className="max-h-48 space-y-1 overflow-y-auto">
-                {linkedResources.slice(0, 8).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={item.onOpen}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted"
-                  >
-                    {renderKindIcon(item.kind)}
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="truncate text-sm font-medium">{item.title}</span>
-                        {item.missing && (
-                          <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1 text-[10px] text-amber-600">
-                            <AlertTriangle className="h-3 w-3" />
-                            Mất liên kết
-                          </span>
-                        )}
-                      </div>
-                      <p className="truncate font-mono text-[11px] text-muted-foreground">
-                        {item.path}
-                      </p>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="rounded-xl border bg-card p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-sm font-semibold">
-                <CheckSquare className="h-4 w-4 text-amber-500" />
+                <CheckSquare className="h-4 w-4 text-sky-600 dark:text-sky-400" />
                 Việc cần làm hôm nay
               </div>
               <button
                 type="button"
                 onClick={() => setActiveSection("checklist")}
-                className="text-xs text-primary hover:underline"
+                className="text-xs font-medium text-sky-600 hover:underline dark:text-sky-400"
               >
                 Xem tất cả
               </button>
             </div>
+
+            {todayTasks.length > 0 && (
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+                  <span>Tiến độ trong ngày</span>
+                  <span>
+                    {todayDoneCount}/{todayTasks.length}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                  <div
+                    className="h-full rounded-full bg-sky-500 transition-all"
+                    style={{
+                      width: `${Math.round((todayDoneCount / todayTasks.length) * 100)}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
             {todayTasks.length === 0 ? (
-              <p className="py-2 text-xs text-muted-foreground">
+              <p className="rounded-lg border border-dashed border-border/80 py-5 text-center text-xs text-muted-foreground">
                 Hôm nay chưa có công việc nào.
               </p>
             ) : (
@@ -702,19 +899,75 @@ export function HomeView() {
                       key={task.id}
                       type="button"
                       onClick={() => void toggleTodayTask(task)}
-                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors hover:bg-muted"
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sm transition-colors hover:bg-muted/70"
                     >
                       {done ? (
                         <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
                       ) : (
                         <Circle className="h-4 w-4 shrink-0 text-muted-foreground" />
                       )}
-                      <span className={`truncate ${done ? "line-through text-muted-foreground" : ""}`}>
+                      <span
+                        className={`truncate ${
+                          done ? "line-through text-muted-foreground" : ""
+                        }`}
+                      >
                         {task.title}
                       </span>
                     </button>
                   );
                 })}
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-xl border border-border bg-card p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-semibold">
+                <Link2 className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+                Tài liệu liên kết &amp; Dự án
+              </div>
+              <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground tabular-nums">
+                {linkedResources.length}
+              </span>
+            </div>
+            {linkedResources.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-border/80 p-4 text-xs leading-relaxed text-muted-foreground">
+                Chưa có tệp liên kết (Link) hay thư mục Git nào. Bạn có thể gắn dự án ở mục{" "}
+                <button
+                  type="button"
+                  className="font-medium text-sky-600 underline dark:text-sky-400"
+                  onClick={() => setActiveSection("markdown")}
+                >
+                  Markdown
+                </button>{" "}
+                hoặc nhập PDF dạng Link.
+              </p>
+            ) : (
+              <div className="max-h-52 space-y-1 overflow-y-auto">
+                {linkedResources.slice(0, 8).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={item.onOpen}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-muted/70"
+                  >
+                    {renderKindIcon(item.kind)}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate text-sm font-medium">{item.title}</span>
+                        {item.missing && (
+                          <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400">
+                            <AlertTriangle className="h-3 w-3" />
+                            Mất liên kết
+                          </span>
+                        )}
+                      </div>
+                      <p className="truncate font-mono text-[11px] text-muted-foreground">
+                        {item.path}
+                      </p>
+                    </div>
+                  </button>
+                ))}
               </div>
             )}
           </div>
