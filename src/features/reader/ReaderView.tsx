@@ -1571,18 +1571,13 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
       {/* Appearance Popover */}
       {activePopover === "appearance" && !focusMode && (
-        <div onMouseDown={(e) => e.stopPropagation()}>
-          <AppearancePanel
-            settings={readerSettings}
-            onChange={(patch) => void updateReaderSettings(patch)}
-            onClose={closeActivePopover}
-            style={{
-              backgroundColor: chromePalette.popoverBg,
-              borderColor: chromePalette.border,
-              color: chromePalette.fg,
-            }}
-          />
-        </div>
+        <AppearancePanel
+          settings={readerSettings}
+          palette={bookPalette}
+          onChange={(patch) => void updateReaderSettings(patch)}
+          onClose={closeActivePopover}
+          returnFocusTo={appearanceBtnRef.current}
+        />
       )}
 
       {/* Keyboard Shortcuts Modal */}
