@@ -68,10 +68,12 @@ Tính năng này cho phép người dùng **đăng nhập tài khoản Google** 
 ### 4.1. Cấu hình OAuth Client & Bảo mật
 
 - **File cấu hình cục bộ**: `src-tauri/google-oauth.json` (được thêm vào `.gitignore`), dùng đúng định dạng JSON chuẩn Google Cloud tải về (`{"installed": { "client_id": ..., "client_secret": ..., "auth_uri": ..., "token_uri": ..., "redirect_uris": [...] }}`).
-  - Thứ tự tìm file lúc chạy (runtime):
+  - Thứ tự tìm cấu hình lúc chạy (runtime):
     1. Biến môi trường `ESACH_GOOGLE_OAUTH_PATH` (nếu có).
-    2. `<app_data_dir>/google-oauth.json` (cho phép người dùng/bản build đóng gói đặt file trực tiếp vào thư mục dữ liệu app).
+    2. `<app_data_dir>/google-oauth.json` (cho phép người dùng/bản build đóng gói ghi đè trực tiếp).
     3. `src-tauri/google-oauth.json` (khi chạy dev từ thư mục dự án).
+    4. Giá trị nhúng lúc biên dịch qua `option_env!("ESACH_GOOGLE_CLIENT_ID")` và `option_env!("ESACH_GOOGLE_CLIENT_SECRET")` (nạp từ GitHub Actions Secrets khi build release).
+    5. Nếu không có nguồn nào -> UI hiển thị hướng dẫn cấu hình.
   - Cung cấp file mẫu `src-tauri/google-oauth.example.json` (không chứa secret) được commit vào Git để hướng dẫn cấu hình.
 - **Scopes yêu cầu**:
   - `https://www.googleapis.com/auth/drive.appdata` (chỉ truy cập thư mục ẩn `appDataFolder` của ứng dụng và gọi `about?fields=storageQuota,user`).

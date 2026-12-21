@@ -77,6 +77,7 @@ fn default_token_uri() -> String {
 /// 1. `ESACH_GOOGLE_OAUTH_PATH` env var (if set and exists)
 /// 2. `<app_data_dir>/google-oauth.json`
 /// 3. `src-tauri/google-oauth.json` (dev workspace)
+/// 4. Compile-time embedded `ESACH_GOOGLE_CLIENT_ID` & `ESACH_GOOGLE_CLIENT_SECRET`
 pub fn load_oauth_config(app_data_dir: &Path) -> AppResult<GoogleOAuthConfig> {
     let env_path = std::env::var("ESACH_GOOGLE_OAUTH_PATH")
         .ok()
@@ -84,13 +85,21 @@ pub fn load_oauth_config(app_data_dir: &Path) -> AppResult<GoogleOAuthConfig> {
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
     let dev_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("google-oauth.json");
-    load_oauth_config_from_paths(env_path.as_deref(), app_data_dir, Some(&dev_path))
+    let embedded = match (
+        option_env!("ESACH_GOOGLE_CLIENT_ID"),
+        option_env!("ESACH_GOOGLE_CLIENT_SECRET"),
+    ) {
+        (Some(id), Some(secret)) => Some((id, secret)),
+        _ => None,
+    };
+    load_oauth_config_from_paths(env_path.as_deref(), app_data_dir, Some(&dev_path), embedded)
 }
 
 pub fn load_oauth_config_from_paths(
     env_path: Option<&Path>,
     app_data_dir: &Path,
     dev_path: Option<&Path>,
+    embedded: Option<(&str, &str)>,
 ) -> AppResult<GoogleOAuthConfig> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(p) = env_path {
@@ -129,8 +138,21 @@ pub fn load_oauth_config_from_paths(
         }
     }
 
+    if let Some((cid, csec)) = embedded {
+        let cid = cid.trim();
+        let csec = csec.trim();
+        if !cid.is_empty() && !csec.is_empty() {
+            return Ok(GoogleOAuthConfig {
+                client_id: cid.to_string(),
+                client_secret: csec.to_string(),
+                auth_uri: default_auth_uri(),
+                token_uri: default_token_uri(),
+            });
+        }
+    }
+
     Err(AppError::NotFound(format!(
-        "Không tìm thấy tệp cấu hình google-oauth.json. Vui lòng đặt tệp tại: {}",
+        "Không tìm thấy cấu hình Google OAuth. Vui lòng đặt tệp google-oauth.json tại: {}",
         app_data_dir.join("google-oauth.json").display()
     )))
 }
@@ -314,11 +336,51 @@ mod tests {
         )
         .unwrap();
 
-        let cfg = load_oauth_config_from_paths(None, &tmp, None).unwrap();
+        let cfg = load_oauth_config_from_paths(None, &tmp, None, None).unwrap();
         assert_eq!(cfg.client_id, "cid");
         assert_eq!(cfg.client_secret, "csec");
         assert_eq!(cfg.auth_uri, "https://accounts.google.com/o/oauth2/auth");
         assert_eq!(cfg.token_uri, "https://oauth2.googleapis.com/token");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn oauth_config_priority_and_compile_time_fallback() {
+        let tmp = std::env::temp_dir().join(format!("esach_oauth_prio_{}", uuid::Uuid::new_v4()));
+        let app_dir = tmp.join("app_data");
+        let dev_dir = tmp.join("dev");
+        std::fs::create_dir_all(&app_dir).unwrap();
+        std::fs::create_dir_all(&dev_dir).unwrap();
+
+        let env_file = tmp.join("env-oauth.json");
+        let app_file = app_dir.join("google-oauth.json");
+        let dev_file = dev_dir.join("google-oauth.json");
+        let embedded = Some(("emb_id", "emb_sec"));
+
+        // 4. Fallback to compile-time embedded when no files exist
+        let c4 = load_oauth_config_from_paths(None, &app_dir, Some(&dev_file), embedded).unwrap();
+        assert_eq!(c4.client_id, "emb_id");
+        assert_eq!(c4.client_secret, "emb_sec");
+
+        // 5. Neither files nor embedded -> NotFound
+        let err = load_oauth_config_from_paths(None, &app_dir, Some(&dev_file), None).unwrap_err();
+        assert!(matches!(err, AppError::NotFound(_)));
+
+        // 3. dev file beats embedded
+        std::fs::write(&dev_file, r#"{"installed":{"client_id":"dev_id","client_secret":"dev_sec"}}"#).unwrap();
+        let c3 = load_oauth_config_from_paths(None, &app_dir, Some(&dev_file), embedded).unwrap();
+        assert_eq!(c3.client_id, "dev_id");
+
+        // 2. app_data_dir file beats dev file
+        std::fs::write(&app_file, r#"{"installed":{"client_id":"app_id","client_secret":"app_sec"}}"#).unwrap();
+        let c2 = load_oauth_config_from_paths(None, &app_dir, Some(&dev_file), embedded).unwrap();
+        assert_eq!(c2.client_id, "app_id");
+
+        // 1. ESACH_GOOGLE_OAUTH_PATH beats app_data_dir file
+        std::fs::write(&env_file, r#"{"installed":{"client_id":"env_id","client_secret":"env_sec"}}"#).unwrap();
+        let c1 = load_oauth_config_from_paths(Some(&env_file), &app_dir, Some(&dev_file), embedded).unwrap();
+        assert_eq!(c1.client_id, "env_id");
+
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

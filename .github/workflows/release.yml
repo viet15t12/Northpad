@@ -46,6 +46,9 @@ jobs:
         run: cargo test --workspace
 
       - name: Build .deb and .rpm bundles
+        env:
+          ESACH_GOOGLE_CLIENT_ID: ${{ secrets.ESACH_GOOGLE_CLIENT_ID }}
+          ESACH_GOOGLE_CLIENT_SECRET: ${{ secrets.ESACH_GOOGLE_CLIENT_SECRET }}
         run: npm run tauri build -- --bundles deb,rpm
 
       - name: Upload Linux packages
@@ -80,6 +83,9 @@ jobs:
         run: npm ci
 
       - name: Build Windows NSIS installer (.exe)
+        env:
+          ESACH_GOOGLE_CLIENT_ID: ${{ secrets.ESACH_GOOGLE_CLIENT_ID }}
+          ESACH_GOOGLE_CLIENT_SECRET: ${{ secrets.ESACH_GOOGLE_CLIENT_SECRET }}
         run: npm run tauri build -- --bundles nsis
 
       - name: Upload Windows installer
