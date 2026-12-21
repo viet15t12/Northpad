@@ -102,6 +102,7 @@ export interface FoliateViewElement extends HTMLElement {
   goLeft(): Promise<void>;
   goRight(): Promise<void>;
   getCFI(index: number, range: Range): string;
+  resolveCFI(cfi: string): unknown;
   addAnnotation(
     annotation: FoliateAnnotation,
     remove?: boolean,

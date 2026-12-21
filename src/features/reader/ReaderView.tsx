@@ -6,7 +6,6 @@ import {
   Bookmark,
   ChevronLeft,
   ChevronRight,
-  Columns2,
   Copy,
   Highlighter,
   Keyboard,
@@ -15,7 +14,6 @@ import {
   Minimize2,
   Redo2,
   Search,
-  Square,
   Type,
   Undo2,
 } from "lucide-react";
@@ -33,6 +31,12 @@ import {
   ImageLightbox,
   type LightboxImageItem,
 } from "@/features/reader/ImageLightbox";
+import { buildFontFaceCss } from "@/features/reader/readerFonts";
+import {
+  resolveEffectiveLayout,
+  spineGradient,
+  type EffectiveLayout,
+} from "@/features/reader/readerLayout";
 import { buildReaderCss, READER_THEMES } from "@/features/reader/readerStyles";
 import { SearchPanel, type SearchGroup } from "@/features/reader/SearchPanel";
 import { ShortcutsModal } from "@/features/reader/ShortcutsModal";
@@ -52,17 +56,22 @@ interface ActiveSelectionPopover {
   existingHighlight: Highlight | null;
 }
 
-function applyRendererSettings(view: FoliateViewElement, settings: ReaderSettings) {
+function applyRendererSettings(
+  view: FoliateViewElement,
+  settings: ReaderSettings,
+  effective: EffectiveLayout,
+  fontFaceCss: string,
+) {
   const renderer = view.renderer;
   if (!renderer) return;
   const isFullWidth = settings.maxWidth === 0;
   const viewWidth = view.getBoundingClientRect().width || window.innerWidth || 1200;
 
-  renderer.setAttribute("flow", settings.flow);
-  renderer.setAttribute("max-column-count", String(settings.columns));
+  renderer.setAttribute("flow", effective.flow);
+  renderer.setAttribute("max-column-count", String(effective.columns));
   renderer.setAttribute("margin", `${settings.margin}px`);
 
-  if (settings.flow === "paginated" && settings.columns === 2) {
+  if (effective.flow === "paginated" && effective.columns === 2) {
     // In foliate-js, max-inline-size is the max width of ONE column and
     // column count = min(maxColumnCount, ceil(containerWidth / maxInlineSize)).
     // Use ~96% of the available pane width (split in 2) for full-width 2-page spread.
@@ -77,7 +86,19 @@ function applyRendererSettings(view: FoliateViewElement, settings: ReaderSetting
     renderer.setAttribute("max-inline-size", isFullWidth ? "10000px" : `${settings.maxWidth}px`);
   }
 
-  renderer.setStyles?.(buildReaderCss(settings));
+  renderer.setStyles?.(buildReaderCss(settings, fontFaceCss));
+}
+
+function restorePositionSilent(view: FoliateViewElement, cfi: string | null) {
+  if (!cfi || !view.renderer?.goTo) return;
+  try {
+    const target = view.resolveCFI(cfi);
+    if (target != null) {
+      void view.renderer.goTo(target);
+    }
+  } catch {
+    // Ignore invalid/stale CFI during reflow
+  }
 }
 
 function getScreenCoordsForRange(range: Range): { x: number; y: number } {
@@ -243,11 +264,13 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const allTagNames = useMemo(() => allTags.map((t) => t.name), [allTags]);
 
   const viewRef = useRef<FoliateViewElement | null>(null);
+  const readingAreaRef = useRef<HTMLDivElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const latestLocationRef = useRef<{ cfi: string | null; fraction: number } | null>(null);
   const searchRunIdRef = useRef(0);
   const settingsRef = useRef(readerSettings);
   settingsRef.current = readerSettings;
+  const prevSettingsRef = useRef(readerSettings);
   const bookHighlightsRef = useRef(bookHighlights);
   bookHighlightsRef.current = bookHighlights;
   const colorLabelsRef = useRef(colorLabels);
@@ -258,6 +281,17 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const [activeHref, setActiveHref] = useState<string | null>(null);
   const [chapterTitle, setChapterTitle] = useState<string>("");
   const [currentCfi, setCurrentCfi] = useState<string | null>(book?.lastCfi ?? null);
+  const currentCfiRef = useRef<string | null>(currentCfi);
+  currentCfiRef.current = currentCfi;
+  const [effectiveLayout, setEffectiveLayout] = useState<EffectiveLayout>(() =>
+    resolveEffectiveLayout(
+      readerSettings.layoutMode,
+      typeof window !== "undefined" ? window.innerWidth : 0,
+      readerSettings.columns,
+    ),
+  );
+  const effectiveLayoutRef = useRef<EffectiveLayout>(effectiveLayout);
+  effectiveLayoutRef.current = effectiveLayout;
   const [fraction, setFraction] = useState<number>(book?.progressPercent ?? 0);
   const [locationInfo, setLocationInfo] = useState<{ current: number; total: number } | null>(
     null,
@@ -484,7 +518,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       }
 
       // Plain mouse wheel turns pages in paginated mode (ignore sidebars/modals)
-      if (settingsRef.current.flow !== "paginated") return;
+      if (effectiveLayoutRef.current.flow !== "paginated") return;
       if (!fromBookDoc) {
         const target = e.target as Node | null;
         if (!target || !view.contains(target)) return;
@@ -844,7 +878,24 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           return;
         }
 
-        applyRendererSettings(view!, settingsRef.current);
+        const areaWidth =
+          readingAreaRef.current?.getBoundingClientRect().width ||
+          view!.getBoundingClientRect().width ||
+          window.innerWidth ||
+          0;
+        const initialEffective = resolveEffectiveLayout(
+          settingsRef.current.layoutMode,
+          areaWidth,
+          effectiveLayoutRef.current.columns,
+        );
+        effectiveLayoutRef.current = initialEffective;
+        setEffectiveLayout(initialEffective);
+        applyRendererSettings(
+          view!,
+          settingsRef.current,
+          initialEffective,
+          buildFontFaceCss(settingsRef.current.fontFamily, window.location.href),
+        );
         setToc(view!.book?.toc ?? []);
 
         const jumpCfi = consumePendingJumpCfi();
@@ -906,25 +957,117 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
   // Apply live theme/font/layout changes without reloading the book
   useEffect(() => {
+    const prevSettings = prevSettingsRef.current;
+    prevSettingsRef.current = readerSettings;
+
     const view = viewRef.current;
     if (!view || !view.renderer) return;
-    applyRendererSettings(view, readerSettings);
+
+    const width =
+      readingAreaRef.current?.getBoundingClientRect().width ||
+      view.getBoundingClientRect().width ||
+      window.innerWidth ||
+      0;
+    const prevEffective = effectiveLayoutRef.current;
+    const nextEffective = resolveEffectiveLayout(
+      readerSettings.layoutMode,
+      width,
+      prevEffective.columns,
+    );
+    const layoutChanged =
+      nextEffective.flow !== prevEffective.flow ||
+      nextEffective.columns !== prevEffective.columns;
+    const shouldRestorePosition =
+      layoutChanged ||
+      prevSettings.fontSize !== readerSettings.fontSize ||
+      prevSettings.layoutMode !== readerSettings.layoutMode;
+
+    const savedCfi = shouldRestorePosition
+      ? (latestLocationRef.current?.cfi ?? currentCfiRef.current)
+      : null;
+
+    if (layoutChanged) {
+      effectiveLayoutRef.current = nextEffective;
+      setEffectiveLayout(nextEffective);
+    }
+
+    applyRendererSettings(
+      view,
+      readerSettings,
+      nextEffective,
+      buildFontFaceCss(readerSettings.fontFamily, window.location.href),
+    );
+
+    if (savedCfi) {
+      restorePositionSilent(view, savedCfi);
+    }
+
     // Close lightbox if font size/layout changes while open so origin rect never drifts
     setLightbox(null);
   }, [readerSettings]);
 
-  // Recalculate layout width whenever the reader container resizes (window or sidebars)
+  // Recalculate layout whenever the reading area resizes (window or sidebars)
   useEffect(() => {
-    const view = viewRef.current;
-    if (!view) return;
-    const observer = new ResizeObserver(() => {
-      if (!view.renderer) return;
-      if (settingsRef.current.flow === "paginated" && settingsRef.current.columns === 2) {
-        applyRendererSettings(view, settingsRef.current);
+    const area = readingAreaRef.current;
+    if (!area) return;
+    let rafId: number | null = null;
+
+    const observer = new ResizeObserver((entries) => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
       }
+      const entryWidth = entries[0]?.contentRect.width;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        const view = viewRef.current;
+        if (!view || !view.renderer) return;
+        const width = area.getBoundingClientRect().width || entryWidth || 0;
+        if (!width) return;
+
+        const settings = settingsRef.current;
+        const prevEffective = effectiveLayoutRef.current;
+        const nextEffective = resolveEffectiveLayout(
+          settings.layoutMode,
+          width,
+          prevEffective.columns,
+        );
+        const layoutChanged =
+          nextEffective.flow !== prevEffective.flow ||
+          nextEffective.columns !== prevEffective.columns;
+
+        if (!layoutChanged && nextEffective.columns !== 2) {
+          return;
+        }
+
+        const savedCfi = layoutChanged
+          ? (latestLocationRef.current?.cfi ?? currentCfiRef.current)
+          : null;
+
+        if (layoutChanged) {
+          effectiveLayoutRef.current = nextEffective;
+          setEffectiveLayout(nextEffective);
+        }
+
+        applyRendererSettings(
+          view,
+          settings,
+          nextEffective,
+          buildFontFaceCss(settings.fontFamily, window.location.href),
+        );
+
+        if (savedCfi) {
+          restorePositionSilent(view, savedCfi);
+        }
+      });
     });
-    observer.observe(view);
-    return () => observer.disconnect();
+
+    observer.observe(area);
+    return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      observer.disconnect();
+    };
   }, []);
 
   const handleBack = async () => {
@@ -1256,35 +1399,6 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
             <button
               type="button"
-              title={
-                readerSettings.flow === "paginated" && readerSettings.columns === 2
-                  ? "Chuyển về 1 trang"
-                  : "Đọc chia 2 trang"
-              }
-              aria-label="Chuyển 1 trang / 2 trang"
-              onClick={() => {
-                const isTwoCol =
-                  readerSettings.flow === "paginated" && readerSettings.columns === 2;
-                void updateReaderSettings({
-                  flow: "paginated",
-                  columns: isTwoCol ? 1 : 2,
-                });
-              }}
-              className={`rounded-md p-2 hover:bg-black/5 dark:hover:bg-white/10 ${
-                readerSettings.flow === "paginated" && readerSettings.columns === 2
-                  ? "bg-black/10 dark:bg-white/15"
-                  : ""
-              }`}
-            >
-              {readerSettings.flow === "paginated" && readerSettings.columns === 2 ? (
-                <Columns2 className="h-4 w-4" />
-              ) : (
-                <Square className="h-4 w-4" />
-              )}
-            </button>
-
-            <button
-              type="button"
               title="Tuỳ chỉnh giao diện đọc"
               aria-label="Tuỳ chỉnh giao diện đọc"
               onClick={() => setShowAppearance((v) => !v)}
@@ -1439,6 +1553,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         )}
 
         <div
+          ref={readingAreaRef}
           style={{ backgroundColor: bookPalette.bg, color: bookPalette.fg }}
           className="relative flex-1 overflow-hidden"
         >
@@ -1462,6 +1577,17 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               </button>
             </div>
           )}
+
+          {effectiveLayout.flow === "paginated" &&
+            effectiveLayout.columns === 2 &&
+            !loading &&
+            !loadError && (
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-y-0 left-1/2 z-10 w-10 -translate-x-1/2"
+                style={{ background: spineGradient(readerSettings.theme) }}
+              />
+            )}
 
           <foliate-view
             ref={viewRef}
