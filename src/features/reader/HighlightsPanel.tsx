@@ -3,6 +3,8 @@ import {
   Bookmark,
   BookOpen,
   Download,
+  Eye,
+  EyeOff,
   FileText,
   Highlighter,
   Plus,
@@ -28,6 +30,8 @@ interface HighlightsPanelProps {
   allTagNames: string[];
   activeTab: ReaderPanelTab;
   editingHighlightNoteForId: string | null;
+  highlightsVisible: boolean;
+  onToggleHighlightsVisible: () => void;
   onChangeTab: (tab: ReaderPanelTab) => void;
   onClearEditingHighlightNote: () => void;
   onJump: (cfiRange: string) => void;
@@ -59,6 +63,8 @@ export function HighlightsPanel({
   allTagNames,
   activeTab,
   editingHighlightNoteForId,
+  highlightsVisible,
+  onToggleHighlightsVisible,
   onChangeTab,
   onClearEditingHighlightNote,
   onJump,
@@ -211,6 +217,18 @@ export function HighlightsPanel({
       <div className="flex items-center justify-between border-b px-3 py-2.5">
         <span className="text-sm font-semibold">Highlight &amp; Ghi chú</span>
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            title={highlightsVisible ? "Ẩn highlight trên trang" : "Hiện highlight trên trang"}
+            aria-label={highlightsVisible ? "Ẩn highlight trên trang" : "Hiện highlight trên trang"}
+            aria-pressed={highlightsVisible}
+            onClick={onToggleHighlightsVisible}
+            className={`rounded p-1.5 hover:bg-black/5 dark:hover:bg-white/10 ${
+              highlightsVisible ? "opacity-75 hover:opacity-100" : "text-amber-500 opacity-100"
+            }`}
+          >
+            {highlightsVisible ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+          </button>
           <button
             type="button"
             title="Xuất Markdown cho sách này"

@@ -1,4 +1,4 @@
-import { Copy, Highlighter, StickyNote, Trash2, Underline, Waves, X } from "lucide-react";
+import { Copy, Highlighter, Search, StickyNote, Trash2, Underline, Waves, X } from "lucide-react";
 import type { ColorLabel, Highlight, HighlightStyle } from "@/lib/api";
 
 interface HighlightToolbarProps {
@@ -11,6 +11,7 @@ interface HighlightToolbarProps {
   onSelectStyle: (style: HighlightStyle) => void;
   onPickColor: (color: string) => void;
   onOpenNote?: () => void;
+  onSearchInBook?: (quote: string) => void;
   onDelete?: () => void;
   onClose: () => void;
   style?: React.CSSProperties;
@@ -32,6 +33,7 @@ export function HighlightToolbar({
   onSelectStyle,
   onPickColor,
   onOpenNote,
+  onSearchInBook,
   onDelete,
   onClose,
   style,
@@ -43,6 +45,7 @@ export function HighlightToolbar({
 
   const activeStyle = existingHighlight?.style ?? selectedStyle;
   const activeColor = existingHighlight?.color ?? null;
+  const searchQuote = (existingHighlight?.quote ?? quote ?? "").trim();
 
   const handleCopy = () => {
     const text = existingHighlight?.quote ?? quote ?? "";
@@ -61,7 +64,7 @@ export function HighlightToolbar({
         transform: placeBelow ? "translate(-50%, 0)" : "translate(-50%, -100%)",
       }}
       onMouseDown={(e) => e.stopPropagation()}
-      className="fixed z-40 flex flex-col gap-2 rounded-xl border p-2.5 shadow-xl"
+      className="fixed z-40 flex flex-col gap-2 rounded-xl border p-2.5 shadow-2xl"
     >
       {/* Color buttons */}
       <div className="flex items-center gap-1.5">
@@ -113,6 +116,18 @@ export function HighlightToolbar({
             className="rounded p-1 opacity-80 hover:opacity-100"
           >
             <StickyNote className="h-3.5 w-3.5" />
+          </button>
+        )}
+
+        {onSearchInBook && searchQuote && (
+          <button
+            type="button"
+            title="Tìm trong sách"
+            aria-label="Tìm trong sách"
+            onClick={() => onSearchInBook(searchQuote)}
+            className="rounded p-1 opacity-80 hover:opacity-100"
+          >
+            <Search className="h-3.5 w-3.5" />
           </button>
         )}
 

@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Loader2, Search, X } from "lucide-react";
 import type { FoliateSearchSubitem } from "@/features/reader/foliate";
+import { ReaderPopover } from "@/features/reader/ReaderPopover";
+import type { ReaderThemePalette } from "@/features/reader/readerStyles";
 
 export interface SearchGroup {
   label: string;
   subitems: FoliateSearchSubitem[];
 }
 
-interface SearchPanelProps {
+export interface SearchPopoverProps {
   query: string;
   matchCase: boolean;
   matchWholeWords: boolean;
@@ -15,6 +17,9 @@ interface SearchPanelProps {
   progress: number;
   groups: SearchGroup[];
   activeCfi: string | null;
+  palette: ReaderThemePalette;
+  returnFocusTo?: HTMLElement | null;
+  autoRunToken?: number;
   onQueryChange: (q: string) => void;
   onToggleMatchCase: () => void;
   onToggleMatchWholeWords: () => void;
@@ -22,10 +27,9 @@ interface SearchPanelProps {
   onClearSearch: () => void;
   onSelectMatch: (cfi: string) => void;
   onClose: () => void;
-  style?: React.CSSProperties;
 }
 
-export function SearchPanel({
+export function SearchPopover({
   query,
   matchCase,
   matchWholeWords,
@@ -33,6 +37,9 @@ export function SearchPanel({
   progress,
   groups,
   activeCfi,
+  palette,
+  returnFocusTo,
+  autoRunToken,
   onQueryChange,
   onToggleMatchCase,
   onToggleMatchWholeWords,
@@ -40,15 +47,29 @@ export function SearchPanel({
   onClearSearch,
   onSelectMatch,
   onClose,
-  style,
-}: SearchPanelProps) {
+}: SearchPopoverProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
+  const [inputFocused, setInputFocused] = useState(false);
+
+  const queryRef = useRef(query);
+  queryRef.current = query;
+  const onSubmitRef = useRef(onSubmitSearch);
+  onSubmitRef.current = onSubmitSearch;
 
   useEffect(() => {
-    inputRef.current?.focus();
-    inputRef.current?.select();
+    const rafId = window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(rafId);
   }, []);
+
+  useEffect(() => {
+    if (!autoRunToken || !queryRef.current.trim()) return;
+    setHasSearched(true);
+    onSubmitRef.current();
+  }, [autoRunToken]);
 
   const flatMatches = useMemo(() => {
     const out: FoliateSearchSubitem[] = [];
@@ -81,36 +102,59 @@ export function SearchPanel({
     onSubmitSearch();
   };
 
+  const showResultCount = flatMatches.length > 0 || (hasSearched && !searching);
+
   return (
-    <aside
-      style={style}
-      className="flex h-full w-80 shrink-0 flex-col border-l"
+    <ReaderPopover
+      label="Tìm kiếm trong sách"
+      onClose={onClose}
+      returnFocusTo={returnFocusTo}
+      palette={palette}
+      className="flex w-88 sm:w-96 max-h-[75vh] flex-col overflow-hidden"
     >
-      <div className="flex items-center justify-between border-b px-3 py-2.5">
-        <div className="flex items-center gap-1.5">
-          <Search className="h-4 w-4 opacity-75" />
-          <span className="text-sm font-semibold">Tìm trong sách</span>
+      {/* Header */}
+      <div
+        style={{ borderColor: palette.border }}
+        className="flex shrink-0 items-center justify-between border-b px-3 py-2.5"
+      >
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Search className="h-4 w-4 shrink-0" style={{ color: palette.muted }} />
+          <span className="truncate text-sm font-semibold">
+            {showResultCount
+              ? `${flatMatches.length} kết quả trong sách`
+              : "Tìm trong sách"}
+          </span>
         </div>
         <button
           type="button"
           aria-label="Đóng tìm kiếm"
           onClick={onClose}
-          className="rounded p-1 opacity-70 hover:opacity-100"
+          style={{ color: palette.muted }}
+          className="rounded-lg p-1.5 transition-colors hover:bg-black/5 dark:hover:bg-white/10"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
       {/* Search Form */}
-      <form onSubmit={handleSubmit} className="space-y-2 border-b p-3">
+      <form
+        onSubmit={handleSubmit}
+        style={{ borderColor: palette.border }}
+        className="shrink-0 space-y-2.5 border-b p-3"
+      >
         <div className="relative flex items-center">
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => onQueryChange(e.target.value)}
+            onFocus={() => setInputFocused(true)}
+            onBlur={() => setInputFocused(false)}
             placeholder="Nhập từ khoá rồi nhấn Enter..."
-            className="h-8 w-full rounded-md border border-current/20 bg-transparent pr-14 pl-2.5 text-xs outline-none focus:border-blue-500"
+            style={{
+              borderBottomColor: inputFocused ? palette.accent : palette.border,
+            }}
+            className="h-9 w-full border-b-2 bg-transparent pr-14 pl-1 text-sm outline-none transition-colors"
           />
           {query && (
             <button
@@ -121,7 +165,8 @@ export function SearchPanel({
                 onClearSearch();
                 inputRef.current?.focus();
               }}
-              className="absolute right-8 rounded p-1 opacity-60 hover:opacity-100"
+              style={{ color: palette.muted }}
+              className="absolute right-8 rounded p-1 hover:opacity-100"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -129,12 +174,13 @@ export function SearchPanel({
           <button
             type="submit"
             aria-label="Tìm kiếm"
-            className="absolute right-1.5 rounded p-1 opacity-75 hover:opacity-100"
+            style={{ color: palette.accent }}
+            className="absolute right-1 rounded p-1.5 hover:bg-black/5 dark:hover:bg-white/10"
           >
             {searching ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
-              <Search className="h-3.5 w-3.5" />
+              <Search className="h-4 w-4" />
             )}
           </button>
         </div>
@@ -145,24 +191,36 @@ export function SearchPanel({
             <button
               type="button"
               title="Phân biệt chữ hoa / thường"
+              aria-pressed={matchCase}
               onClick={onToggleMatchCase}
-              className={`rounded border px-1.5 py-0.5 font-mono ${
+              style={
                 matchCase
-                  ? "border-blue-500 bg-blue-500/15 font-semibold"
-                  : "border-current/20 opacity-70 hover:opacity-100"
-              }`}
+                  ? {
+                      borderColor: palette.accent,
+                      backgroundColor: palette.accentSoft,
+                      color: palette.accent,
+                    }
+                  : { borderColor: palette.border, color: palette.muted }
+              }
+              className="rounded-md border px-2 py-0.5 font-mono font-medium transition-colors"
             >
               Aa
             </button>
             <button
               type="button"
               title="Khớp nguyên từ"
+              aria-pressed={matchWholeWords}
               onClick={onToggleMatchWholeWords}
-              className={`rounded border px-1.5 py-0.5 ${
+              style={
                 matchWholeWords
-                  ? "border-blue-500 bg-blue-500/15 font-semibold"
-                  : "border-current/20 opacity-70 hover:opacity-100"
-              }`}
+                  ? {
+                      borderColor: palette.accent,
+                      backgroundColor: palette.accentSoft,
+                      color: palette.accent,
+                    }
+                  : { borderColor: palette.border, color: palette.muted }
+              }
+              className="rounded-md border px-2 py-0.5 font-medium transition-colors"
             >
               Nguyên từ
             </button>
@@ -170,7 +228,10 @@ export function SearchPanel({
 
           {flatMatches.length > 0 && (
             <div className="flex items-center gap-1">
-              <span className="tabular-nums opacity-70">
+              <span
+                style={{ color: palette.muted }}
+                className="tabular-nums"
+              >
                 {activeIndex >= 0 ? `${activeIndex + 1}/` : ""}
                 {flatMatches.length}
               </span>
@@ -178,7 +239,8 @@ export function SearchPanel({
                 type="button"
                 aria-label="Kết quả trước"
                 onClick={() => stepMatch(-1)}
-                className="rounded border border-current/20 p-0.5 hover:bg-black/5"
+                style={{ borderColor: palette.border }}
+                className="rounded-md border p-0.5 transition-colors hover:bg-black/5 dark:hover:bg-white/10"
               >
                 <ChevronUp className="h-3.5 w-3.5" />
               </button>
@@ -186,7 +248,8 @@ export function SearchPanel({
                 type="button"
                 aria-label="Kết quả tiếp theo"
                 onClick={() => stepMatch(1)}
-                className="rounded border border-current/20 p-0.5 hover:bg-black/5"
+                style={{ borderColor: palette.border }}
+                className="rounded-md border p-0.5 transition-colors hover:bg-black/5 dark:hover:bg-white/10"
               >
                 <ChevronDown className="h-3.5 w-3.5" />
               </button>
@@ -197,8 +260,11 @@ export function SearchPanel({
         {searching && (
           <div className="h-1 w-full overflow-hidden rounded-full bg-current/10">
             <div
-              className="h-full bg-blue-500 transition-all"
-              style={{ width: `${Math.round(progress * 100)}%` }}
+              style={{
+                width: `${Math.round(progress * 100)}%`,
+                backgroundColor: palette.accent,
+              }}
+              className="h-full transition-all"
             />
           </div>
         )}
@@ -207,7 +273,10 @@ export function SearchPanel({
       {/* Results */}
       <div className="flex-1 overflow-y-auto p-2.5 space-y-3">
         {flatMatches.length === 0 ? (
-          <p className="py-8 text-center text-xs opacity-65">
+          <p
+            style={{ color: palette.muted }}
+            className="py-8 text-center text-xs"
+          >
             {searching
               ? "Đang tìm kiếm trong toàn bộ sách..."
               : hasSearched && query.trim()
@@ -218,7 +287,10 @@ export function SearchPanel({
           groups.map((group, gIdx) => (
             <div key={`${group.label}-${gIdx}`} className="space-y-1">
               {group.label && (
-                <p className="px-1.5 text-[11px] font-semibold opacity-65 truncate">
+                <p
+                  style={{ color: palette.muted }}
+                  className="px-1.5 text-[11px] font-semibold truncate"
+                >
                   {group.label} ({group.subitems.length})
                 </p>
               )}
@@ -229,17 +301,27 @@ export function SearchPanel({
                     key={`${item.cfi}-${idx}`}
                     type="button"
                     onClick={() => onSelectMatch(item.cfi)}
-                    className={`w-full rounded-md border p-2 text-left text-xs leading-relaxed transition-colors ${
+                    style={
                       isActive
-                        ? "border-blue-500 bg-blue-500/10"
-                        : "border-current/10 hover:bg-black/5 dark:hover:bg-white/5"
-                    }`}
+                        ? {
+                            borderColor: palette.accent,
+                            backgroundColor: palette.accentSoft,
+                          }
+                        : { borderColor: palette.border }
+                    }
+                    className="w-full rounded-xl border p-2.5 text-left text-xs leading-relaxed transition-colors hover:bg-black/5 dark:hover:bg-white/5"
                   >
-                    <span className="opacity-75">{item.excerpt.pre}</span>
-                    <mark className="rounded bg-amber-300/70 px-0.5 font-semibold text-inherit dark:bg-amber-500/40">
+                    <span className="opacity-80">{item.excerpt.pre}</span>
+                    <mark
+                      style={{
+                        backgroundColor: palette.accentSoft,
+                        color: palette.accent,
+                      }}
+                      className="rounded px-1 py-0.5 font-semibold"
+                    >
                       {item.excerpt.match}
                     </mark>
-                    <span className="opacity-75">{item.excerpt.post}</span>
+                    <span className="opacity-80">{item.excerpt.post}</span>
                   </button>
                 );
               })}
@@ -247,7 +329,6 @@ export function SearchPanel({
           ))
         )}
       </div>
-    </aside>
+    </ReaderPopover>
   );
 }
-

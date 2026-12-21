@@ -17,6 +17,14 @@ import {
   Type,
   Undo2,
 } from "lucide-react";
+import {
+  annotationsToRestoreAfterSearch,
+  SEARCH_ACTIVE_COLOR,
+  SEARCH_ACTIVE_RGBA,
+  SEARCH_ALL_COLOR,
+  SEARCH_ALL_RGBA,
+  userAnnotations,
+} from "@/features/reader/annotationSync";
 import { AppearancePanel } from "@/features/reader/AppearancePanel";
 import type {
   FoliateDrawAnnotationDetail,
@@ -39,7 +47,7 @@ import {
 } from "@/features/reader/readerLayout";
 import { type ReaderPopoverId } from "@/features/reader/ReaderPopover";
 import { buildReaderCss, READER_THEMES } from "@/features/reader/readerStyles";
-import { SearchPanel, type SearchGroup } from "@/features/reader/SearchPanel";
+import { SearchPopover, type SearchGroup } from "@/features/reader/SearchPopover";
 import { ShortcutsModal } from "@/features/reader/ShortcutsModal";
 import { TocPopover } from "@/features/reader/TocPopover";
 import { api, isTauriRuntime, type Highlight, type HighlightStyle, type Note } from "@/lib/api";
@@ -347,6 +355,10 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const [searchProgress, setSearchProgress] = useState(0);
   const [searchGroups, setSearchGroups] = useState<SearchGroup[]>([]);
   const [activeSearchCfi, setActiveSearchCfi] = useState<string | null>(null);
+  const activeSearchCfiRef = useRef<string | null>(null);
+  const searchMatchCfisRef = useRef<string[]>([]);
+  const visitedSearchCfisRef = useRef<Set<string>>(new Set());
+  const [searchAutoRunToken, setSearchAutoRunToken] = useState(0);
 
   chapterTitleRef.current = chapterTitle;
   const popoverRef = useRef(popover);
@@ -375,13 +387,11 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const bookPalette = READER_THEMES[readerSettings.theme];
 
   const syncAllAnnotations = useCallback((view: FoliateViewElement) => {
-    for (const h of bookHighlightsRef.current) {
-      void view.addAnnotation({
-        value: h.cfiRange,
-        color: h.color,
-        style: h.style,
-        id: h.id,
-      });
+    for (const ann of userAnnotations(
+      bookHighlightsRef.current,
+      settingsRef.current.showHighlights,
+    )) {
+      void view.addAnnotation(ann);
     }
   }, []);
 
@@ -432,6 +442,29 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     };
   }, [readerCtxMenu]);
 
+  const selectSearchMatch = useCallback((cfi: string) => {
+    const view = viewRef.current;
+    const prevCfi = activeSearchCfiRef.current;
+    activeSearchCfiRef.current = cfi;
+    setActiveSearchCfi(cfi);
+    if (!view) return;
+    if (prevCfi && prevCfi !== cfi) {
+      void view.deleteAnnotation({ value: prevCfi });
+      void view.addAnnotation({
+        value: prevCfi,
+        color: SEARCH_ALL_COLOR,
+        style: "highlight",
+      });
+      visitedSearchCfisRef.current.add(prevCfi);
+    }
+    void view.addAnnotation({
+      value: cfi,
+      color: SEARCH_ACTIVE_COLOR,
+      style: "highlight",
+    });
+    void view.goTo(cfi);
+  }, []);
+
   // Full-text search runner
   const runSearch = useCallback(async () => {
     const view = viewRef.current;
@@ -439,6 +472,32 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     if (!view || !q) return;
 
     const runId = ++searchRunIdRef.current;
+    const prevActiveCfi = activeSearchCfiRef.current;
+    const prevVisitedCfis = Array.from(visitedSearchCfisRef.current);
+    const prevMatchCfis = searchMatchCfisRef.current;
+    activeSearchCfiRef.current = null;
+    searchMatchCfisRef.current = [];
+    visitedSearchCfisRef.current.clear();
+
+    try {
+      view.clearSearch();
+      if (prevActiveCfi) {
+        void view.deleteAnnotation({ value: prevActiveCfi });
+      }
+      for (const cfi of prevVisitedCfis) {
+        void view.deleteAnnotation({ value: cfi });
+      }
+      for (const ann of annotationsToRestoreAfterSearch(
+        bookHighlightsRef.current,
+        settingsRef.current.showHighlights,
+        prevMatchCfis,
+      )) {
+        void view.addAnnotation(ann);
+      }
+    } catch {
+      // ignore if book not ready
+    }
+
     setSearching(true);
     setSearchProgress(0);
     setSearchGroups([]);
@@ -450,7 +509,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         matchCase,
         matchWholeWords,
         draw: Overlayer.highlight,
-        drawOptions: { color: "#3b82f6" },
+        drawOptions: { color: SEARCH_ALL_RGBA },
       });
 
       const collected: SearchGroup[] = [];
@@ -463,12 +522,13 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           setSearchProgress(res.progress);
         } else if ("subitems" in res && res.subitems.length > 0) {
           collected.push({ label: res.label, subitems: res.subitems });
+          for (const item of res.subitems) {
+            searchMatchCfisRef.current.push(item.cfi);
+          }
           setSearchGroups([...collected]);
           if (!jumpedFirst) {
             jumpedFirst = true;
-            const firstCfi = res.subitems[0].cfi;
-            setActiveSearchCfi(firstCfi);
-            void view.goTo(firstCfi);
+            selectSearchMatch(res.subitems[0].cfi);
           }
         }
       }
@@ -480,17 +540,40 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         setSearchProgress(1);
       }
     }
-  }, [searchQuery, matchCase, matchWholeWords]);
+  }, [searchQuery, matchCase, matchWholeWords, selectSearchMatch]);
 
   const clearSearch = useCallback(() => {
     searchRunIdRef.current++;
+    const prevActiveCfi = activeSearchCfiRef.current;
+    const prevVisitedCfis = Array.from(visitedSearchCfisRef.current);
+    const prevMatchCfis = searchMatchCfisRef.current;
+    activeSearchCfiRef.current = null;
+    searchMatchCfisRef.current = [];
+    visitedSearchCfisRef.current.clear();
+
     setSearchQuery("");
     setSearchGroups([]);
     setActiveSearchCfi(null);
     setSearching(false);
     setSearchProgress(0);
+    setSearchAutoRunToken(0);
+    const view = viewRef.current;
+    if (!view) return;
     try {
-      viewRef.current?.clearSearch();
+      view.clearSearch();
+      if (prevActiveCfi) {
+        void view.deleteAnnotation({ value: prevActiveCfi });
+      }
+      for (const cfi of prevVisitedCfis) {
+        void view.deleteAnnotation({ value: cfi });
+      }
+      for (const ann of annotationsToRestoreAfterSearch(
+        bookHighlightsRef.current,
+        settingsRef.current.showHighlights,
+        prevMatchCfis,
+      )) {
+        void view.addAnnotation(ann);
+      }
     } catch {
       // ignore if book already closed
     }
@@ -773,6 +856,14 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       const detail = (e as CustomEvent<FoliateDrawAnnotationDetail>).detail;
       if (!detail) return;
       const { draw, annotation } = detail;
+      if (annotation.color === SEARCH_ACTIVE_COLOR) {
+        draw(Overlayer.highlight, { color: SEARCH_ACTIVE_RGBA });
+        return;
+      }
+      if (annotation.color === SEARCH_ALL_COLOR) {
+        draw(Overlayer.highlight, { color: SEARCH_ALL_RGBA });
+        return;
+      }
       const colorInfo = colorLabelsRef.current.find((c) => c.color === annotation.color);
       const hex = colorInfo?.hex ?? "#FDE047";
       const drawFn =
@@ -786,6 +877,13 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
     const handleCreateOverlay = () => {
       syncAllAnnotations(view);
+      if (activeSearchCfiRef.current) {
+        void view.addAnnotation({
+          value: activeSearchCfiRef.current,
+          color: SEARCH_ACTIVE_COLOR,
+          style: "highlight",
+        });
+      }
     };
 
     const handleShowAnnotation = (e: Event) => {
@@ -1149,12 +1247,14 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         color,
       });
       if (updated) {
-        void view.addAnnotation({
-          value: updated.cfiRange,
-          color: updated.color,
-          style: updated.style,
-          id: updated.id,
-        });
+        if (settingsRef.current.showHighlights) {
+          void view.addAnnotation({
+            value: updated.cfiRange,
+            color: updated.color,
+            style: updated.style,
+            id: updated.id,
+          });
+        }
         setPopover({ ...popover, existingHighlight: updated });
       }
     } else {
@@ -1166,7 +1266,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         color,
         style: selectedStyle,
       });
-      if (created) {
+      if (created && settingsRef.current.showHighlights) {
         void view.addAnnotation({
           value: created.cfiRange,
           color: created.color,
@@ -1187,12 +1287,14 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       style,
     });
     if (updated) {
-      void view.addAnnotation({
-        value: updated.cfiRange,
-        color: updated.color,
-        style: updated.style,
-        id: updated.id,
-      });
+      if (settingsRef.current.showHighlights) {
+        void view.addAnnotation({
+          value: updated.cfiRange,
+          color: updated.color,
+          style: updated.style,
+          id: updated.id,
+        });
+      }
       setPopover({ ...popover, existingHighlight: updated });
     }
   };
@@ -1210,7 +1312,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
   const handleChangeHighlightColorFromPanel = async (id: string, color: string) => {
     const updated = await updateHighlight({ id, color });
-    if (updated && viewRef.current) {
+    if (updated && viewRef.current && settingsRef.current.showHighlights) {
       void viewRef.current.addAnnotation({
         value: updated.cfiRange,
         color: updated.color,
@@ -1219,6 +1321,33 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       });
     }
   };
+
+  const handleToggleHighlightsVisible = useCallback(() => {
+    const nextVisible = !settingsRef.current.showHighlights;
+    settingsRef.current = { ...settingsRef.current, showHighlights: nextVisible };
+    void updateReaderSettings({ showHighlights: nextVisible });
+    const view = viewRef.current;
+    if (!view) return;
+    if (!nextVisible) {
+      for (const h of bookHighlightsRef.current) {
+        void view.deleteAnnotation({ value: h.cfiRange });
+      }
+    } else {
+      syncAllAnnotations(view);
+    }
+  }, [syncAllAnnotations, updateReaderSettings]);
+
+  const handleSearchInBook = useCallback(
+    (quote: string) => {
+      const trimmed = quote.trim();
+      if (!trimmed) return;
+      setPopover(null);
+      setSearchQuery(trimmed);
+      openPopover("search");
+      setSearchAutoRunToken((n) => n + 1);
+    },
+    [openPopover],
+  );
 
   const handleOpenNoteFromToolbar = async () => {
     if (!popover || !viewRef.current) return;
@@ -1234,12 +1363,14 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         style: selectedStyle,
       });
       if (!created) return;
-      void viewRef.current.addAnnotation({
-        value: created.cfiRange,
-        color: created.color,
-        style: created.style,
-        id: created.id,
-      });
+      if (settingsRef.current.showHighlights) {
+        void viewRef.current.addAnnotation({
+          value: created.cfiRange,
+          color: created.color,
+          style: created.style,
+          id: created.id,
+        });
+      }
       target = created;
     }
     setPopover(null);
@@ -1278,7 +1409,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       color: defaultColor,
       style: selectedStyleRef.current,
     });
-    if (created) {
+    if (created && settingsRef.current.showHighlights) {
       void viewRef.current.addAnnotation({
         value: created.cfiRange,
         color: created.color,
@@ -1580,6 +1711,29 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         />
       )}
 
+      {/* Search Floating Popover */}
+      {activePopover === "search" && !focusMode && (
+        <SearchPopover
+          query={searchQuery}
+          matchCase={matchCase}
+          matchWholeWords={matchWholeWords}
+          searching={searching}
+          progress={searchProgress}
+          groups={searchGroups}
+          activeCfi={activeSearchCfi}
+          palette={bookPalette}
+          returnFocusTo={searchBtnRef.current}
+          autoRunToken={searchAutoRunToken}
+          onQueryChange={setSearchQuery}
+          onToggleMatchCase={() => setMatchCase((v) => !v)}
+          onToggleMatchWholeWords={() => setMatchWholeWords((v) => !v)}
+          onSubmitSearch={() => void runSearch()}
+          onClearSearch={clearSearch}
+          onSelectMatch={selectSearchMatch}
+          onClose={closeActivePopover}
+        />
+      )}
+
       {/* Keyboard Shortcuts Modal */}
       {showShortcuts && (
         <ShortcutsModal
@@ -1617,6 +1771,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           onSelectStyle={(s) => void handleSelectStyle(s)}
           onPickColor={(c) => void handlePickColor(c)}
           onOpenNote={() => void handleOpenNoteFromToolbar()}
+          onSearchInBook={handleSearchInBook}
           onDelete={
             popover.existingHighlight
               ? () => void handleDeleteHighlightById(popover.existingHighlight!.id)
@@ -1624,9 +1779,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           }
           onClose={() => setPopover(null)}
           style={{
-            backgroundColor: chromePalette.popoverBg,
-            borderColor: chromePalette.border,
-            color: chromePalette.fg,
+            backgroundColor: bookPalette.popoverBg,
+            borderColor: bookPalette.border,
+            color: bookPalette.fg,
           }}
         />
       )}
@@ -1676,35 +1831,6 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           />
         </div>
 
-        {activePopover === "search" && !focusMode && (
-          <div onMouseDown={(e) => e.stopPropagation()} className="flex h-full shrink-0">
-            <SearchPanel
-              query={searchQuery}
-              matchCase={matchCase}
-              matchWholeWords={matchWholeWords}
-              searching={searching}
-              progress={searchProgress}
-              groups={searchGroups}
-              activeCfi={activeSearchCfi}
-              onQueryChange={setSearchQuery}
-              onToggleMatchCase={() => setMatchCase((v) => !v)}
-              onToggleMatchWholeWords={() => setMatchWholeWords((v) => !v)}
-              onSubmitSearch={() => void runSearch()}
-              onClearSearch={clearSearch}
-              onSelectMatch={(cfi) => {
-                setActiveSearchCfi(cfi);
-                void viewRef.current?.goTo(cfi);
-              }}
-              onClose={closeActivePopover}
-              style={{
-                backgroundColor: chromePalette.popoverBg,
-                borderColor: chromePalette.border,
-                color: chromePalette.fg,
-              }}
-            />
-          </div>
-        )}
-
         {showHighlights && !focusMode && (
           <HighlightsPanel
             bookId={bookId}
@@ -1717,6 +1843,8 @@ export function ReaderView({ bookId }: ReaderViewProps) {
             allTagNames={allTagNames}
             activeTab={panelTab}
             editingHighlightNoteForId={editingHlNoteId}
+            highlightsVisible={readerSettings.showHighlights}
+            onToggleHighlightsVisible={handleToggleHighlightsVisible}
             onChangeTab={setPanelTab}
             onClearEditingHighlightNote={() => setEditingHlNoteId(null)}
             onJump={(cfi) => void viewRef.current?.goTo(cfi)}
@@ -1754,9 +1882,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
             }}
             onClose={() => setShowHighlights(false)}
             style={{
-              backgroundColor: chromePalette.popoverBg,
-              borderColor: chromePalette.border,
-              color: chromePalette.fg,
+              backgroundColor: bookPalette.popoverBg,
+              borderColor: bookPalette.border,
+              color: bookPalette.fg,
             }}
           />
         )}
