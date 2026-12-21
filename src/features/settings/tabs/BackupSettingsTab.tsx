@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { Archive, CloudOff, Download, FileText, Upload } from "lucide-react";
+import { Archive, Download, FileText, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, isTauriRuntime } from "@/lib/api";
 import { pdfApi } from "@/lib/pdfApi";
 import { useAppStore } from "@/store/useAppStore";
 import { usePdfStore } from "@/store/usePdfStore";
+import { GoogleDriveBackupSection } from "../components/GoogleDriveBackupSection";
 
 export function BackupSettingsTab() {
   const bootstrap = useAppStore((s) => s.bootstrap);
@@ -205,19 +206,8 @@ export function BackupSettingsTab() {
         )}
       </section>
 
-      {/* Deferred Google Sync anchor */}
-      <section className="space-y-1.5 rounded-xl border bg-card p-5 opacity-75">
-        <div className="flex items-center gap-2 text-sm font-medium">
-          <CloudOff className="h-4 w-4 text-muted-foreground" />
-          <span>Tài khoản &amp; Đồng bộ đám mây</span>
-          <span className="ml-1 rounded bg-secondary px-2 py-0.5 text-[11px] text-secondary-foreground">
-            Sắp có
-          </span>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          Liên kết Google và đồng bộ Google Drive được tạm hoãn cho phiên bản sau (M6+).
-        </p>
-      </section>
+      {/* Google Drive Cloud Backup (appDataFolder) */}
+      <GoogleDriveBackupSection />
     </div>
   );
 }
