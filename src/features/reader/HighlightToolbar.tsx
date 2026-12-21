@@ -81,7 +81,7 @@ export function HighlightToolbar({
               onClick={() => onPickColor(item.color)}
               style={{ backgroundColor: item.hex }}
               className={`h-6 w-6 rounded-full border border-black/15 transition-transform hover:scale-110 ${
-                isActive ? "ring-2 ring-orange-500 ring-offset-1" : ""
+                isActive ? "ring-2 ring-sky-500 ring-offset-1" : ""
               }`}
             />
           );

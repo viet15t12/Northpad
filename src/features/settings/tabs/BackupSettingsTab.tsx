@@ -143,7 +143,7 @@ export function BackupSettingsTab() {
             type="checkbox"
             checked={includeEpubs}
             onChange={(e) => setIncludeEpubs(e.target.checked)}
-            className="h-4 w-4 accent-orange-500"
+            className="h-4 w-4 accent-sky-500"
           />
           <span>Đính kèm các file .epub trong bản sao lưu (file .zip sẽ lớn hơn)</span>
         </label>

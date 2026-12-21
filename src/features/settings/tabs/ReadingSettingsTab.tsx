@@ -171,7 +171,7 @@ export function ReadingSettingsTab() {
               step={1}
               value={readerSettings.fontSize}
               onChange={(e) => void updateReaderSettings({ fontSize: Number(e.target.value) })}
-              className="w-full accent-orange-500"
+              className="w-full accent-sky-500"
             />
           </div>
 
@@ -187,7 +187,7 @@ export function ReadingSettingsTab() {
               step={0.05}
               value={readerSettings.lineHeight}
               onChange={(e) => void updateReaderSettings({ lineHeight: Number(e.target.value) })}
-              className="w-full accent-orange-500"
+              className="w-full accent-sky-500"
             />
           </div>
         </div>

@@ -47,7 +47,7 @@
   --destructive-foreground: #fafaf9;
   --border: #e5e2dc;
   --input: #dfdCD5;
-  --ring: #f97316;
+  --ring: #0284c7;
   --radius: 0.5rem;
 }
 
@@ -71,7 +71,7 @@
   --destructive-foreground: #fafaf9;
   --border: #302b28;
   --input: #36302c;
-  --ring: #fb923c;
+  --ring: #38bdf8;
 }
 
 * {

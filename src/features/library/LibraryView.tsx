@@ -46,7 +46,7 @@ const STATUS_BADGE_STYLES: Record<BookStatus, string> = {
   unread:
     "bg-secondary text-secondary-foreground border-border",
   reading:
-    "bg-orange-500/15 text-orange-600 dark:text-orange-400 border-orange-500/30",
+    "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30",
   finished:
     "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30",
 };
@@ -249,8 +249,8 @@ export function LibraryView() {
     <section className="relative space-y-5">
       {isDragging && (
         <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-xs">
-          <div className="rounded-xl border-2 border-dashed border-orange-500 bg-card px-10 py-8 text-center shadow-lg">
-            <BookOpen className="mx-auto mb-2 h-10 w-10 text-orange-500" />
+          <div className="rounded-xl border-2 border-dashed border-sky-500 bg-card px-10 py-8 text-center shadow-lg">
+            <BookOpen className="mx-auto mb-2 h-10 w-10 text-sky-500" />
             <p className="text-base font-semibold">Thả file .epub hoặc thư mục vào đây</p>
           </div>
         </div>
@@ -262,7 +262,7 @@ export function LibraryView() {
           <div className="flex items-center gap-2">
             <h1 className="text-2xl font-semibold tracking-tight">Thư viện</h1>
             {activeCategoryTitle && (
-              <span className="rounded-md bg-orange-500/15 px-2 py-0.5 text-xs font-medium text-orange-600 dark:text-orange-400">
+              <span className="rounded-md bg-sky-500/15 px-2 py-0.5 text-xs font-medium text-sky-600 dark:text-sky-400">
                 {activeCategoryTitle}
               </span>
             )}
@@ -475,7 +475,7 @@ export function LibraryView() {
               className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent"
             >
               <span>{STATUS_LABELS[st]}</span>
-              {menuState.book.status === st && <Check className="h-3.5 w-3.5 text-orange-500" />}
+              {menuState.book.status === st && <Check className="h-3.5 w-3.5 text-sky-500" />}
             </button>
           ))}
 
@@ -565,7 +565,7 @@ function ContinueReadingCard({ book, onOpen }: { book: Book; onOpen: () => void 
       </div>
 
       <div className="min-w-0 flex-1 space-y-1.5">
-        <p className="text-xs font-semibold uppercase tracking-wide text-orange-600 dark:text-orange-400">
+        <p className="text-xs font-semibold uppercase tracking-wide text-sky-600 dark:text-sky-400">
           Tiếp tục đọc
         </p>
         <p className="truncate text-base font-semibold" title={book.title ?? undefined}>
@@ -577,7 +577,7 @@ function ContinueReadingCard({ book, onOpen }: { book: Book; onOpen: () => void 
         <div className="flex items-center gap-2.5 pt-0.5">
           <div className="h-1.5 max-w-xs flex-1 overflow-hidden rounded-full bg-secondary">
             <div
-              className="h-full rounded-full bg-orange-500 transition-all"
+              className="h-full rounded-full bg-sky-500 transition-all"
               style={{ width: `${pct}%` }}
             />
           </div>
@@ -651,7 +651,7 @@ function BookGridCard({
         {/* Visible 4px orange progress bar at bottom of cover */}
         <div className="absolute right-0 bottom-0 left-0 h-1 bg-black/45">
           <div
-            className="h-full bg-orange-500 transition-all"
+            className="h-full bg-sky-500 transition-all"
             style={{ width: `${pct}%` }}
           />
         </div>
@@ -677,7 +677,7 @@ function BookGridCard({
               <span
                 key={lbl}
                 title={lbl}
-                className="max-w-full truncate rounded bg-orange-500/15 px-1.5 py-0.5 text-[11px] font-medium text-orange-600 dark:text-orange-400"
+                className="max-w-full truncate rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-medium text-sky-600 dark:text-sky-400"
               >
                 {lbl}
               </span>
@@ -761,7 +761,7 @@ function BookListRow({
             {categoryLabels.map((lbl) => (
               <span
                 key={lbl}
-                className="rounded bg-orange-500/15 px-1.5 py-0.5 text-[11px] font-medium text-orange-600 dark:text-orange-400"
+                className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-medium text-sky-600 dark:text-sky-400"
               >
                 {lbl}
               </span>
@@ -781,7 +781,7 @@ function BookListRow({
 
         <div className="flex items-center gap-2">
           <div className="h-1.5 w-20 overflow-hidden rounded-full bg-secondary">
-            <div className="h-full rounded-full bg-orange-500" style={{ width: `${pct}%` }} />
+            <div className="h-full rounded-full bg-sky-500" style={{ width: `${pct}%` }} />
           </div>
           <span className="w-8 text-right font-medium tabular-nums">{pct}%</span>
         </div>

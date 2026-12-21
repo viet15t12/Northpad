@@ -169,8 +169,8 @@ export function CategoryTree({
             style={{ paddingLeft: `${8 + depth * 14}px` }}
             className={`group flex items-center gap-1.5 rounded-md border-l-2 py-1.5 pr-2 text-[13px] transition-colors ${
               isActive
-                ? "border-orange-500 bg-orange-500/15 font-medium text-orange-600 dark:text-orange-400"
-                : "border-transparent text-foreground/90 hover:border-orange-400/70 hover:bg-accent hover:text-foreground"
+                ? "border-sky-500 bg-sky-500/15 font-medium text-sky-600 dark:text-sky-400"
+                : "border-transparent text-foreground/90 hover:border-sky-400/70 hover:bg-accent hover:text-foreground"
             }`}
           >
             <button
@@ -321,7 +321,7 @@ export function CategoryTree({
           onClick={() => onSelect("all")}
           className={`flex w-full items-center justify-between rounded-md border-l-2 px-2.5 py-1.5 text-[13px] transition-colors ${
             selected === "all"
-              ? "border-orange-500 bg-orange-500/15 font-medium text-orange-600 dark:text-orange-400"
+              ? "border-sky-500 bg-sky-500/15 font-medium text-sky-600 dark:text-sky-400"
               : "border-transparent text-foreground/90 hover:bg-accent"
           }`}
         >
@@ -338,7 +338,7 @@ export function CategoryTree({
             onClick={() => onSelect("uncategorized")}
             className={`flex w-full items-center justify-between rounded-md border-l-2 px-2.5 py-1.5 text-[13px] transition-colors ${
               selected === "uncategorized"
-                ? "border-orange-500 bg-orange-500/15 font-medium text-orange-600 dark:text-orange-400"
+                ? "border-sky-500 bg-sky-500/15 font-medium text-sky-600 dark:text-sky-400"
                 : "border-transparent text-foreground/90 hover:bg-accent"
             }`}
           >

@@ -67,7 +67,7 @@ export function BookCategoryModal({
             type="checkbox"
             checked={selected.has(category.id)}
             onChange={() => toggle(category.id)}
-            className="h-4 w-4 accent-orange-500"
+            className="h-4 w-4 accent-sky-500"
           />
           <Folder className="h-3.5 w-3.5 text-muted-foreground" />
           <span className="truncate">{category.name}</span>
