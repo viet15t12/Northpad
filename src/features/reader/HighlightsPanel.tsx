@@ -262,7 +262,7 @@ export function HighlightsPanel({
           onClick={() => onChangeTab("highlights")}
           className={`flex items-center justify-center gap-1 py-2 border-b-2 transition-colors ${
             activeTab === "highlights"
-              ? "border-blue-500 opacity-100"
+              ? "border-orange-500 opacity-100"
               : "border-transparent opacity-65 hover:opacity-100"
           }`}
         >
@@ -274,7 +274,7 @@ export function HighlightsPanel({
           onClick={() => onChangeTab("bookmarks")}
           className={`flex items-center justify-center gap-1 py-2 border-b-2 transition-colors ${
             activeTab === "bookmarks"
-              ? "border-blue-500 opacity-100"
+              ? "border-orange-500 opacity-100"
               : "border-transparent opacity-65 hover:opacity-100"
           }`}
         >
@@ -286,7 +286,7 @@ export function HighlightsPanel({
           onClick={() => onChangeTab("notes")}
           className={`flex items-center justify-center gap-1 py-2 border-b-2 transition-colors ${
             activeTab === "notes"
-              ? "border-blue-500 opacity-100"
+              ? "border-orange-500 opacity-100"
               : "border-transparent opacity-65 hover:opacity-100"
           }`}
         >
@@ -306,7 +306,7 @@ export function HighlightsPanel({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Tìm trích dẫn, ghi chú, tag..."
-                className="h-8 w-full rounded-md border border-current/15 bg-transparent pr-2.5 pl-8 text-xs outline-none focus:border-blue-500"
+                className="h-8 w-full rounded-md border border-current/15 bg-transparent pr-2.5 pl-8 text-xs outline-none focus:border-orange-500"
               />
             </div>
 
@@ -316,7 +316,7 @@ export function HighlightsPanel({
                 onClick={() => setColorFilter("all")}
                 className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
                   colorFilter === "all"
-                    ? "border-blue-500 bg-blue-500/15"
+                    ? "border-orange-500 bg-orange-500/15"
                     : "border-current/15 opacity-75"
                 }`}
               >
@@ -330,7 +330,7 @@ export function HighlightsPanel({
                   onClick={() => setColorFilter(colorFilter === c.color ? "all" : c.color)}
                   className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${
                     colorFilter === c.color
-                      ? "border-blue-500 bg-blue-500/15 font-medium"
+                      ? "border-orange-500 bg-orange-500/15 font-medium"
                       : "border-current/15 opacity-80"
                   }`}
                 >
@@ -447,7 +447,7 @@ export function HighlightsPanel({
                           <button
                             type="button"
                             onClick={() => void handleSaveHlNote(h)}
-                            className="rounded bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white"
+                            className="rounded bg-orange-600 px-2.5 py-1 text-[11px] font-medium text-white"
                           >
                             Lưu ghi chú
                           </button>
@@ -484,7 +484,7 @@ export function HighlightsPanel({
                             onClick={() => onChangeColor(h.id, opt.color)}
                             style={{ backgroundColor: opt.hex }}
                             className={`h-3 w-3 rounded-full border border-black/15 ${
-                              h.color === opt.color ? "ring-1 ring-blue-500" : ""
+                              h.color === opt.color ? "ring-1 ring-orange-500" : ""
                             }`}
                           />
                         ))}
@@ -507,7 +507,7 @@ export function HighlightsPanel({
               value={bookmarkTitle}
               onChange={(e) => setBookmarkTitle(e.target.value)}
               placeholder={currentChapter ? `Tên bookmark (${currentChapter})...` : "Tên bookmark (tuỳ chọn)..."}
-              className="h-8 w-full rounded-md border border-current/20 bg-transparent px-2.5 text-xs outline-none focus:border-blue-500"
+              className="h-8 w-full rounded-md border border-current/20 bg-transparent px-2.5 text-xs outline-none focus:border-orange-500"
             />
             <button
               type="submit"
@@ -577,7 +577,7 @@ export function HighlightsPanel({
                     type="button"
                     onClick={() => setNewNoteType("chapter")}
                     className={`rounded border py-1 ${
-                      newNoteType === "chapter" ? "border-blue-500 bg-blue-500/15 font-medium" : "border-current/20 opacity-75"
+                      newNoteType === "chapter" ? "border-orange-500 bg-orange-500/15 font-medium" : "border-current/20 opacity-75"
                     }`}
                   >
                     Theo chương
@@ -586,7 +586,7 @@ export function HighlightsPanel({
                     type="button"
                     onClick={() => setNewNoteType("book")}
                     className={`rounded border py-1 ${
-                      newNoteType === "book" ? "border-blue-500 bg-blue-500/15 font-medium" : "border-current/20 opacity-75"
+                      newNoteType === "book" ? "border-orange-500 bg-orange-500/15 font-medium" : "border-current/20 opacity-75"
                     }`}
                   >
                     Cả cuốn sách
@@ -602,7 +602,7 @@ export function HighlightsPanel({
                       ? `Tiêu đề (${currentChapter || "Chương hiện tại"})...`
                       : "Tiêu đề ghi chú sách..."
                   }
-                  className="h-8 w-full rounded-md border border-current/20 bg-transparent px-2.5 text-xs outline-none focus:border-blue-500"
+                  className="h-8 w-full rounded-md border border-current/20 bg-transparent px-2.5 text-xs outline-none focus:border-orange-500"
                 />
 
                 <MarkdownEditor
@@ -628,7 +628,7 @@ export function HighlightsPanel({
                   </button>
                   <button
                     type="submit"
-                    className="rounded bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white"
+                    className="rounded bg-orange-600 px-2.5 py-1 text-[11px] font-medium text-white"
                   >
                     Lưu
                   </button>
@@ -680,7 +680,7 @@ export function HighlightsPanel({
                           <button
                             type="button"
                             onClick={() => void saveEditFreeNote(n.id)}
-                            className="rounded bg-blue-600 px-2 py-1 text-[11px] font-medium text-white"
+                            className="rounded bg-orange-600 px-2 py-1 text-[11px] font-medium text-white"
                           >
                             Lưu
                           </button>

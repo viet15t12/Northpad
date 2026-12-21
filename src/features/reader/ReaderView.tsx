@@ -1447,14 +1447,11 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const isAppDark = appTheme === "dark" || (appTheme === "system" && systemDark);
   const chromePalette = isAppDark ? READER_THEMES.dark : READER_THEMES.light;
   const chromeHoverBtnClass = isAppDark ? "hover:bg-white/10" : "hover:bg-black/5";
-  const isBookDark = bookPalette.colorScheme === "dark";
-  const hoverBtnClass = isBookDark ? "hover:bg-white/10" : "hover:bg-black/5";
-  const chromeDiffersFromBook = chromePalette.bg !== bookPalette.bg;
 
   return (
     <div
-      style={{ backgroundColor: bookPalette.bg, color: bookPalette.fg }}
-      className={`${isBookDark ? "dark " : ""}relative flex h-screen w-screen flex-col overflow-hidden select-none`}
+      style={{ backgroundColor: chromePalette.bg, color: chromePalette.fg }}
+      className="relative flex h-screen w-screen flex-col overflow-hidden select-none"
       onMouseDown={() => {
         setPopover(null);
         closeActivePopover();
@@ -1464,13 +1461,13 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       {!focusMode && (
         <header
           style={{
-            backgroundColor: chromePalette.bg,
+            backgroundColor: chromePalette.popoverBg,
             color: chromePalette.fg,
-            borderBottom: chromeDiffersFromBook ? `1px solid ${chromePalette.border}` : undefined,
+            borderBottom: `1px solid ${chromePalette.border}`,
             boxShadow:
               effectiveLayout.flow === "scrolled" ? "0 1px 3px rgba(0, 0, 0, 0.08)" : undefined,
           }}
-          className="z-20 flex h-13 shrink-0 items-center justify-between gap-3 px-3"
+          className="z-20 flex h-12 shrink-0 items-center justify-between gap-3 px-3"
         >
           <div className="flex items-center gap-1 min-w-0">
             <button
@@ -1642,9 +1639,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       {fontSizeToast !== null && (
         <div
           style={{
-            backgroundColor: bookPalette.popoverBg,
-            borderColor: bookPalette.border,
-            color: bookPalette.fg,
+            backgroundColor: chromePalette.popoverBg,
+            borderColor: chromePalette.border,
+            color: chromePalette.fg,
           }}
           className="pointer-events-none fixed bottom-16 left-1/2 z-40 -translate-x-1/2 rounded-full border px-3.5 py-1 text-xs font-medium shadow-md tabular-nums"
         >
@@ -1660,9 +1657,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           aria-label="Thoát chế độ tập trung"
           onClick={() => setFocusMode(false)}
           style={{
-            backgroundColor: bookPalette.popoverBg,
-            borderColor: bookPalette.border,
-            color: bookPalette.fg,
+            backgroundColor: chromePalette.popoverBg,
+            borderColor: chromePalette.border,
+            color: chromePalette.fg,
           }}
           className="fixed top-3 right-3 z-30 rounded-md border p-2 opacity-35 shadow transition-opacity hover:opacity-100"
         >
@@ -1678,7 +1675,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           bookmarks={bookBookmarks}
           currentCfi={currentCfi}
           currentChapter={chapterTitle}
-          palette={bookPalette}
+          palette={chromePalette}
           returnFocusTo={tocBtnRef.current}
           onSelectToc={handleSelectToc}
           onJump={(cfi) => void viewRef.current?.goTo(cfi)}
@@ -1702,7 +1699,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       {activePopover === "appearance" && !focusMode && (
         <AppearancePanel
           settings={readerSettings}
-          palette={bookPalette}
+          palette={chromePalette}
           onChange={(patch) => void updateReaderSettings(patch)}
           onClose={closeActivePopover}
           returnFocusTo={appearanceBtnRef.current}
@@ -1719,7 +1716,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           progress={searchProgress}
           groups={searchGroups}
           activeCfi={activeSearchCfi}
-          palette={bookPalette}
+          palette={chromePalette}
           returnFocusTo={searchBtnRef.current}
           autoRunToken={searchAutoRunToken}
           onQueryChange={setSearchQuery}
@@ -1736,11 +1733,11 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       {showShortcuts && (
         <ShortcutsModal
           onClose={() => setShowShortcuts(false)}
-          isDark={isBookDark}
+          isDark={isAppDark}
           style={{
-            backgroundColor: bookPalette.popoverBg,
-            borderColor: bookPalette.border,
-            color: bookPalette.fg,
+            backgroundColor: chromePalette.popoverBg,
+            borderColor: chromePalette.border,
+            color: chromePalette.fg,
           }}
         />
       )}
@@ -1777,11 +1774,11 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               : undefined
           }
           onClose={() => setPopover(null)}
-          isDark={isBookDark}
+          isDark={isAppDark}
           style={{
-            backgroundColor: bookPalette.popoverBg,
-            borderColor: bookPalette.border,
-            color: bookPalette.fg,
+            backgroundColor: chromePalette.popoverBg,
+            borderColor: chromePalette.border,
+            color: chromePalette.fg,
           }}
         />
       )}
@@ -1881,11 +1878,11 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               await exportNotes(bookId, "markdown", book?.title ?? "esach-notes");
             }}
             onClose={() => setShowHighlights(false)}
-            isDark={isBookDark}
+            isDark={isAppDark}
             style={{
-              backgroundColor: bookPalette.popoverBg,
-              borderColor: bookPalette.border,
-              color: bookPalette.fg,
+              backgroundColor: chromePalette.popoverBg,
+              borderColor: chromePalette.border,
+              color: chromePalette.fg,
             }}
           />
         )}
@@ -1898,7 +1895,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           locationInfo={locationInfo}
           marks={chapterMarks}
           palette={chromePalette}
-          showTopBorder={chromeDiffersFromBook}
+          showTopBorder
           remainingText={remainingText}
           onSeek={commitSliderSeek}
           onPrev={handleScrubberPrev}
@@ -1914,9 +1911,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           style={{
             left: readerCtxMenu.x,
             top: readerCtxMenu.y,
-            backgroundColor: bookPalette.popoverBg,
-            borderColor: bookPalette.border,
-            color: bookPalette.fg,
+            backgroundColor: chromePalette.popoverBg,
+            borderColor: chromePalette.border,
+            color: chromePalette.fg,
           }}
           className="fixed z-50 w-52 rounded-lg border p-1 text-xs shadow-xl"
         >
@@ -1928,9 +1925,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
                   void navigator.clipboard.writeText(readerCtxMenu.selectedText).catch(() => {});
                   setReaderCtxMenu(null);
                 }}
-                className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${hoverBtnClass}`}
+                className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${chromeHoverBtnClass}`}
               >
-                <Copy className="h-3.5 w-3.5" style={{ color: bookPalette.muted }} />
+                <Copy className="h-3.5 w-3.5" style={{ color: chromePalette.muted }} />
                 <span>Sao chép chữ</span>
               </button>
               <button
@@ -1939,12 +1936,12 @@ export function ReaderView({ bookId }: ReaderViewProps) {
                   void quickHighlightRef.current();
                   setReaderCtxMenu(null);
                 }}
-                className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${hoverBtnClass}`}
+                className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${chromeHoverBtnClass}`}
               >
                 <Highlighter className="h-3.5 w-3.5 text-amber-500" />
                 <span>Highlight nhanh</span>
               </button>
-              <div className="my-1 border-t" style={{ borderColor: bookPalette.border }} />
+              <div className="my-1 border-t" style={{ borderColor: chromePalette.border }} />
             </>
           )}
           <button
@@ -1953,9 +1950,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               void viewRef.current?.goLeft();
               setReaderCtxMenu(null);
             }}
-            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${hoverBtnClass}`}
+            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${chromeHoverBtnClass}`}
           >
-            <ChevronLeft className="h-3.5 w-3.5" style={{ color: bookPalette.muted }} />
+            <ChevronLeft className="h-3.5 w-3.5" style={{ color: chromePalette.muted }} />
             <span>Trang trước</span>
           </button>
           <button
@@ -1964,19 +1961,19 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               void viewRef.current?.goRight();
               setReaderCtxMenu(null);
             }}
-            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${hoverBtnClass}`}
+            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${chromeHoverBtnClass}`}
           >
-            <ChevronRight className="h-3.5 w-3.5" style={{ color: bookPalette.muted }} />
+            <ChevronRight className="h-3.5 w-3.5" style={{ color: chromePalette.muted }} />
             <span>Trang sau</span>
           </button>
-          <div className="my-1 border-t" style={{ borderColor: bookPalette.border }} />
+          <div className="my-1 border-t" style={{ borderColor: chromePalette.border }} />
           <button
             type="button"
             onClick={() => {
               void quickBookmarkRef.current();
               setReaderCtxMenu(null);
             }}
-            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${hoverBtnClass}`}
+            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${chromeHoverBtnClass}`}
           >
             <Bookmark className="h-3.5 w-3.5 text-amber-500" />
             <span>Đánh dấu trang (Bookmark)</span>
@@ -1987,9 +1984,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               togglePopover("toc");
               setReaderCtxMenu(null);
             }}
-            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${hoverBtnClass}`}
+            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${chromeHoverBtnClass}`}
           >
-            <List className="h-3.5 w-3.5" style={{ color: bookPalette.muted }} />
+            <List className="h-3.5 w-3.5" style={{ color: chromePalette.muted }} />
             <span>Mục lục</span>
           </button>
           <button
@@ -1998,9 +1995,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               togglePopover("search");
               setReaderCtxMenu(null);
             }}
-            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${hoverBtnClass}`}
+            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${chromeHoverBtnClass}`}
           >
-            <Search className="h-3.5 w-3.5" style={{ color: bookPalette.muted }} />
+            <Search className="h-3.5 w-3.5" style={{ color: chromePalette.muted }} />
             <span>Tìm kiếm (Ctrl+F)</span>
           </button>
           <button
@@ -2009,9 +2006,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               togglePopover("appearance");
               setReaderCtxMenu(null);
             }}
-            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${hoverBtnClass}`}
+            className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${chromeHoverBtnClass}`}
           >
-            <Type className="h-3.5 w-3.5" style={{ color: bookPalette.muted }} />
+            <Type className="h-3.5 w-3.5" style={{ color: chromePalette.muted }} />
             <span>Cài đặt hiển thị</span>
           </button>
         </div>

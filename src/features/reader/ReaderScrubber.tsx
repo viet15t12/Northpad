@@ -140,7 +140,7 @@ export function ReaderScrubber({
   return (
     <footer
       style={{
-        backgroundColor: palette.bg,
+        backgroundColor: palette.popoverBg,
         color: palette.fg,
         borderTop: showTopBorder ? `1px solid ${palette.border}` : undefined,
       }}

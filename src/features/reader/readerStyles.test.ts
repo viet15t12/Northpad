@@ -46,41 +46,41 @@ describe("readerStyles & readerFonts", () => {
     expect(buildReaderCss(base, "@font-face{x}").startsWith("@font-face{x}")).toBe(true);
   });
 
-  it("palettes match spec", () => {
+  it("palettes match Northpad theme tokens", () => {
     expect(READER_THEMES.light).toEqual({
       label: "Sáng",
-      bg: "#FFFFFF",
-      popoverBg: "#FFFFFF",
-      fg: "#202124",
-      muted: "#5F6368",
-      border: "#DADCE0",
-      accent: "#1A73E8",
-      accentSoft: "#E8F0FE",
-      link: "#1A73E8",
+      bg: "#faf9f6",
+      popoverBg: "#ffffff",
+      fg: "#1c1917",
+      muted: "#57534e",
+      border: "#e5e2dc",
+      accent: "#f97316",
+      accentSoft: "rgba(249, 115, 22, 0.14)",
+      link: "#2563eb",
       colorScheme: "light",
     });
     expect(READER_THEMES.sepia).toEqual({
       label: "Sepia",
-      bg: "#F4ECD8",
-      popoverBg: "#FAF4E6",
-      fg: "#3B2F20",
-      muted: "#78664D",
-      border: "#DFD0B0",
-      accent: "#9A4D17",
-      accentSoft: "#E6D3AE",
-      link: "#9A4D17",
+      bg: "#f4ecd8",
+      popoverBg: "#faf4e6",
+      fg: "#3b2f20",
+      muted: "#78664d",
+      border: "#dfd0b0",
+      accent: "#c2590c",
+      accentSoft: "#e6d3ae",
+      link: "#8b4513",
       colorScheme: "light",
     });
     expect(READER_THEMES.dark).toEqual({
       label: "Tối",
-      bg: "#202124",
-      popoverBg: "#292A2D",
-      fg: "#E8EAED",
-      muted: "#9AA0A6",
-      border: "#3C4043",
-      accent: "#8AB4F8",
-      accentSoft: "rgba(138, 180, 248, 0.16)",
-      link: "#8AB4F8",
+      bg: "#141210",
+      popoverBg: "#1d1a18",
+      fg: "#f5f5f4",
+      muted: "#a8a29e",
+      border: "#302b28",
+      accent: "#fb923c",
+      accentSoft: "rgba(251, 146, 60, 0.18)",
+      link: "#60a5fa",
       colorScheme: "dark",
     });
   });
