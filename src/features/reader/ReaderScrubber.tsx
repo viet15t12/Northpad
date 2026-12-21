@@ -6,6 +6,7 @@ import {
   computeTooltipPosition,
   findChapterAt,
   formatScrubLabel,
+  formatScrubParts,
 } from "@/features/reader/scrubberModel";
 
 export interface ReaderScrubberProps {
@@ -57,7 +58,10 @@ export function ReaderScrubber({
   const showTooltip = dragging || hover !== null;
   const tooltipFraction = dragging ? displayFraction : (hover?.fraction ?? displayFraction);
   const tooltipChapter = findChapterAt(marks, tooltipFraction);
-  const tooltipLabel = formatScrubLabel(tooltipChapter, tooltipFraction, totalLoc);
+  const tooltipParts = formatScrubParts(tooltipChapter, tooltipFraction, totalLoc);
+  const tooltipLabel = tooltipParts.chapter
+    ? `${tooltipParts.chapter} · ${tooltipParts.location}`
+    : tooltipParts.location;
 
   const updateHoverFromPointer = useCallback((clientX: number) => {
     const rect = trackRef.current?.getBoundingClientRect();
@@ -144,16 +148,24 @@ export function ReaderScrubber({
           }
         }}
         onPointerLeave={() => setHover(null)}
-        className="relative flex flex-1 items-center"
+        className="relative flex min-w-0 flex-1 items-center"
       >
         {showTooltip && (
           <div
             ref={tooltipRef}
             role="tooltip"
             style={{ left: `${pillLeft}px` }}
-            className="pointer-events-none absolute bottom-full mb-2.5 z-30 rounded-full border border-white/10 bg-[#202124] px-3 py-1 text-xs font-medium whitespace-nowrap text-[#E8EAED] shadow-lg"
+            className="pointer-events-none absolute bottom-full mb-2.5 z-30 flex max-w-full items-center gap-1 rounded-full border border-white/10 bg-[#202124] px-3 py-1 text-xs font-medium text-[#E8EAED] shadow-lg"
           >
-            <span>{tooltipLabel}</span>
+            {tooltipParts.chapter && (
+              <>
+                <span className="min-w-0 truncate">{tooltipParts.chapter}</span>
+                <span aria-hidden="true" className="shrink-0 opacity-70">
+                  ·
+                </span>
+              </>
+            )}
+            <span className="shrink-0 whitespace-nowrap">{tooltipParts.location}</span>
             <span
               aria-hidden="true"
               style={{ left: `${caretLeft}px` }}

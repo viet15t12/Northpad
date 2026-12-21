@@ -49,6 +49,26 @@ export function findChapterAt(marks: ChapterMark[], fraction: number): string | 
 }
 
 /**
+ * Split the scrub preview into an optional chapter label and location/percentage text.
+ */
+export function formatScrubParts(
+  chapter: string | null,
+  fraction: number,
+  totalLoc: number | null,
+): { chapter: string | null; location: string } {
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0));
+  const pct = Math.round(clamped * 100);
+  const trimmedChapter = chapter?.trim() || null;
+
+  const hasTotal = typeof totalLoc === "number" && Number.isFinite(totalLoc) && totalLoc > 0;
+  const location = hasTotal
+    ? `${Math.max(1, Math.round(clamped * totalLoc))} / ${totalLoc} (${pct}%)`
+    : `${pct}%`;
+
+  return { chapter: trimmedChapter, location };
+}
+
+/**
  * Format the preview label used in the scrubber tooltip and `aria-valuetext`.
  */
 export function formatScrubLabel(
@@ -56,16 +76,8 @@ export function formatScrubLabel(
   fraction: number,
   totalLoc: number | null,
 ): string {
-  const clamped = Math.max(0, Math.min(1, Number.isFinite(fraction) ? fraction : 0));
-  const pct = Math.round(clamped * 100);
-  const trimmedChapter = chapter?.trim() || null;
-
-  const hasTotal = typeof totalLoc === "number" && Number.isFinite(totalLoc) && totalLoc > 0;
-  const locPart = hasTotal
-    ? `${Math.max(1, Math.round(clamped * totalLoc))} / ${totalLoc} (${pct}%)`
-    : `${pct}%`;
-
-  return trimmedChapter ? `${trimmedChapter} · ${locPart}` : locPart;
+  const parts = formatScrubParts(chapter, fraction, totalLoc);
+  return parts.chapter ? `${parts.chapter} · ${parts.location}` : parts.location;
 }
 
 /**

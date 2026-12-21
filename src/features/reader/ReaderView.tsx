@@ -1066,21 +1066,10 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           setLoading(false);
           try {
             const fr = view!.getSectionFractions().map((x) => Math.max(0, x - Number.EPSILON));
-            const labels = await Promise.all(
-              fr.map((_, i) =>
-                view!
-                  .getTOCItemOf(i)
-                  .then((t) => t?.label?.trim() ?? null)
-                  .catch(() => null),
-              ),
-            );
-            if (!cancelled) {
-              setChapterMarks(buildChapterMarks(fr, labels));
-            }
+            const labels = fr.map((_, i) => view!.getProgressOf(i)?.tocItem?.label?.trim() ?? null);
+            setChapterMarks(buildChapterMarks(fr, labels));
           } catch {
-            if (!cancelled) {
-              setChapterMarks([]);
-            }
+            setChapterMarks([]);
           }
         }
       } catch (err) {
