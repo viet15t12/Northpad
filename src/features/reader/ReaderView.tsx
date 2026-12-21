@@ -46,7 +46,9 @@ import {
   type EffectiveLayout,
 } from "@/features/reader/readerLayout";
 import { type ReaderPopoverId } from "@/features/reader/ReaderPopover";
+import { ReaderScrubber } from "@/features/reader/ReaderScrubber";
 import { buildReaderCss, READER_THEMES } from "@/features/reader/readerStyles";
+import { buildChapterMarks, type ChapterMark } from "@/features/reader/scrubberModel";
 import { SearchPopover, type SearchGroup } from "@/features/reader/SearchPopover";
 import { ShortcutsModal } from "@/features/reader/ShortcutsModal";
 import { TocPopover } from "@/features/reader/TocPopover";
@@ -309,6 +311,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const [locationInfo, setLocationInfo] = useState<{ current: number; total: number } | null>(
     null,
   );
+  const [chapterMarks, setChapterMarks] = useState<ChapterMark[]>([]);
   const [canGoBack, setCanGoBack] = useState(false);
   const [canGoForward, setCanGoForward] = useState(false);
 
@@ -338,7 +341,6 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const fontSizeToastTimerRef = useRef<number | null>(null);
   const lastWheelTurnRef = useRef<number>(0);
   const wheelTurningRef = useRef<boolean>(false);
-  const [scrubFraction, setScrubFraction] = useState<number | null>(null);
   const [lightbox, setLightbox] = useState<{
     images: LightboxImageItem[];
     initialIndex: number;
@@ -1005,6 +1007,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     async function loadBook() {
       setLoading(true);
       setLoadError(null);
+      setChapterMarks([]);
       try {
         if (!isTauriRuntime()) {
           throw new Error("Cần chạy trong ứng dụng Tauri desktop để đọc file EPUB cục bộ.");
@@ -1061,6 +1064,24 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           syncAllAnnotations(view!);
           handleHistoryChange();
           setLoading(false);
+          try {
+            const fr = view!.getSectionFractions().map((x) => Math.max(0, x - Number.EPSILON));
+            const labels = await Promise.all(
+              fr.map((_, i) =>
+                view!
+                  .getTOCItemOf(i)
+                  .then((t) => t?.label?.trim() ?? null)
+                  .catch(() => null),
+              ),
+            );
+            if (!cancelled) {
+              setChapterMarks(buildChapterMarks(fr, labels));
+            }
+          } catch {
+            if (!cancelled) {
+              setChapterMarks([]);
+            }
+          }
         }
       } catch (err) {
         if (!cancelled) {
@@ -1231,11 +1252,18 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     void viewRef.current?.goTo(href);
   };
 
-  const commitSliderSeek = (value: number) => {
+  const commitSliderSeek = useCallback((value: number) => {
     setFraction(value);
-    setScrubFraction(null);
     void viewRef.current?.goToFraction(value);
-  };
+  }, []);
+
+  const handleScrubberPrev = useCallback(() => {
+    void viewRef.current?.goLeft();
+  }, []);
+
+  const handleScrubberNext = useCallback(() => {
+    void viewRef.current?.goRight();
+  }, []);
 
   const handlePickColor = async (color: string) => {
     const view = viewRef.current;
@@ -1448,8 +1476,6 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     currentCfi && bookNotes.some((n) => n.type === "bookmark" && n.cfi === currentCfi),
   );
 
-  const displayFraction = scrubFraction ?? fraction;
-  const pctDisplay = Math.round(displayFraction * 100);
   const remainingText = locationInfo
     ? formatRemainingTime(locationInfo.current, locationInfo.total)
     : null;
@@ -1892,72 +1918,16 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
       {/* Bottom Progress / Navigation Bar */}
       {!focusMode && (
-        <footer
-          style={{
-            backgroundColor: chromePalette.popoverBg,
-            borderColor: chromePalette.border,
-          }}
-          className="z-20 flex h-11 shrink-0 items-center gap-3 border-t px-4"
-        >
-          <button
-            type="button"
-            title="Trang trước (←)"
-            aria-label="Trang trước"
-            onClick={() => void viewRef.current?.goLeft()}
-            className="rounded p-1.5 hover:bg-black/5 dark:hover:bg-white/10"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.001}
-            value={displayFraction}
-            onChange={(e) => setScrubFraction(Number(e.target.value))}
-            onPointerUp={(e) => commitSliderSeek(Number(e.currentTarget.value))}
-            onMouseUp={(e) => commitSliderSeek(Number(e.currentTarget.value))}
-            onTouchEnd={(e) => commitSliderSeek(Number(e.currentTarget.value))}
-            onKeyUp={(e) => {
-              if (
-                e.key === "ArrowLeft" ||
-                e.key === "ArrowRight" ||
-                e.key === "Home" ||
-                e.key === "End"
-              ) {
-                commitSliderSeek(Number(e.currentTarget.value));
-              }
-            }}
-            aria-label="Tiến độ đọc"
-            className="h-1.5 flex-1 cursor-pointer accent-orange-500"
-          />
-
-          <div
-            style={{ color: chromePalette.muted }}
-            className="flex shrink-0 items-center gap-2 text-xs tabular-nums"
-          >
-            <span>{pctDisplay}%</span>
-            {locationInfo && (
-              <span className="hidden sm:inline opacity-80">
-                · {locationInfo.current}/{locationInfo.total}
-              </span>
-            )}
-            {remainingText && (
-              <span className="hidden md:inline opacity-80">· {remainingText}</span>
-            )}
-          </div>
-
-          <button
-            type="button"
-            title="Trang sau (→)"
-            aria-label="Trang sau"
-            onClick={() => void viewRef.current?.goRight()}
-            className="rounded p-1.5 hover:bg-black/5 dark:hover:bg-white/10"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
-        </footer>
+        <ReaderScrubber
+          fraction={fraction}
+          locationInfo={locationInfo}
+          marks={chapterMarks}
+          palette={bookPalette}
+          remainingText={remainingText}
+          onSeek={commitSliderSeek}
+          onPrev={handleScrubberPrev}
+          onNext={handleScrubberNext}
+        />
       )}
 
       {/* Menu chuột phải cho trình đọc EPUB */}

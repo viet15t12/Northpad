@@ -101,6 +101,8 @@ export interface FoliateViewElement extends HTMLElement {
   next(distance?: number): Promise<void>;
   goLeft(): Promise<void>;
   goRight(): Promise<void>;
+  getSectionFractions(): number[];
+  getTOCItemOf(target: number): Promise<FoliateTocItem | null>;
   getCFI(index: number, range: Range): string;
   resolveCFI(cfi: string): unknown;
   addAnnotation(
