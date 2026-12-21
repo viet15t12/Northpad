@@ -3,6 +3,7 @@
 pub mod drive;
 pub mod hash_cache;
 pub mod oauth;
+pub mod snapshot;
 
 use std::path::{Path, PathBuf};
 
