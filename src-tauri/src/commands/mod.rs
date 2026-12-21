@@ -1,5 +1,6 @@
 pub mod calendar;
 pub mod checklist;
+pub mod gdrive;
 pub mod markdown;
 pub mod pdf;
 

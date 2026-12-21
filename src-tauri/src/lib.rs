@@ -92,6 +92,9 @@ pub fn run() {
             markdown::vault::cleanup_tmp(&md_state.vault_dir);
             markdown::vault::cleanup_tmp(&md_state.assets_dir);
             app.manage(md_state);
+
+            let gdrive_state = Arc::new(commands::gdrive::GoogleSyncState::new(app_data_dir.clone()));
+            app.manage(gdrive_state);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -335,6 +338,15 @@ pub fn run() {
             commands::calendar::cal_preview_csv,
             commands::calendar::cal_import_csv,
             commands::calendar::cal_export_csv,
+            commands::gdrive::gdrive_get_status,
+            commands::gdrive::gdrive_sign_in,
+            commands::gdrive::gdrive_cancel_sign_in,
+            commands::gdrive::gdrive_sign_out,
+            commands::gdrive::gdrive_refresh_remote,
+            commands::gdrive::gdrive_backup_now,
+            commands::gdrive::gdrive_restore_snapshot,
+            commands::gdrive::gdrive_list_safety_backups,
+            commands::gdrive::gdrive_restore_safety_backup,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Northpad Tauri application");
