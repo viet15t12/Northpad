@@ -37,10 +37,11 @@ import {
   spineGradient,
   type EffectiveLayout,
 } from "@/features/reader/readerLayout";
+import { type ReaderPopoverId } from "@/features/reader/ReaderPopover";
 import { buildReaderCss, READER_THEMES } from "@/features/reader/readerStyles";
 import { SearchPanel, type SearchGroup } from "@/features/reader/SearchPanel";
 import { ShortcutsModal } from "@/features/reader/ShortcutsModal";
-import { TocSidebar } from "@/features/reader/TocSidebar";
+import { TocPopover } from "@/features/reader/TocPopover";
 import { api, isTauriRuntime, type Highlight, type HighlightStyle, type Note } from "@/lib/api";
 import { useAppStore, type ReaderSettings } from "@/store/useAppStore";
 
@@ -94,7 +95,7 @@ function restorePositionSilent(view: FoliateViewElement, cfi: string | null) {
   try {
     const target = view.resolveCFI(cfi);
     if (target != null) {
-      void view.renderer.goTo(target);
+      void Promise.resolve(view.renderer.goTo(target)).catch(() => {});
     }
   } catch {
     // Ignore invalid/stale CFI during reflow
@@ -261,6 +262,10 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     () => allNotes.filter((n) => n.bookId === bookId),
     [allNotes, bookId],
   );
+  const bookBookmarks = useMemo(
+    () => bookNotes.filter((n) => n.type === "bookmark"),
+    [bookNotes],
+  );
   const allTagNames = useMemo(() => allTags.map((t) => t.name), [allTags]);
 
   const viewRef = useRef<FoliateViewElement | null>(null);
@@ -299,13 +304,18 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const [canGoBack, setCanGoBack] = useState(false);
   const [canGoForward, setCanGoForward] = useState(false);
 
-  const [showToc, setShowToc] = useState(false);
+  const [activePopover, setActivePopover] = useState<ReaderPopoverId | null>(null);
+  const activePopoverRef = useRef<ReaderPopoverId | null>(activePopover);
+  activePopoverRef.current = activePopover;
   const [showHighlights, setShowHighlights] = useState(false);
-  const [showSearch, setShowSearch] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const showShortcutsRef = useRef(showShortcuts);
+  showShortcutsRef.current = showShortcuts;
   const [panelTab, setPanelTab] = useState<ReaderPanelTab>("highlights");
   const [editingHlNoteId, setEditingHlNoteId] = useState<string | null>(null);
-  const [showAppearance, setShowAppearance] = useState(false);
+  const tocBtnRef = useRef<HTMLButtonElement | null>(null);
+  const searchBtnRef = useRef<HTMLButtonElement | null>(null);
+  const appearanceBtnRef = useRef<HTMLButtonElement | null>(null);
   const [focusMode, setFocusMode] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -486,6 +496,46 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     }
   }, []);
 
+  const closeActivePopover = useCallback(() => {
+    if (activePopoverRef.current === null) return;
+    if (activePopoverRef.current === "search") {
+      clearSearch();
+    }
+    setActivePopover(null);
+  }, [clearSearch]);
+
+  const openPopover = useCallback(
+    (id: ReaderPopoverId) => {
+      setFocusMode(false);
+      if (activePopoverRef.current === "search" && id !== "search") {
+        clearSearch();
+      }
+      setActivePopover(id);
+    },
+    [clearSearch],
+  );
+
+  const togglePopover = useCallback(
+    (id: ReaderPopoverId) => {
+      setFocusMode(false);
+      if (activePopoverRef.current === id) {
+        if (id === "search") clearSearch();
+        setActivePopover(null);
+      } else {
+        if (activePopoverRef.current === "search") clearSearch();
+        setActivePopover(id);
+      }
+    },
+    [clearSearch],
+  );
+
+  const closeActivePopoverRef = useRef(closeActivePopover);
+  closeActivePopoverRef.current = closeActivePopover;
+  const openPopoverRef = useRef(openPopover);
+  openPopoverRef.current = openPopover;
+  const togglePopoverRef = useRef(togglePopover);
+  togglePopoverRef.current = togglePopover;
+
   // Open book inside <foliate-view>
   useEffect(() => {
     const view = viewRef.current;
@@ -574,17 +624,25 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       // Ctrl/Cmd+F always opens in-book search
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        setFocusMode(false);
-        setShowHighlights(false);
-        setShowSearch(true);
+        openPopoverRef.current("search");
         return;
       }
 
       if (e.key === "Escape") {
+        if (activePopoverRef.current !== null) {
+          e.preventDefault();
+          closeActivePopoverRef.current();
+          return;
+        }
+        if (showShortcutsRef.current) {
+          setShowShortcuts(false);
+          return;
+        }
+        if (popoverRef.current) {
+          setPopover(null);
+          return;
+        }
         setFocusMode(false);
-        setShowAppearance(false);
-        setShowShortcuts(false);
-        setPopover(null);
         return;
       }
 
@@ -624,21 +682,17 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           break;
         case "/":
           e.preventDefault();
-          setFocusMode(false);
-          setShowHighlights(false);
-          setShowSearch(true);
+          openPopoverRef.current("search");
           break;
         case "t":
         case "T":
           e.preventDefault();
-          setFocusMode(false);
-          setShowToc((v) => !v);
+          togglePopoverRef.current("toc");
           break;
         case "n":
         case "N":
           e.preventDefault();
           setFocusMode(false);
-          setShowSearch(false);
           setShowHighlights((v) => !v);
           break;
         case "b":
@@ -658,10 +712,8 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           e.preventDefault();
           setFocusMode((v) => {
             if (!v) {
-              setShowAppearance(false);
-              setShowToc(false);
+              closeActivePopoverRef.current();
               setShowHighlights(false);
-              setShowSearch(false);
               setPopover(null);
             }
             return !v;
@@ -793,6 +845,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       doc.addEventListener("mousedown", () => {
         setPopover(null);
         setReaderCtxMenu(null);
+        closeActivePopoverRef.current();
       });
 
       // Menu chuột phải riêng trong khung đọc EPUB (ẩn menu Reload/Inspect của WebKit)
@@ -1190,7 +1243,6 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       target = created;
     }
     setPopover(null);
-    setShowSearch(false);
     setPanelTab("highlights");
     setEditingHlNoteId(target.id);
     setShowHighlights(true);
@@ -1273,39 +1325,33 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
   return (
     <div
-      style={{ backgroundColor: chromePalette.bg, color: chromePalette.fg }}
+      style={{ backgroundColor: bookPalette.bg, color: bookPalette.fg }}
       className={`${isAppDark ? "dark " : ""}relative flex h-screen w-screen flex-col overflow-hidden select-none`}
-      onMouseDown={() => setPopover(null)}
+      onMouseDown={() => {
+        setPopover(null);
+        closeActivePopover();
+      }}
     >
       {/* Top Toolbar */}
       {!focusMode && (
         <header
           style={{
-            backgroundColor: chromePalette.popoverBg,
-            borderColor: chromePalette.border,
+            backgroundColor: bookPalette.bg,
+            color: bookPalette.fg,
+            boxShadow:
+              effectiveLayout.flow === "scrolled" ? "0 1px 3px rgba(0,0,0,.08)" : undefined,
           }}
-          className="z-20 flex h-12 shrink-0 items-center justify-between gap-3 border-b px-3"
+          className="z-20 flex h-13 shrink-0 items-center justify-between gap-3 px-3"
         >
           <div className="flex items-center gap-1 min-w-0">
             <button
               type="button"
+              aria-label="Quay lại thư viện"
               onClick={() => void handleBack()}
               className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm font-medium hover:bg-black/5 dark:hover:bg-white/10"
             >
               <ArrowLeft className="h-4 w-4" />
               <span className="hidden sm:inline">Thư viện</span>
-            </button>
-
-            <button
-              type="button"
-              title="Mục lục (T)"
-              aria-label="Mục lục"
-              onClick={() => setShowToc((v) => !v)}
-              className={`rounded-md p-2 hover:bg-black/5 dark:hover:bg-white/10 ${
-                showToc ? "bg-black/10 dark:bg-white/15" : ""
-              }`}
-            >
-              <List className="h-4 w-4" />
             </button>
 
             {(canGoBack || canGoForward) && (
@@ -1339,7 +1385,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               </p>
               {chapterTitle && (
                 <p
-                  style={{ color: chromePalette.muted }}
+                  style={{ color: bookPalette.muted }}
                   className="truncate text-[11px]"
                 >
                   {chapterTitle}
@@ -1350,46 +1396,71 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
           <div className="flex items-center gap-1">
             <button
+              ref={searchBtnRef}
               type="button"
               title="Tìm trong sách (Ctrl+F)"
               aria-label="Tìm trong sách"
-              onClick={() => {
-                setShowHighlights(false);
-                setShowSearch((v) => {
-                  if (v) clearSearch();
-                  return !v;
-                });
-              }}
-              className={`rounded-md p-2 hover:bg-black/5 dark:hover:bg-white/10 ${
-                showSearch ? "bg-black/10 dark:bg-white/15" : ""
-              }`}
+              aria-expanded={activePopover === "search"}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => togglePopover("search")}
+              style={
+                activePopover === "search"
+                  ? { backgroundColor: bookPalette.accentSoft, color: bookPalette.accent }
+                  : undefined
+              }
+              className="rounded-md p-2 hover:bg-black/5 dark:hover:bg-white/10"
             >
               <Search className="h-4 w-4" />
             </button>
 
             <button
+              ref={appearanceBtnRef}
               type="button"
-              title={isCurrentBookmarked ? "Bỏ bookmark (B)" : "Đánh dấu vị trí này (B)"}
-              aria-label="Bookmark"
-              onClick={() => void handleQuickBookmark()}
-              className={`rounded-md p-2 hover:bg-black/5 dark:hover:bg-white/10 ${
-                isCurrentBookmarked ? "text-amber-500" : ""
-              }`}
+              title="Tuỳ chỉnh giao diện đọc"
+              aria-label="Tuỳ chỉnh giao diện đọc"
+              aria-expanded={activePopover === "appearance"}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => togglePopover("appearance")}
+              style={
+                activePopover === "appearance"
+                  ? { backgroundColor: bookPalette.accentSoft, color: bookPalette.accent }
+                  : undefined
+              }
+              className="rounded-md p-2 hover:bg-black/5 dark:hover:bg-white/10"
             >
-              <Bookmark className="h-4 w-4" fill={isCurrentBookmarked ? "currentColor" : "none"} />
+              <Type className="h-4 w-4" />
+            </button>
+
+            <button
+              ref={tocBtnRef}
+              type="button"
+              title="Mục lục & Dấu trang (T)"
+              aria-label="Mục lục và dấu trang"
+              aria-expanded={activePopover === "toc"}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={() => togglePopover("toc")}
+              style={
+                activePopover === "toc"
+                  ? { backgroundColor: bookPalette.accentSoft, color: bookPalette.accent }
+                  : undefined
+              }
+              className="rounded-md p-2 hover:bg-black/5 dark:hover:bg-white/10"
+            >
+              <List className="h-4 w-4" />
             </button>
 
             <button
               type="button"
               title="Highlight & Ghi chú (N)"
               aria-label="Danh sách highlight và ghi chú"
-              onClick={() => {
-                setShowSearch(false);
-                setShowHighlights((v) => !v);
-              }}
-              className={`flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium hover:bg-black/5 dark:hover:bg-white/10 ${
-                showHighlights ? "bg-black/10 dark:bg-white/15" : ""
-              }`}
+              aria-pressed={showHighlights}
+              onClick={() => setShowHighlights((v) => !v)}
+              style={
+                showHighlights
+                  ? { backgroundColor: bookPalette.accentSoft, color: bookPalette.accent }
+                  : undefined
+              }
+              className="flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium hover:bg-black/5 dark:hover:bg-white/10"
             >
               <Highlighter className="h-4 w-4" />
               {bookHighlights.length + bookNotes.length > 0 && (
@@ -1399,14 +1470,15 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
             <button
               type="button"
-              title="Tuỳ chỉnh giao diện đọc"
-              aria-label="Tuỳ chỉnh giao diện đọc"
-              onClick={() => setShowAppearance((v) => !v)}
+              title={isCurrentBookmarked ? "Bỏ bookmark (B)" : "Đánh dấu vị trí này (B)"}
+              aria-label="Bookmark"
+              aria-pressed={isCurrentBookmarked}
+              onClick={() => void handleQuickBookmark()}
               className={`rounded-md p-2 hover:bg-black/5 dark:hover:bg-white/10 ${
-                showAppearance ? "bg-black/10 dark:bg-white/15" : ""
+                isCurrentBookmarked ? "text-amber-500" : ""
               }`}
             >
-              <Type className="h-4 w-4" />
+              <Bookmark className="h-4 w-4" fill={isCurrentBookmarked ? "currentColor" : "none"} />
             </button>
 
             <button
@@ -1424,10 +1496,8 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               title="Chế độ tập trung (F)"
               aria-label="Chế độ tập trung"
               onClick={() => {
-                setShowAppearance(false);
-                setShowToc(false);
+                closeActivePopover();
                 setShowHighlights(false);
-                setShowSearch(false);
                 setPopover(null);
                 setFocusMode(true);
               }}
@@ -1471,18 +1541,48 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         </button>
       )}
 
-      {/* Appearance Popover */}
-      {showAppearance && !focusMode && (
-        <AppearancePanel
-          settings={readerSettings}
-          onChange={(patch) => void updateReaderSettings(patch)}
-          onClose={() => setShowAppearance(false)}
-          style={{
-            backgroundColor: chromePalette.popoverBg,
-            borderColor: chromePalette.border,
-            color: chromePalette.fg,
+      {/* TOC & Bookmarks Floating Popover */}
+      {activePopover === "toc" && !focusMode && (
+        <TocPopover
+          toc={toc}
+          activeHref={activeHref}
+          bookmarks={bookBookmarks}
+          currentCfi={currentCfi}
+          currentChapter={chapterTitle}
+          palette={bookPalette}
+          returnFocusTo={tocBtnRef.current}
+          onSelectToc={handleSelectToc}
+          onJump={(cfi) => void viewRef.current?.goTo(cfi)}
+          onCreateBookmark={async (title) => {
+            if (!currentCfi) return;
+            await createNote({
+              bookId,
+              type: "bookmark",
+              cfi: currentCfi,
+              chapter: chapterTitle || null,
+              title,
+              bodyMd: "",
+            });
           }}
+          onDeleteBookmark={deleteNote}
+          onClose={closeActivePopover}
         />
+      )}
+
+      {/* Appearance Popover */}
+      {activePopover === "appearance" && !focusMode && (
+        <div onMouseDown={(e) => e.stopPropagation()}>
+          <AppearancePanel
+            settings={readerSettings}
+            onChange={(patch) => void updateReaderSettings(patch)}
+            onClose={closeActivePopover}
+            style={{
+              backgroundColor: chromePalette.popoverBg,
+              borderColor: chromePalette.border,
+              color: chromePalette.fg,
+            }}
+          />
+        </div>
       )}
 
       {/* Keyboard Shortcuts Modal */}
@@ -1536,22 +1636,8 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         />
       )}
 
-      {/* Main Content Area: TOC Sidebar + Foliate View + Search/Highlights Panel */}
+      {/* Main Content Area: Foliate View + Search/Highlights Panel */}
       <div className="relative flex flex-1 overflow-hidden">
-        {showToc && !focusMode && (
-          <TocSidebar
-            items={toc}
-            activeHref={activeHref}
-            onSelect={handleSelectToc}
-            onClose={() => setShowToc(false)}
-            style={{
-              backgroundColor: chromePalette.popoverBg,
-              borderColor: chromePalette.border,
-              color: chromePalette.fg,
-            }}
-          />
-        )}
-
         <div
           ref={readingAreaRef}
           style={{ backgroundColor: bookPalette.bg, color: bookPalette.fg }}
@@ -1595,34 +1681,33 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           />
         </div>
 
-        {showSearch && !focusMode && (
-          <SearchPanel
-            query={searchQuery}
-            matchCase={matchCase}
-            matchWholeWords={matchWholeWords}
-            searching={searching}
-            progress={searchProgress}
-            groups={searchGroups}
-            activeCfi={activeSearchCfi}
-            onQueryChange={setSearchQuery}
-            onToggleMatchCase={() => setMatchCase((v) => !v)}
-            onToggleMatchWholeWords={() => setMatchWholeWords((v) => !v)}
-            onSubmitSearch={() => void runSearch()}
-            onClearSearch={clearSearch}
-            onSelectMatch={(cfi) => {
-              setActiveSearchCfi(cfi);
-              void viewRef.current?.goTo(cfi);
-            }}
-            onClose={() => {
-              clearSearch();
-              setShowSearch(false);
-            }}
-            style={{
-              backgroundColor: chromePalette.popoverBg,
-              borderColor: chromePalette.border,
-              color: chromePalette.fg,
-            }}
-          />
+        {activePopover === "search" && !focusMode && (
+          <div onMouseDown={(e) => e.stopPropagation()} className="flex h-full shrink-0">
+            <SearchPanel
+              query={searchQuery}
+              matchCase={matchCase}
+              matchWholeWords={matchWholeWords}
+              searching={searching}
+              progress={searchProgress}
+              groups={searchGroups}
+              activeCfi={activeSearchCfi}
+              onQueryChange={setSearchQuery}
+              onToggleMatchCase={() => setMatchCase((v) => !v)}
+              onToggleMatchWholeWords={() => setMatchWholeWords((v) => !v)}
+              onSubmitSearch={() => void runSearch()}
+              onClearSearch={clearSearch}
+              onSelectMatch={(cfi) => {
+                setActiveSearchCfi(cfi);
+                void viewRef.current?.goTo(cfi);
+              }}
+              onClose={closeActivePopover}
+              style={{
+                backgroundColor: chromePalette.popoverBg,
+                borderColor: chromePalette.border,
+                color: chromePalette.fg,
+              }}
+            />
+          </div>
         )}
 
         {showHighlights && !focusMode && (
@@ -1755,6 +1840,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       {/* Menu chuột phải cho trình đọc EPUB */}
       {readerCtxMenu && (
         <div
+          onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
           style={{ left: readerCtxMenu.x, top: readerCtxMenu.y }}
           className="fixed z-50 w-52 rounded-lg border border-border bg-popover p-1 text-xs text-popover-foreground shadow-xl"
@@ -1823,7 +1909,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           <button
             type="button"
             onClick={() => {
-              setShowToc((v) => !v);
+              togglePopover("toc");
               setReaderCtxMenu(null);
             }}
             className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-accent"
@@ -1834,7 +1920,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           <button
             type="button"
             onClick={() => {
-              setShowSearch(true);
+              togglePopover("search");
               setReaderCtxMenu(null);
             }}
             className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-accent"
@@ -1845,7 +1931,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           <button
             type="button"
             onClick={() => {
-              setShowAppearance((v) => !v);
+              togglePopover("appearance");
               setReaderCtxMenu(null);
             }}
             className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-accent"
