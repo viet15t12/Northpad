@@ -1,5 +1,6 @@
 //! Google Drive (`appDataFolder`) snapshot backup & OAuth 2.0 + PKCE sync module.
 
+pub mod drive;
 pub mod hash_cache;
 pub mod oauth;
 
