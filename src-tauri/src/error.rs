@@ -13,6 +13,18 @@ pub enum AppError {
     NotFound(String),
     #[error("Invalid input: {0}")]
     InvalidInput(String),
+    #[error("Auth error: {0}")]
+    Auth(String),
+    #[error("NEEDS_REAUTH: {0}")]
+    NeedsReauth(String),
+    #[error("Network error: {0}")]
+    Network(String),
+    #[error("QUOTA_EXCEEDED: {0}")]
+    QuotaExceeded(String),
+    #[error("DISK_FULL: {0}")]
+    DiskFull(String),
+    #[error("INCOMPATIBLE_SCHEMA: {0}")]
+    IncompatibleSchema(String),
 }
 
 impl Serialize for AppError {
@@ -25,4 +37,3 @@ impl Serialize for AppError {
 }
 
 pub type AppResult<T> = Result<T, AppError>;
-

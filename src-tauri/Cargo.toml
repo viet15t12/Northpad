@@ -27,4 +27,13 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 roxmltree = "0.20"
 notify = "6"
 checklist-core = { path = "../crates/checklist-core" }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs", "io-util"] }
+flate2 = "1"
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+base64 = "0.22"
+rand = "0.8"
+url = "2"
+fs4 = "0.12"
+open = "5"
 

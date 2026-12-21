@@ -31,3 +31,7 @@ dist-ssr
 *.sqlite-shm
 *.sqlite-wal
 
+# Local OAuth secrets (never commit)
+google-oauth.json
+src-tauri/google-oauth.json
+
