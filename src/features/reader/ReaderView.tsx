@@ -1138,7 +1138,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       {!focusMode && (
         <header
           style={{
-            backgroundColor: chromePalette.surface,
+            backgroundColor: chromePalette.popoverBg,
             borderColor: chromePalette.border,
           }}
           className="z-20 flex h-12 shrink-0 items-center justify-between gap-3 border-b px-3"
@@ -1329,7 +1329,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       {fontSizeToast !== null && (
         <div
           style={{
-            backgroundColor: chromePalette.surface,
+            backgroundColor: chromePalette.popoverBg,
             borderColor: chromePalette.border,
             color: chromePalette.fg,
           }}
@@ -1347,7 +1347,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           aria-label="Thoát chế độ tập trung"
           onClick={() => setFocusMode(false)}
           style={{
-            backgroundColor: chromePalette.surface,
+            backgroundColor: chromePalette.popoverBg,
             borderColor: chromePalette.border,
             color: chromePalette.fg,
           }}
@@ -1364,7 +1364,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           onChange={(patch) => void updateReaderSettings(patch)}
           onClose={() => setShowAppearance(false)}
           style={{
-            backgroundColor: chromePalette.surface,
+            backgroundColor: chromePalette.popoverBg,
             borderColor: chromePalette.border,
             color: chromePalette.fg,
           }}
@@ -1376,7 +1376,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         <ShortcutsModal
           onClose={() => setShowShortcuts(false)}
           style={{
-            backgroundColor: chromePalette.surface,
+            backgroundColor: chromePalette.popoverBg,
             borderColor: chromePalette.border,
             color: chromePalette.fg,
           }}
@@ -1415,7 +1415,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           }
           onClose={() => setPopover(null)}
           style={{
-            backgroundColor: chromePalette.surface,
+            backgroundColor: chromePalette.popoverBg,
             borderColor: chromePalette.border,
             color: chromePalette.fg,
           }}
@@ -1431,7 +1431,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
             onSelect={handleSelectToc}
             onClose={() => setShowToc(false)}
             style={{
-              backgroundColor: chromePalette.surface,
+              backgroundColor: chromePalette.popoverBg,
               borderColor: chromePalette.border,
               color: chromePalette.fg,
             }}
@@ -1492,7 +1492,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               setShowSearch(false);
             }}
             style={{
-              backgroundColor: chromePalette.surface,
+              backgroundColor: chromePalette.popoverBg,
               borderColor: chromePalette.border,
               color: chromePalette.fg,
             }}
@@ -1548,7 +1548,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
             }}
             onClose={() => setShowHighlights(false)}
             style={{
-              backgroundColor: chromePalette.surface,
+              backgroundColor: chromePalette.popoverBg,
               borderColor: chromePalette.border,
               color: chromePalette.fg,
             }}
@@ -1560,7 +1560,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       {!focusMode && (
         <footer
           style={{
-            backgroundColor: chromePalette.surface,
+            backgroundColor: chromePalette.popoverBg,
             borderColor: chromePalette.border,
           }}
           className="z-20 flex h-11 shrink-0 items-center gap-3 border-t px-4"

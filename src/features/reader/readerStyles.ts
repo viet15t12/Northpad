@@ -2,15 +2,17 @@ import type {
   ReaderFontFamily,
   ReaderSettings,
   ReaderTheme,
-} from "@/store/useAppStore";
+} from "@/features/reader/readerSettings";
 
 export interface ReaderThemePalette {
   label: string;
   bg: string;
-  surface: string;
+  popoverBg: string;
   fg: string;
   muted: string;
   border: string;
+  accent: string;
+  accentSoft: string;
   link: string;
   colorScheme: "light" | "dark";
 }
@@ -18,70 +20,89 @@ export interface ReaderThemePalette {
 export const READER_THEMES: Record<ReaderTheme, ReaderThemePalette> = {
   light: {
     label: "Sáng",
-    bg: "#faf9f6",
-    surface: "#ffffff",
-    fg: "#1c1917",
-    muted: "#78716c",
-    border: "#e7e5e4",
-    link: "#2563eb",
+    bg: "#FFFFFF",
+    popoverBg: "#FFFFFF",
+    fg: "#202124",
+    muted: "#5F6368",
+    border: "#DADCE0",
+    accent: "#1A73E8",
+    accentSoft: "#E8F0FE",
+    link: "#1A73E8",
     colorScheme: "light",
   },
   sepia: {
     label: "Sepia",
-    bg: "#f4ecd8",
-    surface: "#efe4c8",
-    fg: "#3b2f20",
-    muted: "#78664d",
-    border: "#dfd0b0",
-    link: "#8b4513",
+    bg: "#F4ECD8",
+    popoverBg: "#FAF4E6",
+    fg: "#3B2F20",
+    muted: "#78664D",
+    border: "#DFD0B0",
+    accent: "#9A4D17",
+    accentSoft: "#E6D3AE",
+    link: "#9A4D17",
     colorScheme: "light",
   },
   dark: {
     label: "Tối",
-    bg: "#141210",
-    surface: "#1c1917",
-    fg: "#e7e5e4",
-    muted: "#a8a29e",
-    border: "#292524",
-    link: "#60a5fa",
+    bg: "#202124",
+    popoverBg: "#292A2D",
+    fg: "#E8EAED",
+    muted: "#9AA0A6",
+    border: "#3C4043",
+    accent: "#8AB4F8",
+    accentSoft: "rgba(138, 180, 248, 0.16)",
+    link: "#8AB4F8",
     colorScheme: "dark",
   },
 };
 
-export const READER_FONTS: Record<ReaderFontFamily, { label: string; stack: string }> = {
+export const READER_FONTS: Record<
+  ReaderFontFamily,
+  { label: string; stack: string; bundled: boolean }
+> = {
   original: {
     label: "Nguyên gốc",
     stack: "",
+    bundled: false,
   },
   serif: {
     label: "Serif (Garamond)",
-    stack: '"Noto Serif", Georgia, Cambria, "Times New Roman", serif',
+    stack: '"EB Garamond", "Noto Serif", Georgia, Cambria, serif',
+    bundled: true,
   },
   sans: {
     label: "Sans",
-    stack: 'Inter, "Noto Sans", system-ui, -apple-system, sans-serif',
+    stack: 'Inter, "Noto Sans", system-ui, sans-serif',
+    bundled: false,
   },
   legible: {
-    label: "Dễ đọc (Atkinson)",
-    stack: '"Atkinson Hyperlegible Next", Verdana, "Noto Sans", sans-serif',
+    label: "Dễ đọc (Lexend)",
+    stack: '"Lexend", Verdana, "Noto Sans", sans-serif',
+    bundled: true,
   },
   mono: {
     label: "Mono",
     stack: '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace',
+    bundled: false,
   },
   system: {
     label: "Hệ thống",
     stack: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+    bundled: false,
   },
 };
 
-export function buildReaderCss(settings: ReaderSettings): string {
+export function buildReaderCss(settings: ReaderSettings, fontFaceCss?: string): string {
   const palette = READER_THEMES[settings.theme];
   const fontStack = READER_FONTS[settings.fontFamily].stack;
   const fontRule = fontStack ? `font-family: ${fontStack} !important;` : "";
+  const letterSpacingRule =
+    settings.letterSpacing > 0
+      ? `\nbody, p, li, blockquote, div, span, dd, dt, td, th {\n  letter-spacing: ${(settings.letterSpacing * 0.01).toFixed(2)}em !important;\n}`
+      : "";
+  const prefix = fontFaceCss ? `${fontFaceCss}\n` : "";
 
-  return `
-@namespace epub "http://www.idpf.org/2007/ops";
+  return `${prefix}@namespace epub "http://www.idpf.org/2007/ops";
 html {
   color-scheme: ${palette.colorScheme};
   background: ${palette.bg} !important;
@@ -110,7 +131,7 @@ p span, li span, blockquote span {
 h1, h2, h3, h4, h5, h6 {
   ${fontRule}
   color: ${palette.fg} !important;
-}
+}${letterSpacingRule}
 a:link, a:visited {
   color: ${palette.link} !important;
 }
@@ -130,4 +151,3 @@ pre, code {
 }
 `;
 }
-

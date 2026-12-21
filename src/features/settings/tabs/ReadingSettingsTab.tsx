@@ -29,7 +29,7 @@ const READER_FONTS: { id: ReaderFontFamily; label: string }[] = [
   { id: "original", label: "Nguyên gốc" },
   { id: "serif", label: "Serif (Garamond)" },
   { id: "sans", label: "Sans" },
-  { id: "legible", label: "Dễ đọc (Atkinson)" },
+  { id: "legible", label: "Dễ đọc (Lexend)" },
   { id: "mono", label: "Mono" },
   { id: "system", label: "Hệ thống" },
 ];
