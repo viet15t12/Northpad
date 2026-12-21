@@ -1,5 +1,7 @@
 //! Google Drive (`appDataFolder`) snapshot backup & OAuth 2.0 + PKCE sync module.
 
+pub mod hash_cache;
+
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
