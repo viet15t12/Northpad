@@ -149,8 +149,14 @@ pub async fn gdrive_refresh_remote(
 ) -> AppResult<RemoteOverview> {
     let cfg = load_oauth_config(&sync_state.app_data_dir)?;
     let token = sync_state.oauth.get_valid_access_token(&cfg).await?;
-    let (quota, manifest) =
-        backup_runner::fetch_remote_overview(&sync_state.drive, &token).await?;
+    let (quota, manifest) = match backup_runner::fetch_remote_overview(&sync_state.drive, &token).await {
+        Ok(v) => v,
+        Err(e @ AppError::NeedsReauth(_)) => {
+            sync_state.oauth.mark_needs_reauth();
+            return Err(e);
+        }
+        Err(e) => return Err(e),
+    };
     let app_schema_version = db.get_schema_version()?;
     Ok(RemoteOverview {
         quota,
@@ -175,7 +181,7 @@ pub async fn gdrive_backup_now(
     };
     let app_version = env!("CARGO_PKG_VERSION");
 
-    backup_runner::run_backup(
+    let res = backup_runner::run_backup(
         &db,
         &sync_state.app_data_dir,
         app_version,
@@ -185,7 +191,11 @@ pub async fn gdrive_backup_now(
             let _ = app.emit("gdrive:progress", &ev);
         },
     )
-    .await
+    .await;
+    if matches!(res, Err(AppError::NeedsReauth(_))) {
+        sync_state.oauth.mark_needs_reauth();
+    }
+    res
 }
 
 #[tauri::command]
@@ -205,7 +215,7 @@ pub async fn gdrive_restore_snapshot(
     };
     let app_version = env!("CARGO_PKG_VERSION");
 
-    backup_runner::run_restore(
+    let res = backup_runner::run_restore(
         &db,
         &sync_state.app_data_dir,
         app_version,
@@ -216,7 +226,11 @@ pub async fn gdrive_restore_snapshot(
             let _ = app.emit("gdrive:progress", &ev);
         },
     )
-    .await
+    .await;
+    if matches!(res, Err(AppError::NeedsReauth(_))) {
+        sync_state.oauth.mark_needs_reauth();
+    }
+    res
 }
 
 #[tauri::command]

@@ -15,7 +15,9 @@ use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
 use crate::error::{AppError, AppResult};
-use crate::sync::{GoogleAccountInfo, GoogleOAuthConfig, GOOGLE_OAUTH_SCOPES};
+use crate::sync::{
+    GoogleAccountInfo, GoogleOAuthConfig, GOOGLE_DRIVE_APPDATA_SCOPE, GOOGLE_OAUTH_SCOPES,
+};
 
 const KEYRING_SERVICE: &str = "com.esach.app";
 const KEYRING_USERNAME: &str = "google_drive_refresh_token";
@@ -121,6 +123,14 @@ impl OAuthManager {
 
     pub fn needs_reauth(&self) -> bool {
         self.needs_reauth.load(Ordering::SeqCst)
+    }
+
+    pub fn mark_needs_reauth(&self) {
+        let _ = self.token_store.delete_refresh_token();
+        if let Ok(mut guard) = self.access_token.lock() {
+            *guard = None;
+        }
+        self.needs_reauth.store(true, Ordering::SeqCst);
     }
 
     pub fn has_refresh_token(&self) -> AppResult<bool> {
@@ -312,6 +322,18 @@ impl OAuthManager {
         let token_resp: TokenResponse = serde_json::from_str(&body_text)
             .map_err(|e| AppError::Auth(format!("Phản hồi token Google không hợp lệ: {e}")))?;
 
+        if let Some(ref granted) = token_resp.scope {
+            let has_drive_scope = granted
+                .split_whitespace()
+                .any(|s| s == GOOGLE_DRIVE_APPDATA_SCOPE);
+            if !has_drive_scope {
+                return Err(AppError::Auth(
+                    "Bạn chưa cấp quyền Google Drive (drive.appdata) trên màn hình đồng ý của Google. Vui lòng đăng nhập lại và tick chọn ô quyền truy cập Google Drive."
+                        .to_string(),
+                ));
+            }
+        }
+
         let refresh_token = token_resp.refresh_token.ok_or_else(|| {
             AppError::Auth(
                 "Google không trả về refresh_token. Hãy thử thu hồi quyền ứng dụng trên Google Account rồi đăng nhập lại."
@@ -467,6 +489,7 @@ struct TokenResponse {
     access_token: String,
     expires_in: Option<u64>,
     refresh_token: Option<String>,
+    scope: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -679,6 +702,61 @@ mod tests {
         server.await.unwrap();
         assert!(matches!(err, AppError::NeedsReauth(_)));
         assert!(mgr.needs_reauth());
+        assert_eq!(store.get_refresh_token().unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn sign_in_rejects_token_missing_drive_appdata_scope() {
+        let mock_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mock_addr = mock_listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = mock_listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 4096];
+            let _ = sock.read(&mut buf).await.unwrap();
+            let body = r#"{"access_token":"at_no_drive","expires_in":3600,"refresh_token":"rt_no_drive","scope":"openid https://www.googleapis.com/auth/userinfo.email"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let store = Arc::new(InMemoryTokenStore::default());
+        let mgr = OAuthManager::with_endpoints(
+            store.clone(),
+            format!("http://{mock_addr}/userinfo"),
+            format!("http://{mock_addr}/revoke"),
+        );
+        let cfg = GoogleOAuthConfig {
+            client_id: "cid".into(),
+            client_secret: "csec".into(),
+            auth_uri: "https://accounts.google.com/o/oauth2/auth".into(),
+            token_uri: format!("http://{mock_addr}/token"),
+        };
+
+        let err = mgr
+            .sign_in(&cfg, |auth_url| {
+                let parsed = url::Url::parse(auth_url).unwrap();
+                let params: std::collections::HashMap<_, _> =
+                    parsed.query_pairs().into_owned().collect();
+                let redirect_uri = params.get("redirect_uri").unwrap().clone();
+                let state = params.get("state").unwrap().clone();
+                tokio::spawn(async move {
+                    let client = reqwest::Client::new();
+                    let _ = client
+                        .get(format!("{redirect_uri}?code=good_code&state={state}"))
+                        .send()
+                        .await;
+                });
+                Ok(())
+            })
+            .await
+            .unwrap_err();
+
+        server.await.unwrap();
+        assert!(matches!(err, AppError::Auth(_)));
         assert_eq!(store.get_refresh_token().unwrap(), None);
     }
 }

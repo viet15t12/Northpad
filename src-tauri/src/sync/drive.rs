@@ -75,9 +75,7 @@ impl DriveClient {
             .await
             .map_err(|e| AppError::Network(format!("Đọc phản hồi dung lượng Drive lỗi: {e}")))?;
         if !status.is_success() {
-            return Err(AppError::Network(format!(
-                "Drive about.get thất bại ({status}): {text}"
-            )));
+            return Err(drive_api_error("Drive about.get", status, &text));
         }
         let parsed: AboutResponse = serde_json::from_str(&text)
             .map_err(|e| AppError::Network(format!("Phản hồi storageQuota không hợp lệ: {e}")))?;
@@ -131,9 +129,7 @@ impl DriveClient {
                 .await
                 .map_err(|e| AppError::Network(format!("Đọc danh sách tệp Drive lỗi: {e}")))?;
             if !status.is_success() {
-                return Err(AppError::Network(format!(
-                    "Drive files.list thất bại ({status}): {text}"
-                )));
+                return Err(drive_api_error("Drive files.list", status, &text));
             }
             let parsed: FileListResponse = serde_json::from_str(&text)
                 .map_err(|e| AppError::Network(format!("JSON files.list không hợp lệ: {e}")))?;
@@ -172,9 +168,7 @@ impl DriveClient {
         let status = resp.status();
         if !status.is_success() {
             let text = resp.text().await.unwrap_or_default();
-            return Err(AppError::Network(format!(
-                "Drive files.get thất bại ({status}): {text}"
-            )));
+            return Err(drive_api_error("Drive files.get", status, &text));
         }
         let bytes = resp
             .bytes()
@@ -204,9 +198,7 @@ impl DriveClient {
         let status = resp.status();
         if !status.is_success() {
             let text = resp.text().await.unwrap_or_default();
-            return Err(AppError::Network(format!(
-                "Drive files.get thất bại ({status}): {text}"
-            )));
+            return Err(drive_api_error("Drive files.get", status, &text));
         }
         let total = resp.content_length().unwrap_or(0);
         let tmp = dest.with_extension("dl.tmp");
@@ -577,9 +569,7 @@ impl DriveClient {
         let status = resp.status();
         if !status.is_success() {
             let text = resp.text().await.unwrap_or_default();
-            return Err(AppError::Network(format!(
-                "Khởi tạo resumable upload thất bại ({status}): {text}"
-            )));
+            return Err(drive_api_error("Khởi tạo resumable upload", status, &text));
         }
 
         resp.headers()
@@ -640,11 +630,22 @@ impl DriveClient {
             Ok(())
         } else {
             let text = resp.text().await.unwrap_or_default();
-            Err(AppError::Network(format!(
-                "Drive files.delete thất bại ({status}): {text}"
-            )))
+            Err(drive_api_error("Drive files.delete", status, &text))
         }
     }
+}
+
+fn drive_api_error(action: &str, status: reqwest::StatusCode, text: &str) -> AppError {
+    if status.as_u16() == 403
+        && (text.contains("ACCESS_TOKEN_SCOPE_INSUFFICIENT")
+            || text.contains("insufficientPermissions"))
+    {
+        return AppError::NeedsReauth(
+            "Tài khoản Google chưa được cấp quyền truy cập Google Drive (drive.appdata). Vui lòng bấm \"Đăng nhập lại\" và tick chọn ô quyền Google Drive trên màn hình xác nhận của Google."
+                .to_string(),
+        );
+    }
+    AppError::Network(format!("{action} thất bại ({status}): {text}"))
 }
 
 impl Default for DriveClient {
@@ -964,5 +965,28 @@ mod tests {
         assert!(res.is_err());
         server.abort();
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[tokio::test]
+    async fn list_app_data_files_returns_needs_reauth_on_insufficient_scope_403() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let _ = read_http_request(&mut sock).await;
+            let body = r#"{"error":{"code":403,"message":"Request had insufficient authentication scopes.","status":"PERMISSION_DENIED","details":[{"reason":"ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]}}"#;
+            let resp = format!(
+                "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            sock.write_all(resp.as_bytes()).await.unwrap();
+        });
+
+        let client = DriveClient::with_base_url(format!("http://{addr}"));
+        let err = client.list_app_data_files("tok").await.unwrap_err();
+        server.await.unwrap();
+        assert!(matches!(err, AppError::NeedsReauth(_)));
     }
 }
