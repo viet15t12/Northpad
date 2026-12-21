@@ -277,20 +277,11 @@ pub fn collect_local_snapshot(
                     let path = Path::new(fp);
                     if path.is_file() {
                         if let Ok(hr) = hash_cache.hash_file(path) {
-                            let fname = path
-                                .file_name()
-                                .and_then(|n| n.to_str())
-                                .unwrap_or("doc.md");
-                            let safe_rel = if fname.ends_with(".md") {
-                                format!("md_vault/{id}-{fname}")
-                            } else {
-                                format!("md_vault/{id}.md")
-                            };
                             blobs.push(BlobRef {
                                 sha256: hr.sha256.clone(),
                                 category: "md_doc".to_string(),
                                 size: hr.size,
-                                rel_path: safe_rel,
+                                rel_path: format!("md_vault/{id}.md"),
                                 record_id: Some(id.to_string()),
                             });
                             unique_sources
@@ -308,34 +299,35 @@ pub fn collect_local_snapshot(
         }
     }
 
-    // 4. Markdown assets (`md_vault/assets/*`)
+    // 4. Markdown assets (`md_vault/assets/**`, including per-doc subdirectories `md_vault/assets/<doc_id>/*`)
     let mut md_assets_count = 0usize;
     let assets_dir = app_data_dir.join("md_vault").join("assets");
     if assets_dir.is_dir() {
-        let mut entries: Vec<PathBuf> = fs::read_dir(&assets_dir)?
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.is_file()
-                    && !p
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .map(|n| n.contains(".tmp."))
-                        .unwrap_or(false)
-            })
-            .collect();
+        let mut entries = Vec::new();
+        collect_files_recursive(&assets_dir, &mut entries);
         entries.sort();
         for path in entries {
-            let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
+            let Ok(rel_under_assets) = path.strip_prefix(&assets_dir) else {
                 continue;
             };
+            let rel_unix = rel_under_assets
+                .components()
+                .filter_map(|c| match c {
+                    std::path::Component::Normal(os) => os.to_str(),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("/");
+            if rel_unix.is_empty() {
+                continue;
+            }
             if let Ok(hr) = hash_cache.hash_file(&path) {
                 md_assets_count += 1;
                 blobs.push(BlobRef {
                     sha256: hr.sha256.clone(),
                     category: "md_asset".to_string(),
                     size: hr.size,
-                    rel_path: format!("md_vault/assets/{fname}"),
+                    rel_path: format!("md_vault/assets/{rel_unix}"),
                     record_id: None,
                 });
                 unique_sources
@@ -430,34 +422,36 @@ pub fn apply_snapshot_restore(
         )));
     }
 
-    // 1. Place blobs atomically into app_data_dir targets
+    // 1. Validate all blob target paths & precompute destinations/covers BEFORE touching live files or DB
     let mut book_path_by_id: HashMap<String, (String, Option<String>)> = HashMap::new();
     let mut pdf_path_by_id: HashMap<String, String> = HashMap::new();
     let mut md_path_by_id: HashMap<String, String> = HashMap::new();
+    let mut planned_copies: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut planned_covers: Vec<(PathBuf, Vec<u8>)> = Vec::new();
 
     let covers_dir = app_data_dir.join("covers");
-    fs::create_dir_all(&covers_dir)?;
 
     for bref in &payload.blobs {
+        let dest = safe_join_rel_for_category(app_data_dir, &bref.rel_path, &bref.category)?;
         let Some(src) = blob_files.get(&bref.sha256) else {
             continue;
         };
         if !src.is_file() {
             continue;
         }
-        let dest = safe_join_rel(app_data_dir, &bref.rel_path)?;
-        copy_atomic(src, &dest)?;
         let dest_str = dest.to_string_lossy().to_string();
+        planned_copies.push((src.clone(), dest.clone()));
 
         match bref.category.as_str() {
             "epub" => {
                 if let Some(ref rid) = bref.record_id {
-                    let cover_path = epub::parse_epub(&dest).ok().and_then(|m| {
+                    let cover_path = epub::parse_epub(src).ok().and_then(|m| {
                         match (m.cover_bytes, m.cover_ext) {
                             (Some(bytes), Some(ext)) => {
                                 let cpath = covers_dir.join(format!("{}.{ext}", bref.sha256));
-                                let _ = write_bytes_atomic(&cpath, &bytes);
-                                Some(cpath.to_string_lossy().to_string())
+                                let cpath_str = cpath.to_string_lossy().to_string();
+                                planned_covers.push((cpath, bytes));
+                                Some(cpath_str)
                             }
                             _ => None,
                         }
@@ -479,12 +473,27 @@ pub fn apply_snapshot_restore(
         }
     }
 
-    // 2. Apply SQLite restore in a single atomic transaction (touching ONLY the 4 modules)
+    // 2. Apply SQLite restore FIRST in a single atomic transaction (touching ONLY the 4 modules)
+    //    so if any DB validation or constraint fails, zero live files on disk have been overwritten.
     {
         let mut conn = db.lock_conn_pub()?;
         // Ensure PDF & Markdown schemas exist if restoring into a fresh DB
         conn.execute_batch(include_str!("../db/migrations/003_pdf_module.sql"))?;
         conn.execute_batch(include_str!("../db/migrations/005_markdown_module.sql"))?;
+
+        // Validate every column name against actual table schema before modifying anything
+        for &table in FOUR_MODULE_TABLES {
+            if let Some(dump) = payload.tables.get(table) {
+                let allowed_cols = table_columns(&conn, table)?;
+                for col in &dump.columns {
+                    if !allowed_cols.contains(col) {
+                        return Err(AppError::InvalidInput(format!(
+                            "Cột không hợp lệ '{col}' trong bảng '{table}' của snapshot."
+                        )));
+                    }
+                }
+            }
+        }
 
         // Disable foreign keys outside transaction, then re-enable after commit
         conn.execute_batch("PRAGMA foreign_keys = OFF;")?;
@@ -501,7 +510,7 @@ pub fn apply_snapshot_restore(
                 tx.execute("DELETE FROM cal_fire_queue", [])?;
             }
 
-            // Re-insert each table from snapshot
+            // Re-insert each table from snapshot with double-quoted validated column identifiers
             for &table in FOUR_MODULE_TABLES {
                 let Some(dump) = payload.tables.get(table) else {
                     continue;
@@ -509,11 +518,16 @@ pub fn apply_snapshot_restore(
                 if dump.columns.is_empty() || dump.rows.is_empty() {
                     continue;
                 }
-                let cols_sql = dump.columns.join(", ");
+                let cols_sql = dump
+                    .columns
+                    .iter()
+                    .map(|c| format!("\"{}\"", c.replace('"', "\"\"")))
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 let placeholders: Vec<String> =
                     (1..=dump.columns.len()).map(|i| format!("?{i}")).collect();
                 let sql = format!(
-                    "INSERT INTO {table} ({cols_sql}) VALUES ({})",
+                    "INSERT INTO \"{table}\" ({cols_sql}) VALUES ({})",
                     placeholders.join(", ")
                 );
                 let mut stmt = tx.prepare(&sql)?;
@@ -540,6 +554,15 @@ pub fn apply_snapshot_restore(
 
         // Rebuild Calendar reminder fire queue after restore
         let _ = calendar::reminders::rebuild_fire_queue(&mut conn, calendar::db::now_unix());
+    }
+
+    // 3. Only after DB commit succeeded, write blobs and covers atomically to disk
+    fs::create_dir_all(&covers_dir)?;
+    for (src, dest) in planned_copies {
+        copy_atomic(&src, &dest)?;
+    }
+    for (cpath, bytes) in planned_covers {
+        let _ = write_bytes_atomic(&cpath, &bytes);
     }
 
     Ok(RestoreReport {
@@ -578,7 +601,7 @@ pub fn create_local_safety_backup(
         if matches!(src.category.as_str(), "md_doc" | "md_asset") && src.source_path.is_file() {
             let dest = blobs_dir.join(&src.sha256);
             if !dest.exists() {
-                let _ = copy_atomic(&src.source_path, &dest);
+                copy_atomic(&src.source_path, &dest)?;
             }
             files_manifest.insert(src.sha256.clone(), dest.to_string_lossy().to_string());
         } else {
@@ -588,10 +611,10 @@ pub fn create_local_safety_backup(
             );
         }
     }
-    write_bytes_atomic(
-        &dir.join("files_manifest.json"),
-        &serde_json::to_vec(&files_manifest).unwrap_or_default(),
-    )?;
+    let manifest_bytes = serde_json::to_vec(&files_manifest).map_err(|e| {
+        AppError::InvalidInput(format!("Serialize safety files_manifest failed: {e}"))
+    })?;
+    write_bytes_atomic(&dir.join("files_manifest.json"), &manifest_bytes)?;
 
     let info = LocalSafetyBackupInfo {
         id: backup_id,
@@ -600,10 +623,9 @@ pub fn create_local_safety_backup(
         size_bytes,
         stats,
     };
-    write_bytes_atomic(
-        &dir.join("meta.json"),
-        &serde_json::to_vec_pretty(&info).unwrap_or_default(),
-    )?;
+    let meta_bytes = serde_json::to_vec_pretty(&info)
+        .map_err(|e| AppError::InvalidInput(format!("Serialize safety meta failed: {e}")))?;
+    write_bytes_atomic(&dir.join("meta.json"), &meta_bytes)?;
 
     // Rotate to keep max MAX_LOCAL_SAFETY_BACKUPS newest
     let mut all = list_local_safety_backups(app_data_dir)?;
@@ -681,26 +703,65 @@ pub fn find_local_matching_blobs(
         app_data_dir.join("books"),
         app_data_dir.join("pdf_vault"),
         app_data_dir.join("md_vault"),
-        app_data_dir.join("md_vault").join("assets"),
     ];
+    let mut all_files = Vec::new();
     for dir in dirs {
-        let Ok(rd) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in rd.flatten() {
-            let p = entry.path();
-            if !p.is_file() {
-                continue;
-            }
-            if let Ok(hr) = hash_cache.hash_file(&p) {
-                if needed_hashes.contains(&hr.sha256) {
-                    found.entry(hr.sha256).or_insert(p);
-                }
+        if dir.is_dir() {
+            collect_files_recursive(&dir, &mut all_files);
+        }
+    }
+    for p in all_files {
+        if let Ok(hr) = hash_cache.hash_file(&p) {
+            if needed_hashes.contains(&hr.sha256) {
+                found.entry(hr.sha256).or_insert(p);
             }
         }
     }
     let _ = hash_cache.save();
     found
+}
+
+pub fn dir_total_bytes(dir: &Path) -> u64 {
+    if !dir.is_dir() {
+        return 0;
+    }
+    let mut files = Vec::new();
+    collect_files_recursive(dir, &mut files);
+    files
+        .iter()
+        .filter_map(|p| fs::metadata(p).ok().map(|m| m.len()))
+        .sum()
+}
+
+fn collect_files_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            collect_files_recursive(&p, out);
+        } else if p.is_file() {
+            let is_tmp = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.contains(".tmp.") || n.ends_with(".tmp"))
+                .unwrap_or(false);
+            if !is_tmp {
+                out.push(p);
+            }
+        }
+    }
+}
+
+fn table_columns(conn: &Connection, table: &str) -> AppResult<HashSet<String>> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info(\"{table}\")"))?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    let mut cols = HashSet::new();
+    for r in rows {
+        cols.insert(r?);
+    }
+    Ok(cols)
 }
 
 fn remap_row_paths(
@@ -819,12 +880,28 @@ fn count_active(
         .count()
 }
 
-fn safe_join_rel(base: &Path, rel: &str) -> AppResult<PathBuf> {
+fn safe_join_rel_for_category(base: &Path, rel: &str, category: &str) -> AppResult<PathBuf> {
+    let expected_prefix = match category {
+        "epub" => "books/",
+        "pdf" => "pdf_vault/",
+        "md_doc" => "md_vault/",
+        "md_asset" => "md_vault/assets/",
+        _ => {
+            return Err(AppError::InvalidInput(format!(
+                "Loại blob không hợp lệ trong snapshot: {category}"
+            )));
+        }
+    };
+    if !rel.starts_with(expected_prefix) || rel.len() <= expected_prefix.len() {
+        return Err(AppError::InvalidInput(format!(
+            "Đường dẫn blob '{rel}' không khớp thư mục cho phép '{expected_prefix}'."
+        )));
+    }
     let rel_path = Path::new(rel);
     if rel_path.is_absolute()
-        || rel_path
+        || !rel_path
             .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir))
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
     {
         return Err(AppError::InvalidInput(format!(
             "Đường dẫn tương đối không an toàn trong snapshot: {rel}"
@@ -1066,6 +1143,113 @@ mod tests {
         let settings = db.get_settings().unwrap();
         let theme = settings.iter().find(|s| s.key == "theme").unwrap();
         assert_eq!(theme.value, "dark");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nested_markdown_assets_are_backed_up_and_filename_stays_stable() {
+        let dir1 = std::env::temp_dir().join(format!("esach_mdnest1_{}", uuid::Uuid::new_v4()));
+        let dir2 = std::env::temp_dir().join(format!("esach_mdnest2_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir1.join("md_vault/assets/md1")).unwrap();
+        std::fs::create_dir_all(&dir2).unwrap();
+
+        let db1 = setup_full_db(&dir1);
+        let md_path = dir1.join("md_vault/md1.md");
+        std::fs::write(&md_path, b"# Note").unwrap();
+        let nested_img = dir1.join("md_vault/assets/md1/pic.png");
+        std::fs::write(&nested_img, b"\x89PNG nested").unwrap();
+        {
+            let conn = db1.lock_conn_pub().unwrap();
+            conn.execute(
+                "INSERT INTO md_documents (id, folder_id, title, storage_mode, file_path, is_favorite, word_count, created_at, updated_at)
+                 VALUES ('md1',NULL,'Note','vault',?1,0,1,100,100)",
+                [md_path.to_string_lossy().to_string()],
+            )
+            .unwrap();
+        }
+
+        let mut hc1 = HashCache::load(&dir1.join("gdrive_hash_cache.json"));
+        let (p1, blobs1, stats1) = collect_local_snapshot(&db1, &dir1, "1.5.1", &mut hc1).unwrap();
+        assert_eq!(stats1.markdown_assets, 1);
+        assert!(p1
+            .blobs
+            .iter()
+            .any(|b| b.rel_path == "md_vault/assets/md1/pic.png"));
+        assert!(p1.blobs.iter().any(|b| b.rel_path == "md_vault/md1.md"));
+
+        let db2 = setup_full_db(&dir2);
+        let blob_map: HashMap<String, PathBuf> = blobs1
+            .into_iter()
+            .map(|b| (b.sha256, b.source_path))
+            .collect();
+        apply_snapshot_restore(&db2, &dir2, &p1, &blob_map).unwrap();
+        assert!(dir2.join("md_vault/assets/md1/pic.png").is_file());
+        assert!(dir2.join("md_vault/md1.md").is_file());
+
+        // Second backup from restored dir must keep exact rel_path without prefix growth
+        let mut hc2 = HashCache::load(&dir2.join("gdrive_hash_cache.json"));
+        let (p2, _, _) = collect_local_snapshot(&db2, &dir2, "1.5.1", &mut hc2).unwrap();
+        assert!(p2.blobs.iter().any(|b| b.rel_path == "md_vault/md1.md"));
+
+        // Local matching blobs must find nested asset too
+        let asset_sha = p2
+            .blobs
+            .iter()
+            .find(|b| b.rel_path == "md_vault/assets/md1/pic.png")
+            .unwrap()
+            .sha256
+            .clone();
+        let needed = HashSet::from([asset_sha.clone()]);
+        let found = find_local_matching_blobs(&dir2, &needed, &mut hc2);
+        assert!(found.contains_key(&asset_sha));
+
+        let _ = std::fs::remove_dir_all(&dir1);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn restore_rejects_disallowed_rel_path_and_unknown_sql_columns() {
+        let dir = std::env::temp_dir().join(format!("esach_sec_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = setup_full_db(&dir);
+        let evil_blob = dir.join("evil.bin");
+        std::fs::write(&evil_blob, b"evil").unwrap();
+
+        let mut hc = HashCache::load(&dir.join("gdrive_hash_cache.json"));
+        let (mut payload, _, _) = collect_local_snapshot(&db, &dir, "1.5.1", &mut hc).unwrap();
+        payload.blobs.push(BlobRef {
+            sha256: "abc".into(),
+            category: "md_asset".into(),
+            size: 4,
+            rel_path: "google-oauth.json".into(),
+            record_id: None,
+        });
+        let err = apply_snapshot_restore(
+            &db,
+            &dir,
+            &payload,
+            &HashMap::from([("abc".into(), evil_blob.clone())]),
+        )
+        .unwrap_err();
+        assert!(matches!(err, AppError::InvalidInput(_)));
+        assert!(!dir.join("google-oauth.json").exists());
+
+        // Unknown / injected SQL column name must be rejected before touching disk
+        payload.blobs.clear();
+        payload.tables.insert(
+            "settings".into(),
+            TableDump {
+                columns: vec!["key".into(), "value, (SELECT 1)".into(), "updated_at".into()],
+                rows: vec![vec![
+                    SqlCell::T("k".into()),
+                    SqlCell::T("v".into()),
+                    SqlCell::I(1),
+                ]],
+            },
+        );
+        let err2 = apply_snapshot_restore(&db, &dir, &payload, &HashMap::new()).unwrap_err();
+        assert!(matches!(err2, AppError::InvalidInput(_)));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

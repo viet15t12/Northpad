@@ -169,7 +169,10 @@ pub async fn gdrive_backup_now(
         AppError::Lock("Đang có một tiến trình sao lưu hoặc khôi phục khác chạy.".to_string())
     })?;
     let cfg = load_oauth_config(&sync_state.app_data_dir)?;
-    let token = sync_state.oauth.get_valid_access_token(&cfg).await?;
+    let token_source = backup_runner::TokenSource::OAuth {
+        oauth: &sync_state.oauth,
+        cfg: &cfg,
+    };
     let app_version = env!("CARGO_PKG_VERSION");
 
     backup_runner::run_backup(
@@ -177,7 +180,7 @@ pub async fn gdrive_backup_now(
         &sync_state.app_data_dir,
         app_version,
         &sync_state.drive,
-        &token,
+        &token_source,
         |ev| {
             let _ = app.emit("gdrive:progress", &ev);
         },
@@ -196,7 +199,10 @@ pub async fn gdrive_restore_snapshot(
         AppError::Lock("Đang có một tiến trình sao lưu hoặc khôi phục khác chạy.".to_string())
     })?;
     let cfg = load_oauth_config(&sync_state.app_data_dir)?;
-    let token = sync_state.oauth.get_valid_access_token(&cfg).await?;
+    let token_source = backup_runner::TokenSource::OAuth {
+        oauth: &sync_state.oauth,
+        cfg: &cfg,
+    };
     let app_version = env!("CARGO_PKG_VERSION");
 
     backup_runner::run_restore(
@@ -204,7 +210,7 @@ pub async fn gdrive_restore_snapshot(
         &sync_state.app_data_dir,
         app_version,
         &sync_state.drive,
-        &token,
+        &token_source,
         &snapshot_id,
         |ev| {
             let _ = app.emit("gdrive:progress", &ev);

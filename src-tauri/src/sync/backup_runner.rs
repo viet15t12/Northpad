@@ -9,14 +9,32 @@ use crate::db::{now_millis, Database};
 use crate::error::{AppError, AppResult};
 use crate::sync::drive::{DriveClient, DriveFileMeta};
 use crate::sync::hash_cache::{compute_sha256_streaming, HashCache};
+use crate::sync::oauth::OAuthManager;
 use crate::sync::snapshot::{
-    apply_snapshot_restore, collect_local_snapshot, create_local_safety_backup,
+    apply_snapshot_restore, collect_local_snapshot, create_local_safety_backup, dir_total_bytes,
     find_local_matching_blobs, read_snapshot_gz, write_snapshot_gz,
 };
 use crate::sync::{
-    BackupReport, DriveQuotaInfo, GdriveProgressEvent, RestoreReport, SnapshotEntry,
-    SnapshotManifest, MAX_SNAPSHOTS_RETAINED,
+    BackupReport, DriveQuotaInfo, GdriveProgressEvent, GoogleOAuthConfig, RestoreReport,
+    SnapshotEntry, SnapshotManifest, MAX_SNAPSHOTS_RETAINED,
 };
+
+pub enum TokenSource<'a> {
+    Static(&'a str),
+    OAuth {
+        oauth: &'a OAuthManager,
+        cfg: &'a GoogleOAuthConfig,
+    },
+}
+
+impl<'a> TokenSource<'a> {
+    pub async fn access_token(&self) -> AppResult<String> {
+        match self {
+            Self::Static(tok) => Ok((*tok).to_string()),
+            Self::OAuth { oauth, cfg } => oauth.get_valid_access_token(cfg).await,
+        }
+    }
+}
 
 const DISK_SAFETY_MARGIN_BYTES: u64 = 100 * 1024 * 1024; // 100 MiB
 
@@ -53,7 +71,7 @@ pub async fn run_backup(
     app_data_dir: &Path,
     app_version: &str,
     drive: &DriveClient,
-    access_token: &str,
+    token_source: &TokenSource<'_>,
     emit_progress: impl Fn(GdriveProgressEvent),
 ) -> AppResult<BackupReport> {
     emit_progress(GdriveProgressEvent {
@@ -81,7 +99,7 @@ pub async fn run_backup(
 
     let res = run_backup_inner(
         drive,
-        access_token,
+        token_source,
         &snapshot_id,
         &payload,
         &local_blobs,
@@ -99,7 +117,7 @@ pub async fn run_backup(
 #[allow(clippy::too_many_arguments)]
 async fn run_backup_inner(
     drive: &DriveClient,
-    access_token: &str,
+    token_source: &TokenSource<'_>,
     snapshot_id: &str,
     payload: &crate::sync::snapshot::CloudSnapshotPayload,
     local_blobs: &[crate::sync::snapshot::LocalBlobSource],
@@ -118,10 +136,11 @@ async fn run_backup_inner(
         bytes_total: 0,
         message: "Đang đối chiếu kho tệp trên Google Drive...".into(),
     });
-    let remote_files = drive.list_app_data_files(access_token).await?;
+    let tok = token_source.access_token().await?;
+    let remote_files = drive.list_app_data_files(&tok).await?;
     let northpad_bytes: u64 = remote_files.iter().map(|f| f.size).sum();
     let (manifest_file_id, mut manifest) =
-        load_manifest_from_files(drive, access_token, &remote_files).await?;
+        load_manifest_from_files(drive, &tok, &remote_files).await?;
 
     let existing_blob_hashes: HashSet<String> = remote_files
         .iter()
@@ -137,7 +156,7 @@ async fn run_backup_inner(
     let total_bytes_to_upload = missing_blob_bytes + snapshot_gz_size;
 
     // 2. Check Google Drive storageQuota BEFORE uploading
-    let quota_before = drive.get_quota(access_token, northpad_bytes).await?;
+    let quota_before = drive.get_quota(&tok, northpad_bytes).await?;
     if let Some(limit) = quota_before.limit_bytes {
         if limit > 0 {
             let remaining = limit.saturating_sub(quota_before.usage_bytes);
@@ -151,11 +170,12 @@ async fn run_backup_inner(
         }
     }
 
-    // 3. Upload missing heavy blobs incrementally using resumable upload
+    // 3. Upload missing heavy blobs incrementally using resumable upload (refresh token per blob)
     let total_items = missing_blobs.len() + 1;
     let mut cumulative_sent: u64 = 0;
 
     for (idx, blob) in missing_blobs.iter().enumerate() {
+        let tok = token_source.access_token().await?;
         let base_sent = cumulative_sent;
         let props = HashMap::from([
             ("kind".to_string(), "blob".to_string()),
@@ -165,7 +185,7 @@ async fn run_backup_inner(
         let name = format!("blob-{}", blob.sha256);
         drive
             .upload_resumable_file(
-                access_token,
+                &tok,
                 &blob.source_path,
                 &name,
                 "application/octet-stream",
@@ -192,6 +212,7 @@ async fn run_backup_inner(
     }
 
     // 4. Upload snapshot-<id>.json.gz
+    let tok = token_source.access_token().await?;
     let snap_name = format!("snapshot-{snapshot_id}.json.gz");
     let snap_props = HashMap::from([
         ("kind".to_string(), "snapshot".to_string()),
@@ -200,7 +221,7 @@ async fn run_backup_inner(
     let snap_base_sent = cumulative_sent;
     let snap_drive_id = drive
         .upload_resumable_file(
-            access_token,
+            &tok,
             gz_path,
             &snap_name,
             "application/gzip",
@@ -255,9 +276,10 @@ async fn run_backup_inner(
     let manifest_bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|e| AppError::InvalidInput(format!("Serialize manifest failed: {e}")))?;
     let manifest_props = HashMap::from([("kind".to_string(), "manifest".to_string())]);
+    let tok = token_source.access_token().await?;
     drive
         .upload_resumable_bytes(
-            access_token,
+            &tok,
             &manifest_bytes,
             "manifest.json",
             "application/json",
@@ -294,7 +316,7 @@ async fn run_backup_inner(
     // 6a. Delete expired snapshots (> 3)
     for exp in &expired_snapshots {
         if deleted_snap_ids.insert(exp.drive_file_id.clone())
-            && drive.delete_file(access_token, &exp.drive_file_id).await.is_ok()
+            && drive.delete_file(&tok, &exp.drive_file_id).await.is_ok()
         {
             orphan_snapshots_deleted += 1;
         }
@@ -307,7 +329,7 @@ async fn run_backup_inner(
         if is_snapshot
             && !active_snap_ids.contains(&f.id)
             && deleted_snap_ids.insert(f.id.clone())
-            && drive.delete_file(access_token, &f.id).await.is_ok()
+            && drive.delete_file(&tok, &f.id).await.is_ok()
         {
             orphan_snapshots_deleted += 1;
         }
@@ -318,7 +340,7 @@ async fn run_backup_inner(
     for f in &remote_files {
         if let Some(sha) = extract_blob_sha256(f) {
             if !referenced_blob_hashes.contains(&sha)
-                && drive.delete_file(access_token, &f.id).await.is_ok()
+                && drive.delete_file(&tok, &f.id).await.is_ok()
             {
                 orphan_blobs_deleted += 1;
             }
@@ -327,12 +349,12 @@ async fn run_backup_inner(
 
     // Refresh final quota
     let updated_files = drive
-        .list_app_data_files(access_token)
+        .list_app_data_files(&tok)
         .await
         .unwrap_or_default();
     let updated_northpad_bytes: u64 = updated_files.iter().map(|f| f.size).sum();
     let quota_after = drive
-        .get_quota(access_token, updated_northpad_bytes)
+        .get_quota(&tok, updated_northpad_bytes)
         .await
         .unwrap_or(quota_before);
 
@@ -352,7 +374,7 @@ pub async fn run_restore(
     app_data_dir: &Path,
     app_version: &str,
     drive: &DriveClient,
-    access_token: &str,
+    token_source: &TokenSource<'_>,
     snapshot_id: &str,
     emit_progress: impl Fn(GdriveProgressEvent),
 ) -> AppResult<RestoreReport> {
@@ -366,8 +388,9 @@ pub async fn run_restore(
         message: "Đang kiểm tra bản sao lưu trên Google Drive...".into(),
     });
 
-    let remote_files = drive.list_app_data_files(access_token).await?;
-    let (_, manifest) = load_manifest_from_files(drive, access_token, &remote_files).await?;
+    let tok = token_source.access_token().await?;
+    let remote_files = drive.list_app_data_files(&tok).await?;
+    let (_, manifest) = load_manifest_from_files(drive, &tok, &remote_files).await?;
 
     let entry = manifest
         .snapshots
@@ -411,8 +434,15 @@ pub async fn run_restore(
         .iter()
         .filter_map(|h| remote_blobs_by_sha.get(h).map(|f| f.size))
         .sum();
-    let safety_estimate = entry.size_bytes.saturating_mul(2);
+    // Estimate local safety backup from actual local md_vault + esach.sqlite size,
+    // and account for 2x bytes_to_download (staging + atomic copy before staging cleanup)
+    let local_md_bytes = dir_total_bytes(&app_data_dir.join("md_vault"));
+    let local_db_bytes = fs::metadata(app_data_dir.join("esach.sqlite"))
+        .map(|m| m.len())
+        .unwrap_or(0);
+    let safety_estimate = local_md_bytes.saturating_add(local_db_bytes);
     let required_disk = bytes_to_download
+        .saturating_mul(2)
         .saturating_add(entry.size_bytes.saturating_mul(4))
         .saturating_add(safety_estimate)
         .saturating_add(DISK_SAFETY_MARGIN_BYTES);
@@ -431,7 +461,7 @@ pub async fn run_restore(
         app_data_dir,
         app_version,
         drive,
-        access_token,
+        token_source,
         &entry,
         &remote_blobs_by_sha,
         &local_matches,
@@ -454,7 +484,7 @@ async fn run_restore_staged(
     app_data_dir: &Path,
     app_version: &str,
     drive: &DriveClient,
-    access_token: &str,
+    token_source: &TokenSource<'_>,
     entry: &SnapshotEntry,
     remote_blobs_by_sha: &HashMap<String, &DriveFileMeta>,
     local_matches: &HashMap<String, PathBuf>,
@@ -474,9 +504,10 @@ async fn run_restore_staged(
         bytes_total: total_download_bytes + entry.size_bytes,
         message: "Đang tải gói dữ liệu snapshot...".into(),
     });
+    let tok = token_source.access_token().await?;
     let snap_gz_path = staging_dir.join("snapshot.json.gz");
     drive
-        .download_to_path(access_token, &entry.drive_file_id, &snap_gz_path, |_, _| {})
+        .download_to_path(&tok, &entry.drive_file_id, &snap_gz_path, |_, _| {})
         .await?;
     let payload = read_snapshot_gz(&snap_gz_path)?;
 
@@ -489,12 +520,13 @@ async fn run_restore_staged(
         )));
     }
 
-    // 2. Download missing blobs into staging and verify SHA-256 of EVERY file
+    // 2. Download missing blobs into staging and verify SHA-256 of EVERY file (refresh token per blob)
     let mut blob_files = local_matches.clone();
     let mut cumulative_dl: u64 = entry.size_bytes;
     let total_dl_all = total_download_bytes + entry.size_bytes;
 
     for (idx, sha) in missing_hashes.iter().enumerate() {
+        let tok = token_source.access_token().await?;
         let Some(meta) = remote_blobs_by_sha.get(sha) else {
             return Err(AppError::Network(format!(
                 "Thiếu tệp blob {sha} trên Google Drive."
@@ -503,7 +535,7 @@ async fn run_restore_staged(
         let dest = staging_dir.join(format!("blob-{sha}"));
         let base_dl = cumulative_dl;
         drive
-            .download_to_path(access_token, &meta.id, &dest, |got, _| {
+            .download_to_path(&tok, &meta.id, &dest, |got, _| {
                 emit_progress(GdriveProgressEvent {
                     operation: "restore".into(),
                     phase: "downloading_blobs".into(),
@@ -853,13 +885,13 @@ mod tests {
         let base_url = start_mock_drive(state).await;
         let drive = DriveClient::with_base_url(base_url);
 
-        let r1 = run_backup(&db, &dir, "1.5.1", &drive, "tok", |_| {})
+        let r1 = run_backup(&db, &dir, "1.5.1", &drive, &TokenSource::Static("tok"), |_| {})
             .await
             .unwrap();
         assert_eq!(r1.blobs_uploaded, 1);
         assert_eq!(r1.blobs_skipped, 0);
 
-        let r2 = run_backup(&db, &dir, "1.5.1", &drive, "tok", |_| {})
+        let r2 = run_backup(&db, &dir, "1.5.1", &drive, &TokenSource::Static("tok"), |_| {})
             .await
             .unwrap();
         assert_eq!(r2.blobs_uploaded, 0);
@@ -880,7 +912,7 @@ mod tests {
         let drive = DriveClient::with_base_url(base_url);
 
         for _ in 0..3 {
-            run_backup(&db, &dir, "1.5.1", &drive, "tok", |_| {})
+            run_backup(&db, &dir, "1.5.1", &drive, &TokenSource::Static("tok"), |_| {})
                 .await
                 .unwrap();
         }
@@ -911,7 +943,7 @@ mod tests {
             st.fail_manifest_patch = true;
         }
 
-        let err = run_backup(&db, &dir, "1.5.1", &drive, "tok", |_| {})
+        let err = run_backup(&db, &dir, "1.5.1", &drive, &TokenSource::Static("tok"), |_| {})
             .await
             .unwrap_err();
         assert!(matches!(err, AppError::Network(_)));
@@ -925,7 +957,7 @@ mod tests {
             st.fail_manifest_patch = false;
             st.events.clear();
         }
-        let r4 = run_backup(&db, &dir, "1.5.1", &drive, "tok", |_| {})
+        let r4 = run_backup(&db, &dir, "1.5.1", &drive, &TokenSource::Static("tok"), |_| {})
             .await
             .unwrap();
         assert!(r4.orphan_snapshots_deleted >= 2);
@@ -961,7 +993,7 @@ mod tests {
         let base_url = start_mock_drive(state.clone()).await;
         let drive = DriveClient::with_base_url(base_url);
 
-        let err = run_backup(&db, &dir, "1.5.1", &drive, "tok", |_| {})
+        let err = run_backup(&db, &dir, "1.5.1", &drive, &TokenSource::Static("tok"), |_| {})
             .await
             .unwrap_err();
         assert!(matches!(err, AppError::QuotaExceeded(_)));
@@ -985,14 +1017,22 @@ mod tests {
         let base_url = start_mock_drive(state.clone()).await;
         let drive = DriveClient::with_base_url(base_url);
 
-        let b = run_backup(&db1, &dir1, "1.5.1", &drive, "tok", |_| {})
+        let b = run_backup(&db1, &dir1, "1.5.1", &drive, &TokenSource::Static("tok"), |_| {})
             .await
             .unwrap();
         state.lock().unwrap().corrupt_blob_downloads = true;
 
-        let err = run_restore(&db2, &dir2, "1.5.1", &drive, "tok", &b.snapshot.id, |_| {})
-            .await
-            .unwrap_err();
+        let err = run_restore(
+            &db2,
+            &dir2,
+            "1.5.1",
+            &drive,
+            &TokenSource::Static("tok"),
+            &b.snapshot.id,
+            |_| {},
+        )
+        .await
+        .unwrap_err();
         assert!(matches!(err, AppError::Network(_)));
         assert_eq!(db2.list_books().unwrap().len(), 0);
         assert!(

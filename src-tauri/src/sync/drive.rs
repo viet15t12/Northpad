@@ -37,7 +37,7 @@ impl DriveClient {
 
     pub fn with_base_url(base_url: String) -> Self {
         let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(120))
+            .connect_timeout(Duration::from_secs(30))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
@@ -212,9 +212,9 @@ impl DriveClient {
         let tmp = dest.with_extension("dl.tmp");
         let mut file = tokio::fs::File::create(&tmp).await?;
         let mut written = 0u64;
-        while let Some(chunk) = resp
-            .chunk()
+        while let Some(chunk) = tokio::time::timeout(Duration::from_secs(60), resp.chunk())
             .await
+            .map_err(|_| AppError::Network("Hết thời gian chờ khi tải luồng dữ liệu Drive.".into()))?
             .map_err(|e| AppError::Network(format!("Lỗi luồng tải tệp Drive: {e}")))?
         {
             file.write_all(&chunk).await?;
@@ -281,6 +281,7 @@ impl DriveClient {
 
         let mut offset: u64 = 0;
         let mut file = std::fs::File::open(path)?;
+        let mut attempt = 0usize;
 
         while offset < total_size {
             let chunk_len = ((total_size - offset) as usize).min(self.chunk_size);
@@ -292,80 +293,106 @@ impl DriveClient {
             let end = offset + (chunk_len as u64) - 1;
             let content_range = format!("bytes {offset}-{end}/{total_size}");
 
-            let mut attempt = 0usize;
-            loop {
-                let res = self
-                    .http
-                    .put(&session_uri)
-                    .bearer_auth(token)
-                    .header("Content-Type", mime_type)
-                    .header("Content-Range", &content_range)
-                    .body(buf.clone())
-                    .send()
-                    .await;
+            let res = self
+                .http
+                .put(&session_uri)
+                .bearer_auth(token)
+                .header("Content-Type", mime_type)
+                .header("Content-Range", &content_range)
+                .body(buf)
+                .send()
+                .await;
 
-                match res {
-                    Ok(resp) => {
-                        let code = resp.status().as_u16();
-                        if code == 200 || code == 201 {
-                            on_progress(total_size, total_size);
-                            let text = resp.text().await.unwrap_or_default();
-                            let created: CreatedFileResponse =
-                                serde_json::from_str(&text).map_err(|e| {
-                                    AppError::Network(format!(
-                                        "Phản hồi upload Drive không hợp lệ: {e}"
-                                    ))
-                                })?;
-                            return Ok(created.id);
-                        } else if code == 308 {
-                            let acked = parse_range_end(
-                                resp.headers()
-                                    .get("range")
-                                    .and_then(|v| v.to_str().ok()),
-                            );
-                            offset = acked.map(|e| e + 1).unwrap_or(end + 1);
+            match res {
+                Ok(resp) => {
+                    let code = resp.status().as_u16();
+                    if code == 200 || code == 201 {
+                        on_progress(total_size, total_size);
+                        let text = resp.text().await.unwrap_or_default();
+                        let created: CreatedFileResponse =
+                            serde_json::from_str(&text).map_err(|e| {
+                                AppError::Network(format!(
+                                    "Phản hồi upload Drive không hợp lệ: {e}"
+                                ))
+                            })?;
+                        return Ok(created.id);
+                    } else if code == 308 {
+                        let acked = parse_range_end(
+                            resp.headers().get("range").and_then(|v| v.to_str().ok()),
+                        );
+                        let new_offset = acked.map(|e| e + 1).unwrap_or(0);
+                        if new_offset > offset {
+                            offset = new_offset;
+                            attempt = 0;
                             on_progress(offset.min(total_size), total_size);
-                            break;
-                        } else if (code >= 500 || code == 429) && attempt < MAX_CHUNK_RETRIES {
+                        } else if attempt < MAX_CHUNK_RETRIES {
                             attempt += 1;
                             tokio::time::sleep(Duration::from_millis(
                                 self.retry_base_delay_ms * (1u64 << (attempt - 1)),
                             ))
                             .await;
-                            if let Some(new_offset) =
-                                self.query_resume_offset(token, &session_uri, total_size).await?
-                            {
-                                offset = new_offset;
-                                on_progress(offset.min(total_size), total_size);
-                                break;
-                            }
                         } else {
-                            let text = resp.text().await.unwrap_or_default();
-                            return Err(AppError::Network(format!(
-                                "Upload chunk Drive thất bại ({code}): {text}"
-                            )));
+                            return Err(AppError::Network(
+                                "Drive trả về 308 nhưng không tiến triển byte nào sau nhiều lần thử."
+                                    .to_string(),
+                            ));
                         }
-                    }
-                    Err(e) if attempt < MAX_CHUNK_RETRIES => {
+                    } else if (code >= 500 || code == 429) && attempt < MAX_CHUNK_RETRIES {
                         attempt += 1;
                         tokio::time::sleep(Duration::from_millis(
                             self.retry_base_delay_ms * (1u64 << (attempt - 1)),
                         ))
                         .await;
-                        if let Some(new_offset) =
-                            self.query_resume_offset(token, &session_uri, total_size).await?
+                        if let Ok(status) =
+                            self.query_resume_status(token, &session_uri, total_size).await
                         {
-                            offset = new_offset;
-                            on_progress(offset.min(total_size), total_size);
-                            break;
+                            match status {
+                                ResumeStatus::Completed(id) => {
+                                    on_progress(total_size, total_size);
+                                    return Ok(id);
+                                }
+                                ResumeStatus::Offset(new_offset) if new_offset > offset => {
+                                    offset = new_offset;
+                                    attempt = 0;
+                                    on_progress(offset.min(total_size), total_size);
+                                }
+                                _ => {}
+                            }
                         }
-                        if attempt >= MAX_CHUNK_RETRIES {
-                            return Err(AppError::Network(format!("Lỗi mạng khi upload Drive: {e}")));
-                        }
+                    } else {
+                        let text = resp.text().await.unwrap_or_default();
+                        return Err(AppError::Network(format!(
+                            "Upload chunk Drive thất bại ({code}): {text}"
+                        )));
                     }
-                    Err(e) => {
+                }
+                Err(e) if attempt < MAX_CHUNK_RETRIES => {
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(
+                        self.retry_base_delay_ms * (1u64 << (attempt - 1)),
+                    ))
+                    .await;
+                    if let Ok(status) =
+                        self.query_resume_status(token, &session_uri, total_size).await
+                    {
+                        match status {
+                            ResumeStatus::Completed(id) => {
+                                on_progress(total_size, total_size);
+                                return Ok(id);
+                            }
+                            ResumeStatus::Offset(new_offset) if new_offset > offset => {
+                                offset = new_offset;
+                                attempt = 0;
+                                on_progress(offset.min(total_size), total_size);
+                            }
+                            _ => {}
+                        }
+                    } else if attempt >= MAX_CHUNK_RETRIES {
                         return Err(AppError::Network(format!("Lỗi mạng khi upload Drive: {e}")));
                     }
+                }
+                Err(e) => {
+                    return Err(AppError::Network(format!("Lỗi mạng khi upload Drive: {e}")));
                 }
             }
         }
@@ -407,13 +434,14 @@ impl DriveClient {
         }
 
         let mut offset = 0usize;
+        let mut attempt = 0usize;
         while offset < data.len() {
             let chunk_len = (data.len() - offset).min(self.chunk_size);
             let end = offset + chunk_len - 1;
             let content_range = format!("bytes {offset}-{end}/{total_size}");
             let chunk = data[offset..offset + chunk_len].to_vec();
 
-            let resp = self
+            let res = self
                 .http
                 .put(session_uri)
                 .bearer_auth(token)
@@ -421,29 +449,85 @@ impl DriveClient {
                 .header("Content-Range", &content_range)
                 .body(chunk)
                 .send()
-                .await
-                .map_err(|e| AppError::Network(format!("Upload Drive lỗi: {e}")))?;
+                .await;
 
-            let code = resp.status().as_u16();
-            if code == 200 || code == 201 {
-                on_progress(total_size, total_size);
-                let text = resp.text().await.unwrap_or_default();
-                let created: CreatedFileResponse = serde_json::from_str(&text)
-                    .map_err(|e| AppError::Network(format!("Phản hồi upload không hợp lệ: {e}")))?;
-                return Ok(created.id);
-            } else if code == 308 {
-                let acked = parse_range_end(
-                    resp.headers()
-                        .get("range")
-                        .and_then(|v| v.to_str().ok()),
-                );
-                offset = acked.map(|e| (e + 1) as usize).unwrap_or(end + 1);
-                on_progress(offset as u64, total_size);
-            } else {
-                let text = resp.text().await.unwrap_or_default();
-                return Err(AppError::Network(format!(
-                    "Upload Drive thất bại ({code}): {text}"
-                )));
+            match res {
+                Ok(resp) => {
+                    let code = resp.status().as_u16();
+                    if code == 200 || code == 201 {
+                        on_progress(total_size, total_size);
+                        let text = resp.text().await.unwrap_or_default();
+                        let created: CreatedFileResponse = serde_json::from_str(&text)
+                            .map_err(|e| {
+                                AppError::Network(format!("Phản hồi upload không hợp lệ: {e}"))
+                            })?;
+                        return Ok(created.id);
+                    } else if code == 308 {
+                        let acked = parse_range_end(
+                            resp.headers().get("range").and_then(|v| v.to_str().ok()),
+                        );
+                        let new_offset = acked.map(|e| (e + 1) as usize).unwrap_or(0);
+                        if new_offset > offset {
+                            offset = new_offset;
+                            attempt = 0;
+                            on_progress(offset as u64, total_size);
+                        } else if attempt < MAX_CHUNK_RETRIES {
+                            attempt += 1;
+                            tokio::time::sleep(Duration::from_millis(
+                                self.retry_base_delay_ms * (1u64 << (attempt - 1)),
+                            ))
+                            .await;
+                        } else {
+                            return Err(AppError::Network(
+                                "Drive trả về 308 nhưng không tiến triển byte nào.".to_string(),
+                            ));
+                        }
+                    } else if (code >= 500 || code == 429) && attempt < MAX_CHUNK_RETRIES {
+                        attempt += 1;
+                        tokio::time::sleep(Duration::from_millis(
+                            self.retry_base_delay_ms * (1u64 << (attempt - 1)),
+                        ))
+                        .await;
+                        if let Ok(status) =
+                            self.query_resume_status(token, session_uri, total_size).await
+                        {
+                            match status {
+                                ResumeStatus::Completed(id) => {
+                                    on_progress(total_size, total_size);
+                                    return Ok(id);
+                                }
+                                ResumeStatus::Offset(new_off) if (new_off as usize) > offset => {
+                                    offset = new_off as usize;
+                                    attempt = 0;
+                                    on_progress(offset as u64, total_size);
+                                }
+                                _ => {}
+                            }
+                        }
+                    } else {
+                        let text = resp.text().await.unwrap_or_default();
+                        return Err(AppError::Network(format!(
+                            "Upload Drive thất bại ({code}): {text}"
+                        )));
+                    }
+                }
+                Err(e) if attempt < MAX_CHUNK_RETRIES => {
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(
+                        self.retry_base_delay_ms * (1u64 << (attempt - 1)),
+                    ))
+                    .await;
+                    if let Ok(ResumeStatus::Completed(id)) =
+                        self.query_resume_status(token, session_uri, total_size).await
+                    {
+                        on_progress(total_size, total_size);
+                        return Ok(id);
+                    }
+                    if attempt >= MAX_CHUNK_RETRIES {
+                        return Err(AppError::Network(format!("Upload Drive lỗi: {e}")));
+                    }
+                }
+                Err(e) => return Err(AppError::Network(format!("Upload Drive lỗi: {e}"))),
             }
         }
         Err(AppError::Network("Upload hoàn tất nhưng thiếu file ID.".to_string()))
@@ -507,12 +591,12 @@ impl DriveClient {
             })
     }
 
-    async fn query_resume_offset(
+    async fn query_resume_status(
         &self,
         token: &str,
         session_uri: &str,
         total_size: u64,
-    ) -> AppResult<Option<u64>> {
+    ) -> AppResult<ResumeStatus> {
         let resp = self
             .http
             .put(session_uri)
@@ -524,15 +608,21 @@ impl DriveClient {
             .map_err(|e| AppError::Network(format!("Kiểm tra tiến trình resumable lỗi: {e}")))?;
 
         let code = resp.status().as_u16();
-        if code == 308 {
+        if code == 200 || code == 201 {
+            let text = resp.text().await.unwrap_or_default();
+            if let Ok(created) = serde_json::from_str::<CreatedFileResponse>(&text) {
+                return Ok(ResumeStatus::Completed(created.id));
+            }
+            Ok(ResumeStatus::Unknown)
+        } else if code == 308 {
             let acked = parse_range_end(
                 resp.headers()
                     .get("range")
                     .and_then(|v| v.to_str().ok()),
             );
-            Ok(Some(acked.map(|e| e + 1).unwrap_or(0)))
+            Ok(ResumeStatus::Offset(acked.map(|e| e + 1).unwrap_or(0)))
         } else {
-            Ok(None)
+            Ok(ResumeStatus::Unknown)
         }
     }
 
@@ -597,6 +687,12 @@ struct RawDriveFile {
     name: String,
     size: Option<String>,
     app_properties: Option<HashMap<String, String>>,
+}
+
+enum ResumeStatus {
+    Offset(u64),
+    Completed(String),
+    Unknown,
 }
 
 #[derive(Debug, Deserialize)]
@@ -810,5 +906,63 @@ mod tests {
         assert_eq!(quota.usage_bytes, 14_000_000_000);
         assert_eq!(quota.northpad_bytes, 50_000_000);
         assert_eq!(quota.warning_level, "warning");
+    }
+
+    #[tokio::test]
+    async fn resumable_upload_does_not_infinite_loop_on_persistent_503_with_same_offset() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let tmp =
+            std::env::temp_dir().join(format!("esach_loop_{}.bin", uuid::Uuid::new_v4()));
+        std::fs::write(&tmp, vec![1u8; 300 * 1024]).unwrap();
+
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let (req_line, headers, _) = read_http_request(&mut sock).await;
+                if req_line.starts_with("POST /upload/drive/v3/files") {
+                    let loc = format!("http://{addr}/upload/session/loop");
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nLocation: {loc}\r\nContent-Length: 0\r\n\r\n"
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                } else if headers
+                    .get("content-range")
+                    .map(|v| v.starts_with("bytes */"))
+                    .unwrap_or(false)
+                {
+                    let resp = "HTTP/1.1 308 Resume Incomplete\r\nContent-Length: 0\r\n\r\n";
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                } else {
+                    let resp = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n";
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                }
+            }
+        });
+
+        let client = DriveClient::with_base_url(format!("http://{addr}"))
+            .with_chunk_size(256 * 1024)
+            .with_retry_base_delay_ms(5);
+
+        let res = tokio::time::timeout(
+            Duration::from_secs(3),
+            client.upload_resumable_file(
+                "tok",
+                &tmp,
+                "blob-loop",
+                "application/octet-stream",
+                HashMap::new(),
+                None,
+                |_, _| {},
+            ),
+        )
+        .await
+        .expect("upload_resumable_file must not infinite-loop");
+        assert!(res.is_err());
+        server.abort();
+        let _ = std::fs::remove_file(&tmp);
     }
 }
