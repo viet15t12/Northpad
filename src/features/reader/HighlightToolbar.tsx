@@ -1,5 +1,7 @@
+import { useLayoutEffect, useRef, useState } from "react";
 import { Copy, Highlighter, Search, StickyNote, Trash2, Underline, Waves, X } from "lucide-react";
 import type { ColorLabel, Highlight, HighlightStyle } from "@/lib/api";
+import { computeHighlightToolbarPosition } from "@/features/reader/readerLayout";
 
 interface HighlightToolbarProps {
   x: number;
@@ -40,14 +42,29 @@ export function HighlightToolbar({
   style,
   isDark = false,
 }: HighlightToolbarProps) {
-  // Clamp toolbar within viewport so it never overflows
-  const clampedX = Math.max(160, Math.min(window.innerWidth - 160, x));
-  const placeBelow = y < 96;
-  const clampedY = placeBelow ? Math.min(window.innerHeight - 80, y + 36) : Math.max(56, y - 12);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const [toolbarWidth, setToolbarWidth] = useState(440);
 
   const activeStyle = existingHighlight?.style ?? selectedStyle;
   const activeColor = existingHighlight?.color ?? null;
   const searchQuote = (existingHighlight?.quote ?? quote ?? "").trim();
+
+  useLayoutEffect(() => {
+    const el = toolbarRef.current;
+    if (!el) return;
+    const measured = Math.ceil(el.getBoundingClientRect().width);
+    if (measured > 0 && measured !== toolbarWidth) {
+      setToolbarWidth(measured);
+    }
+  }, [colorLabels.length, existingHighlight?.id, searchQuote, onOpenNote, onSearchInBook, onDelete, toolbarWidth]);
+
+  const { left, top, placeBelow } = computeHighlightToolbarPosition({
+    x,
+    y,
+    toolbarWidth,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+  });
 
   const handleCopy = () => {
     const text = existingHighlight?.quote ?? quote ?? "";
@@ -59,14 +76,15 @@ export function HighlightToolbar({
 
   return (
     <div
+      ref={toolbarRef}
       style={{
         ...style,
-        left: `${clampedX}px`,
-        top: `${clampedY}px`,
-        transform: placeBelow ? "translate(-50%, 0)" : "translate(-50%, -100%)",
+        left: `${left}px`,
+        top: `${top}px`,
+        transform: placeBelow ? "translateY(0)" : "translateY(-100%)",
       }}
       onMouseDown={(e) => e.stopPropagation()}
-      className="fixed z-40 flex flex-col gap-2 rounded-xl border p-2.5 shadow-2xl"
+      className="fixed z-40 flex max-w-[calc(100vw-24px)] flex-col gap-2 rounded-xl border p-2.5 shadow-2xl"
     >
       {/* Color buttons */}
       <div className="flex items-center gap-1.5">

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AUTO_LAYOUT_DOWN,
   AUTO_LAYOUT_UP,
+  computeHighlightToolbarPosition,
   resolveEffectiveLayout,
   spineGradient,
 } from "@/features/reader/readerLayout";
@@ -31,5 +32,45 @@ describe("readerLayout", () => {
     expect(spineGradient("light")).toContain("linear-gradient(to right,");
     expect(spineGradient("sepia")).toContain("linear-gradient(to right,");
     expect(spineGradient("dark")).toContain("linear-gradient(to right,");
+  });
+
+  it("clamps highlight toolbar inside left, right, and narrow viewports", () => {
+    const leftEdge = computeHighlightToolbarPosition({
+      x: 70,
+      y: 260,
+      toolbarWidth: 440,
+      viewportWidth: 1000,
+      viewportHeight: 800,
+    });
+    expect(leftEdge.left).toBe(12);
+    expect(leftEdge.placeBelow).toBe(false);
+
+    const rightEdge = computeHighlightToolbarPosition({
+      x: 960,
+      y: 260,
+      toolbarWidth: 440,
+      viewportWidth: 1000,
+      viewportHeight: 800,
+    });
+    expect(rightEdge.left).toBe(548);
+
+    const centered = computeHighlightToolbarPosition({
+      x: 500,
+      y: 260,
+      toolbarWidth: 440,
+      viewportWidth: 1000,
+      viewportHeight: 800,
+    });
+    expect(centered.left).toBe(280);
+
+    const narrow = computeHighlightToolbarPosition({
+      x: 50,
+      y: 60,
+      toolbarWidth: 440,
+      viewportWidth: 400,
+      viewportHeight: 800,
+    });
+    expect(narrow.left).toBe(12);
+    expect(narrow.placeBelow).toBe(true);
   });
 });

@@ -47,3 +47,39 @@ export function spineGradient(theme: ReaderTheme): string {
       return "linear-gradient(to right, transparent 0%, rgba(0, 0, 0, 0.03) 35%, rgba(0, 0, 0, 0.08) 50%, rgba(0, 0, 0, 0.03) 65%, transparent 100%)";
   }
 }
+
+export interface HighlightToolbarPositionInput {
+  x: number;
+  y: number;
+  toolbarWidth: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  margin?: number;
+}
+
+export interface HighlightToolbarPosition {
+  left: number;
+  top: number;
+  placeBelow: boolean;
+}
+
+export function computeHighlightToolbarPosition({
+  x,
+  y,
+  toolbarWidth,
+  viewportWidth,
+  viewportHeight,
+  margin = 12,
+}: HighlightToolbarPositionInput): HighlightToolbarPosition {
+  const effectiveWidth = Math.max(0, toolbarWidth);
+  const maxLeft = Math.max(margin, viewportWidth - effectiveWidth - margin);
+  const desiredLeft = x - effectiveWidth / 2;
+  const left = Math.max(margin, Math.min(maxLeft, desiredLeft));
+
+  const placeBelow = y < 96;
+  const top = placeBelow
+    ? Math.min(viewportHeight - 80, y + 36)
+    : Math.max(56, y - 12);
+
+  return { left, top, placeBelow };
+}
