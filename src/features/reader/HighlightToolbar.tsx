@@ -1,5 +1,15 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Copy, Highlighter, Search, StickyNote, Trash2, Underline, Waves, X } from "lucide-react";
+import {
+  Copy,
+  Highlighter,
+  Languages,
+  Search,
+  StickyNote,
+  Trash2,
+  Underline,
+  Waves,
+  X,
+} from "lucide-react";
 import type { ColorLabel, Highlight, HighlightStyle } from "@/lib/api";
 import { computeHighlightToolbarPosition } from "@/features/reader/readerLayout";
 
@@ -13,6 +23,7 @@ interface HighlightToolbarProps {
   onSelectStyle: (style: HighlightStyle) => void;
   onPickColor: (color: string) => void;
   onOpenNote?: () => void;
+  onTranslate?: () => void;
   onSearchInBook?: (quote: string) => void;
   onDelete?: () => void;
   onClose: () => void;
@@ -36,6 +47,7 @@ export function HighlightToolbar({
   onSelectStyle,
   onPickColor,
   onOpenNote,
+  onTranslate,
   onSearchInBook,
   onDelete,
   onClose,
@@ -56,7 +68,16 @@ export function HighlightToolbar({
     if (measured > 0 && measured !== toolbarWidth) {
       setToolbarWidth(measured);
     }
-  }, [colorLabels.length, existingHighlight?.id, searchQuote, onOpenNote, onSearchInBook, onDelete, toolbarWidth]);
+  }, [
+    colorLabels.length,
+    existingHighlight?.id,
+    searchQuote,
+    onOpenNote,
+    onTranslate,
+    onSearchInBook,
+    onDelete,
+    toolbarWidth,
+  ]);
 
   const { left, top, placeBelow } = computeHighlightToolbarPosition({
     x,
@@ -138,6 +159,18 @@ export function HighlightToolbar({
             className="rounded p-1 opacity-80 hover:opacity-100"
           >
             <StickyNote className="h-3.5 w-3.5" />
+          </button>
+        )}
+
+        {onTranslate && searchQuote && (
+          <button
+            type="button"
+            title="Dịch đoạn đã chọn"
+            aria-label="Dịch đoạn đã chọn"
+            onClick={onTranslate}
+            className="rounded p-1 opacity-80 hover:opacity-100"
+          >
+            <Languages className="h-3.5 w-3.5" />
           </button>
         )}
 

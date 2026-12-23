@@ -9,6 +9,13 @@ export interface AppInfo {
   dbPath: string;
 }
 
+export interface TranslateResult {
+  translatedText: string;
+  detectedSourceLang: string | null;
+  targetLang: string;
+  provider: string;
+}
+
 export type BookStatus = "unread" | "reading" | "finished";
 
 export interface Book {
@@ -296,6 +303,18 @@ export const api = {
     const data = await invoke<ArrayBuffer | number[]>("read_book_file", { bookId });
     return data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data);
   },
+
+  // Translation (provider-agnostic)
+  translateText: (
+    text: string,
+    targetLang: string,
+    sourceLang?: string | null,
+  ): Promise<TranslateResult> =>
+    invoke<TranslateResult>("translate_text", {
+      text,
+      targetLang,
+      sourceLang: sourceLang ?? null,
+    }),
 
   // Native dialogs
   pickEpubFiles: async (): Promise<string[]> => {

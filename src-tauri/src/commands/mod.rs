@@ -3,6 +3,7 @@ pub mod checklist;
 pub mod gdrive;
 pub mod markdown;
 pub mod pdf;
+pub mod translate;
 
 use std::path::PathBuf;
 

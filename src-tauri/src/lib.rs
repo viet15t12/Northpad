@@ -8,6 +8,7 @@ pub mod error;
 pub mod markdown;
 pub mod pdf;
 pub mod sync;
+pub mod translate;
 
 use std::sync::{Arc, Mutex};
 
@@ -95,6 +96,9 @@ pub fn run() {
 
             let gdrive_state = Arc::new(commands::gdrive::GoogleSyncState::new(app_data_dir.clone()));
             app.manage(gdrive_state);
+
+            let translate_registry = Arc::new(translate::TranslationRegistry::with_default_providers());
+            app.manage(translate_registry);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -347,6 +351,7 @@ pub fn run() {
             commands::gdrive::gdrive_restore_snapshot,
             commands::gdrive::gdrive_list_safety_backups,
             commands::gdrive::gdrive_restore_safety_backup,
+            commands::translate::translate_text,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Northpad Tauri application");

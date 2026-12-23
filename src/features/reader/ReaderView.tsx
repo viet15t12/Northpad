@@ -34,6 +34,7 @@ import type {
 } from "@/features/reader/foliate";
 import { HighlightsPanel, type ReaderPanelTab } from "@/features/reader/HighlightsPanel";
 import { HighlightToolbar } from "@/features/reader/HighlightToolbar";
+import { TranslatePopover } from "@/features/reader/TranslatePopover";
 import {
   ImageLightbox,
   type LightboxImageItem,
@@ -331,6 +332,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedStyle, setSelectedStyle] = useState<HighlightStyle>("highlight");
   const [popover, setPopover] = useState<ActiveSelectionPopover | null>(null);
+  const [translatePopup, setTranslatePopup] = useState<ActiveSelectionPopover | null>(null);
   const [readerCtxMenu, setReaderCtxMenu] = useState<{
     x: number;
     y: number;
@@ -1372,6 +1374,60 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     setShowHighlights(true);
   };
 
+  const handleOpenTranslateFromToolbar = () => {
+    if (!popover) return;
+    setTranslatePopup(popover);
+    setPopover(null);
+  };
+
+  const handleSaveTranslationToNote = async (translatedText: string, targetLang: string) => {
+    if (!translatePopup || !viewRef.current) return;
+    let target = translatePopup.existingHighlight;
+    if (!target) {
+      const defaultColor = colorLabels[0]?.color ?? "yellow";
+      const created = await createHighlight({
+        bookId,
+        cfiRange: translatePopup.cfiRange,
+        quote: translatePopup.quote,
+        chapter: chapterTitleRef.current || null,
+        color: defaultColor,
+        style: selectedStyle,
+      });
+      if (!created) return;
+      if (settingsRef.current.showHighlights) {
+        void viewRef.current.addAnnotation({
+          value: created.cfiRange,
+          color: created.color,
+          style: created.style,
+          id: created.id,
+        });
+      }
+      target = created;
+      setTranslatePopup((prev) => (prev ? { ...prev, existingHighlight: created } : null));
+    }
+
+    const langLabel = targetLang.toUpperCase();
+    const translationBlock = `**Bản dịch (${langLabel}):**\n${translatedText}`;
+    const existingNote = bookNotes.find(
+      (n) => n.type === "highlight_note" && n.highlightId === target!.id,
+    );
+    if (existingNote) {
+      const nextBody = existingNote.bodyMd.trim()
+        ? `${existingNote.bodyMd.trimEnd()}\n\n---\n${translationBlock}`
+        : translationBlock;
+      await updateNote({ id: existingNote.id, bodyMd: nextBody });
+    } else {
+      await createNote({
+        bookId,
+        type: "highlight_note",
+        highlightId: target.id,
+        cfi: target.cfiRange,
+        chapter: target.chapter ?? (chapterTitleRef.current || null),
+        bodyMd: translationBlock,
+      });
+    }
+  };
+
   const handleQuickBookmark = useCallback(async () => {
     if (!currentCfi) return;
     const existing = bookNotes.find((n) => n.type === "bookmark" && n.cfi === currentCfi);
@@ -1767,6 +1823,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           onSelectStyle={(s) => void handleSelectStyle(s)}
           onPickColor={(c) => void handlePickColor(c)}
           onOpenNote={() => void handleOpenNoteFromToolbar()}
+          onTranslate={handleOpenTranslateFromToolbar}
           onSearchInBook={handleSearchInBook}
           onDelete={
             popover.existingHighlight
@@ -1774,6 +1831,23 @@ export function ReaderView({ bookId }: ReaderViewProps) {
               : undefined
           }
           onClose={() => setPopover(null)}
+          isDark={isAppDark}
+          style={{
+            backgroundColor: chromePalette.popoverBg,
+            borderColor: chromePalette.border,
+            color: chromePalette.fg,
+          }}
+        />
+      )}
+
+      {/* Floating Translate Popover */}
+      {translatePopup && (
+        <TranslatePopover
+          x={translatePopup.x}
+          y={translatePopup.y}
+          text={(translatePopup.existingHighlight?.quote ?? translatePopup.quote).trim()}
+          onSaveToNote={handleSaveTranslationToNote}
+          onClose={() => setTranslatePopup(null)}
           isDark={isAppDark}
           style={{
             backgroundColor: chromePalette.popoverBg,
