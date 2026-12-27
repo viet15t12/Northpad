@@ -87,6 +87,7 @@ import {
   restoreEditorStateFromSession,
   saveTabEditorSession,
 } from "./tabSessionCache";
+import { registerActiveEditorFlusher } from "./appCloseGuard";
 import {
   createWikilinkCompletionSource,
   extractWikilinkAtPos,
@@ -955,6 +956,19 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       };
       view.scrollDOM.addEventListener("scroll", onEditorScroll, { passive: true });
 
+      const flushCurrentTab = () => {
+        if (contentTimerRef.current) {
+          clearTimeout(contentTimerRef.current);
+          contentTimerRef.current = null;
+        }
+        const docStr = view.state.doc.toString();
+        if (docStr !== lastSyncedContentRef.current) {
+          lastSyncedContentRef.current = docStr;
+          useMarkdownStore.getState().updateTabContent(currentTabId, docStr);
+        }
+      };
+      registerActiveEditorFlusher(flushCurrentTab);
+
       // Đồng bộ ngay con trỏ (Ln/Col) và trạng thái Undo/Redo cho status bar & toolbar
       const head = view.state.selection.main.head;
       const activeLine = view.state.doc.lineAt(head);
@@ -992,22 +1006,15 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       host.addEventListener("wheel", onWheel, { passive: false });
 
       return () => {
+        registerActiveEditorFlusher(null);
         if (restoreScrollRaf1 !== null) cancelAnimationFrame(restoreScrollRaf1);
         if (restoreScrollRaf2 !== null) cancelAnimationFrame(restoreScrollRaf2);
         view.scrollDOM.removeEventListener("scroll", onEditorScroll);
         host.removeEventListener("wheel", onWheel);
         if (saveFontTimer) clearTimeout(saveFontTimer);
-        if (contentTimerRef.current) {
-          clearTimeout(contentTimerRef.current);
-          contentTimerRef.current = null;
-        }
         // Flush trực tiếp về đúng `currentTabId` trong store (không dùng `callbacksRef` vì khi đổi tab
         // `callbacksRef.current` đã trỏ sang tab mới, tránh ghi nhầm nội dung tab cũ sang tab mới).
-        const docStr = view.state.doc.toString();
-        if (docStr !== lastSyncedContentRef.current) {
-          lastSyncedContentRef.current = docStr;
-          useMarkdownStore.getState().updateTabContent(currentTabId, docStr);
-        }
+        flushCurrentTab();
         saveTabFoldedLines(currentTabId, view);
         const liveConnected =
           !restoringScroll && view.scrollDOM.isConnected && view.scrollDOM.clientHeight > 0;

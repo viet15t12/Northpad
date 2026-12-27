@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   BookMarked,
   Calendar,
@@ -24,11 +25,17 @@ import PdfWorkspace from "@/features/pdf/PdfWorkspace";
 import { ReaderView } from "@/features/reader/ReaderView";
 import { SettingsView } from "@/features/settings/SettingsView";
 import {
+  createAppCloseHandler,
+  flushActiveMarkdownEditor,
+} from "@/features/markdown/editor/appCloseGuard";
+import { isTauriRuntime } from "@/lib/api";
+import {
   applyThemeClass,
   useAppStore,
   type NavSection,
   type ThemeMode,
 } from "@/store/useAppStore";
+import { useMarkdownStore } from "@/store/useMarkdownStore";
 
 const MarkdownWorkspace = lazy(
   () => import("@/features/markdown/MarkdownWorkspace"),
@@ -91,7 +98,40 @@ export default function App() {
         setActiveSection("calendar");
       }
     });
+    // Preload chunk của MarkdownWorkspace và CalendarWorkspace sau khi app khởi động xong
+    const preloadTimer = window.setTimeout(() => {
+      void import("@/features/markdown/MarkdownWorkspace");
+      void import("@/features/calendar/CalendarWorkspace");
+    }, 1200);
+    return () => window.clearTimeout(preloadTimer);
   }, [bootstrap, setActiveSection]);
+
+  // Bảo vệ đóng cửa sổ khi còn tab Markdown chưa lưu (chờ lưu xong mới đóng; lưu lỗi thì chặn đóng)
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | undefined;
+    const win = getCurrentWindow();
+    const onClose = createAppCloseHandler({
+      flushActiveEditor: flushActiveMarkdownEditor,
+      getTabs: () => useMarkdownStore.getState().tabs,
+      saveTab: (tabId) => useMarkdownStore.getState().saveTab(tabId),
+      onSaveError: (msg) => {
+        useMarkdownStore.setState({ error: msg });
+        useAppStore.getState().setActiveSection("markdown");
+      },
+      closeWindow: () => win.destroy(),
+    });
+    void win
+      .onCloseRequested((event) => {
+        void onClose(event);
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
+    return () => {
+      unlisten?.();
+    };
+  }, []);
 
   // Ẩn menu chuột phải mặc định của WebKit (Reload / Inspect Element) và chặn phím F5 / Ctrl+R
   useEffect(() => {
