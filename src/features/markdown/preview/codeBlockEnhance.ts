@@ -31,6 +31,12 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
+const COPY_ICON_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>';
+
+const CHECK_ICON_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+
 export function enhanceCodeBlocksInContainer(
   container: HTMLElement,
   copyFn: (text: string) => Promise<boolean> = copyTextToClipboard,
@@ -52,14 +58,30 @@ export function enhanceCodeBlocksInContainer(
     const toolbar = container.ownerDocument.createElement("div");
     toolbar.className = "md-code-toolbar";
 
+    const headerLeft = container.ownerDocument.createElement("div");
+    headerLeft.className = "md-code-header-left";
+
+    const dots = container.ownerDocument.createElement("span");
+    dots.className = "md-code-dots";
+    dots.setAttribute("aria-hidden", "true");
+    for (const color of ["red", "yellow", "green"] as const) {
+      const dot = container.ownerDocument.createElement("span");
+      dot.className = `md-code-dot is-${color}`;
+      dots.appendChild(dot);
+    }
+
     const langSpan = container.ownerDocument.createElement("span");
     langSpan.className = "md-code-lang";
     langSpan.textContent = lang || "code";
 
+    headerLeft.appendChild(dots);
+    headerLeft.appendChild(langSpan);
+
     const btn = container.ownerDocument.createElement("button");
     btn.type = "button";
     btn.className = "md-code-copy-btn";
-    btn.textContent = "Sao chép";
+    btn.innerHTML = COPY_ICON_SVG;
+    btn.title = "Sao chép mã nguồn";
     btn.setAttribute("aria-label", "Sao chép mã nguồn");
 
     let resetTimer: ReturnType<typeof setTimeout> | null = null;
@@ -72,10 +94,21 @@ export function enhanceCodeBlocksInContainer(
           clearTimeout(resetTimer);
           timers.delete(resetTimer);
         }
-        btn.textContent = ok ? "Đã sao chép" : "Lỗi sao chép";
-        btn.dataset.copyState = ok ? "ok" : "error";
+        if (ok) {
+          btn.innerHTML = CHECK_ICON_SVG;
+          btn.title = "Đã sao chép";
+          btn.setAttribute("aria-label", "Đã sao chép");
+          btn.dataset.copyState = "ok";
+        } else {
+          btn.textContent = "Lỗi sao chép";
+          btn.title = "Lỗi sao chép";
+          btn.setAttribute("aria-label", "Lỗi sao chép");
+          btn.dataset.copyState = "error";
+        }
         resetTimer = setTimeout(() => {
-          btn.textContent = "Sao chép";
+          btn.innerHTML = COPY_ICON_SVG;
+          btn.title = "Sao chép mã nguồn";
+          btn.setAttribute("aria-label", "Sao chép mã nguồn");
           delete btn.dataset.copyState;
           if (resetTimer) timers.delete(resetTimer);
           resetTimer = null;
@@ -84,7 +117,7 @@ export function enhanceCodeBlocksInContainer(
       });
     });
 
-    toolbar.appendChild(langSpan);
+    toolbar.appendChild(headerLeft);
     toolbar.appendChild(btn);
 
     const parent = pre.parentNode;

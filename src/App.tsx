@@ -106,13 +106,9 @@ export default function App() {
         e.preventDefault();
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "b") {
-        const target = e.target as HTMLElement | null;
-        const tag = target?.tagName?.toLowerCase();
-        if (tag !== "input" && tag !== "textarea" && !target?.isContentEditable) {
-          e.preventDefault();
-          toggleSidebar();
-        }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        toggleSidebar();
       }
     };
     const onWheel = (e: WheelEvent) => {
@@ -220,7 +216,7 @@ export default function App() {
                 variant="ghost"
                 size="icon"
                 className="h-8 w-8"
-                title="Thu gọn thanh điều hướng (Ctrl+B)"
+                title="Thu gọn thanh điều hướng (Alt+B)"
                 aria-label="Thu gọn thanh điều hướng"
                 onClick={toggleSidebar}
               >
@@ -275,7 +271,7 @@ export default function App() {
                 variant="ghost"
                 size="icon"
                 className="h-8 w-8"
-                title="Mở rộng thanh điều hướng (Ctrl+B)"
+                title="Mở rộng thanh điều hướng (Alt+B)"
                 aria-label="Mở rộng thanh điều hướng"
                 onClick={toggleSidebar}
               >

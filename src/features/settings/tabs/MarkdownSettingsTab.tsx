@@ -1,5 +1,6 @@
 import { HardDrive, Link2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { PreviewAppearanceSettings } from "@/features/markdown/settings/PreviewAppearanceSettings";
 import { SnippetSettings as MarkdownSnippetSettingsSection } from "@/features/markdown/settings/SnippetSettings";
 import type { MdStorageMode } from "@/lib/markdownApi";
 import { useMarkdownStore } from "@/store/useMarkdownStore";
@@ -46,6 +47,8 @@ export function MarkdownSettingsTab() {
           </div>
         </div>
       </section>
+
+      <PreviewAppearanceSettings />
 
       <div className="rounded-xl border bg-card p-5">
         <MarkdownSnippetSettingsSection embedded />

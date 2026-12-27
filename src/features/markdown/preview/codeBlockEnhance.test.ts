@@ -10,7 +10,9 @@ class FakeDomNode {
   tagName: string;
   className = "";
   type = "";
+  title = "";
   textContent = "";
+  innerHTML = "";
   dataset: Record<string, string> = {};
   attributes: Record<string, string> = {};
   children: FakeDomNode[] = [];
@@ -116,14 +118,17 @@ describe("codeBlockEnhance", () => {
     // Calling again (e.g. idempotent check) must not duplicate toolbar
     enhanceCodeBlocksInContainer(container as unknown as HTMLElement, copyOk);
     expect(container.querySelectorAll(".md-code-toolbar")).toHaveLength(1);
+    expect(container.querySelectorAll(".md-code-dot")).toHaveLength(3);
     expect(container.querySelector(".md-code-lang")?.textContent).toBe("bash");
 
     // Clicking copy copies ONLY code.textContent
     const btn = container.querySelector(".md-code-copy-btn")!;
+    expect(btn.innerHTML).toContain("<svg");
     btn.click();
     await Promise.resolve();
     expect(copyOk).toHaveBeenCalledWith("echo hello");
-    expect(btn.textContent).toBe("Đã sao chép");
+    expect(btn.dataset.copyState).toBe("ok");
+    expect(btn.attributes["aria-label"]).toBe("Đã sao chép");
 
     // Cleanup only cancels timers, does NOT remove header
     cleanup1();
