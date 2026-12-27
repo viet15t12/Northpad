@@ -268,6 +268,8 @@ pub fn run() {
             commands::markdown::md_git_stash_list,
             commands::markdown::md_git_stash_pop,
             commands::markdown::md_git_stash_drop,
+            commands::markdown_git_remote::md_git_remote_list,
+            commands::markdown_git_remote::md_git_remote_add,
             commands::markdown_git_remote::md_git_remote_get,
             commands::markdown_git_remote::md_git_remote_set,
             commands::markdown::md_git_config_user_get,

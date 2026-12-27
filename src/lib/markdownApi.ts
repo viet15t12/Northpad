@@ -164,6 +164,12 @@ export interface MdGitUserConfig {
   email: string;
 }
 
+export interface MdGitRemoteItem {
+  name: string;
+  fetchUrl: string;
+  pushUrl: string;
+}
+
 export interface MdRepoEntry {
   name: string;
   relPath: string;
@@ -387,6 +393,10 @@ export const markdownApi = {
     invoke<string>("md_git_stash_pop", { repoId, index: index ?? null }),
   gitStashDrop: (repoId: string, index: number) =>
     invoke<string>("md_git_stash_drop", { repoId, index }),
+  gitRemoteList: (repoId: string) =>
+    invoke<MdGitRemoteItem[]>("md_git_remote_list", { repoId }),
+  gitRemoteAdd: (repoId: string, name: string, url: string) =>
+    invoke<MdGitRemoteItem>("md_git_remote_add", { repoId, name, url }),
   gitRemoteGet: (repoId: string) => invoke<string | null>("md_git_remote_get", { repoId }),
   gitRemoteSet: (repoId: string, url: string) =>
     invoke<void>("md_git_remote_set", { repoId, url }),

@@ -34,7 +34,6 @@ import {
 } from "@/lib/markdownApi";
 import { useMarkdownStore } from "@/store/useMarkdownStore";
 import { GitRemotePanel } from "./GitRemotePanel";
-import { useGitRemoteStore } from "./useGitRemoteStore";
 import { CreateRepoModal } from "../components/CreateRepoModal";
 
 export function GitPanel() {
@@ -422,15 +421,12 @@ export function GitPanel() {
                 <button
                   type="button"
                   className="flex w-full items-center rounded px-2 py-1.5 text-left hover:bg-muted"
-                  onClick={async () => {
+                  onClick={() => {
                     setMoreMenuOpen(false);
-                    const url = await useGitRemoteStore
-                      .getState()
-                      .loadOriginUrl(activeRepo!.id);
-                    setConfigModal({ kind: "remote", url });
+                    setConfigModal({ kind: "remote", url: "" });
                   }}
                 >
-                  Thêm / sửa Remote origin
+                  Add remote (Quản lý Remote)
                 </button>
                 <button
                   type="button"
@@ -582,16 +578,10 @@ export function GitPanel() {
             <div className="space-y-2 rounded border bg-background p-2">
               {configModal.kind === "remote" ? (
                 <GitRemotePanel
-                  initialUrl={configModal.url}
+                  repoId={activeRepo.id}
                   onClose={() => setConfigModal(null)}
-                  onSaveOrigin={(url) => {
-                    setConfigModal(null);
-                    void runGitOp(
-                      async () => {
-                        await useGitRemoteStore.getState().saveOriginUrl(activeRepo.id, url);
-                      },
-                      "Đã cập nhật remote origin",
-                    );
+                  onAdded={(remoteName) => {
+                    showToast(`Đã thêm remote "${remoteName}"`);
                   }}
                 />
               ) : (

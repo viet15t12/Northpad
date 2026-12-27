@@ -77,6 +77,14 @@ pub struct GitUserConfig {
     pub email: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitRemoteItem {
+    pub name: String,
+    pub fetch_url: String,
+    pub push_url: String,
+}
+
 fn run_git(root: &Path, args: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
         .current_dir(root)
@@ -519,22 +527,251 @@ pub fn git_stash_drop(root: &Path, index: usize) -> Result<String, String> {
     run_git(root, &["stash", "drop", &target])
 }
 
+pub fn validate_remote_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err("Tên remote không được để trống".to_string());
+    }
+    if name.starts_with('-') || name.starts_with('.') || name.ends_with('.') || name.ends_with('/') {
+        return Err("Tên remote không được bắt đầu bằng '-' hoặc '.', hay kết thúc bằng '.'/'/'".to_string());
+    }
+    if name.contains("..") || name.contains("@{") {
+        return Err("Tên remote không hợp lệ (chứa '..' hoặc '@{')".to_string());
+    }
+    if name.chars().any(|c| {
+        c.is_whitespace()
+            || c.is_control()
+            || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\' | '/')
+    }) {
+        return Err("Tên remote chứa ký tự không hợp lệ (không được chứa khoảng trắng, '/', ':', '~', '^', '?', '*', '[', '\\')".to_string());
+    }
+    Ok(name.to_string())
+}
+
+/// Che mật khẩu / token trong URL khi hiển thị ra UI (giữ nguyên SCP SSH `git@host:path` và `ssh://git@host/...`).
+pub fn sanitize_remote_url_for_display(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Ok(mut parsed) = url::Url::parse(trimmed) {
+        let scheme = parsed.scheme().to_ascii_lowercase();
+        if scheme == "https" || scheme == "http" {
+            let has_user = !parsed.username().is_empty();
+            let has_pass = parsed.password().is_some();
+            if has_user || has_pass {
+                let _ = parsed.set_username("***");
+                let _ = parsed.set_password(None);
+            }
+            if parsed.query().is_some() {
+                parsed.set_query(None);
+            }
+            return parsed.to_string();
+        }
+        if scheme == "ssh" {
+            if parsed.password().is_some() {
+                let _ = parsed.set_password(Some("***"));
+            }
+            if parsed.query().is_some() {
+                parsed.set_query(None);
+            }
+            return parsed.to_string();
+        }
+    }
+    // SCP-like SSH với mật khẩu dạng `user:pass@host:path`
+    if let Some((left, right)) = trimmed.split_once('@') {
+        if left.contains(':') && !trimmed.contains("://") {
+            let user = left.split(':').next().unwrap_or("git");
+            return format!("{user}:***@{right}");
+        }
+    }
+    trimmed.to_string()
+}
+
+/// Che token / mật khẩu có thể xuất hiện trong thông báo lỗi từ git CLI.
+pub fn sanitize_error_message(msg: &str) -> String {
+    let mut out = Vec::new();
+    for token in msg.split_whitespace() {
+        let trimmed = token.trim_matches(|c| matches!(c, '\'' | '"' | '`' | ',' | ';'));
+        if trimmed.contains("://") && trimmed.contains('@') {
+            out.push(sanitize_remote_url_for_display(trimmed));
+        } else if trimmed.starts_with("ghp_")
+            || trimmed.starts_with("github_pat_")
+            || trimmed.starts_with("glpat-")
+        {
+            out.push("***".to_string());
+        } else {
+            out.push(token.to_string());
+        }
+    }
+    out.join(" ")
+}
+
+/// Validate URL remote (chỉ cho phép HTTPS hoặc SSH `git@host:path` / `ssh://git@host/...`).
+/// Từ chối mọi mật khẩu/token trong URL và từ chối URL đã bị che (`***@`).
+pub fn validate_remote_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("URL remote không được để trống".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("URL remote không được chứa khoảng trắng hoặc ký tự điều khiển".to_string());
+    }
+    if trimmed.contains("***@") || trimmed.contains(":***@") {
+        return Err("Không được lưu URL đã bị che thông tin đăng nhập (***@). Hãy nhập URL sạch không chứa mật khẩu/token.".to_string());
+    }
+
+    // 1. HTTPS hoặc ssh://
+    if trimmed.contains("://") {
+        let parsed = url::Url::parse(trimmed)
+            .map_err(|_| "URL remote không đúng định dạng HTTPS hoặc SSH".to_string())?;
+        let scheme = parsed.scheme().to_ascii_lowercase();
+        let host = parsed
+            .host_str()
+            .filter(|h| !h.is_empty())
+            .ok_or_else(|| "URL remote thiếu tên máy chủ (host)".to_string())?;
+        let path = parsed.path().trim_matches('/');
+        if path.is_empty() {
+            return Err("URL remote thiếu đường dẫn kho lưu trữ (ví dụ /user/repo.git)".to_string());
+        }
+
+        match scheme.as_str() {
+            "https" => {
+                if !parsed.username().is_empty() || parsed.password().is_some() {
+                    return Err("Không cho phép nhúng tên đăng nhập, mật khẩu hoặc token vào URL HTTPS. Hãy dùng Credential Manager hoặc SSH key.".to_string());
+                }
+                if let Some(q) = parsed.query() {
+                    let ql = q.to_ascii_lowercase();
+                    if ql.contains("token") || ql.contains("password") || ql.contains("secret") || ql.contains("key=") {
+                        return Err("Không cho phép truyền token hoặc mật khẩu trong query string của URL.".to_string());
+                    }
+                }
+                let _ = host;
+                return Ok(trimmed.to_string());
+            }
+            "ssh" => {
+                if parsed.password().is_some() {
+                    return Err("Không cho phép nhúng mật khẩu vào URL SSH. Hãy dùng SSH key.".to_string());
+                }
+                if parsed.query().is_some() {
+                    return Err("URL SSH không được chứa query string.".to_string());
+                }
+                return Ok(trimmed.to_string());
+            }
+            _ => {
+                return Err("Chỉ hỗ trợ URL giao thức HTTPS (https://...) hoặc SSH (git@host:path, ssh://...)".to_string());
+            }
+        }
+    }
+
+    // 2. SCP-like SSH: `git@github.com:owner/repo.git`
+    if let Some((user_part, rest)) = trimmed.split_once('@') {
+        if user_part.is_empty() {
+            return Err("URL SSH thiếu tên người dùng trước ký tự '@' (ví dụ git@github.com:user/repo.git)".to_string());
+        }
+        if user_part.contains(':') {
+            return Err("Không cho phép nhúng mật khẩu trong URL SSH (dạng user:pass@host:path).".to_string());
+        }
+        if !user_part
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        {
+            return Err("Tên người dùng trong URL SSH không hợp lệ".to_string());
+        }
+        let Some((host, repo_path)) = rest.split_once(':') else {
+            return Err("URL SSH phải có dạng git@host:owner/repo.git".to_string());
+        };
+        if host.is_empty()
+            || !host
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+        {
+            return Err("Tên máy chủ (host) trong URL SSH không hợp lệ".to_string());
+        }
+        let clean_path = repo_path.trim_matches('/');
+        if clean_path.is_empty() || clean_path.contains("..") {
+            return Err("Đường dẫn kho lưu trữ trong URL SSH không hợp lệ".to_string());
+        }
+        return Ok(trimmed.to_string());
+    }
+
+    Err("URL remote không hợp lệ. Chỉ hỗ trợ HTTPS (https://...) hoặc SSH (git@host:owner/repo.git, ssh://...)".to_string())
+}
+
+pub fn git_remote_list(root: &Path) -> Result<Vec<GitRemoteItem>, String> {
+    let raw = run_git(root, &["remote", "-v"]).map_err(|e| sanitize_error_message(&e))?;
+    let mut order: Vec<String> = Vec::new();
+    let mut map: std::collections::HashMap<String, (String, String)> =
+        std::collections::HashMap::new();
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = trimmed.split_whitespace().collect();
+        if parts.len() < 2 {
+            continue;
+        }
+        let name = parts[0].to_string();
+        let url = sanitize_remote_url_for_display(parts[1]);
+        let kind = parts.get(2).copied().unwrap_or("");
+
+        if !map.contains_key(&name) {
+            order.push(name.clone());
+        }
+        let entry = map.entry(name).or_insert_with(|| (url.clone(), url.clone()));
+        if kind == "(fetch)" {
+            entry.0 = url;
+        } else if kind == "(push)" {
+            entry.1 = url;
+        }
+    }
+
+    Ok(order
+        .into_iter()
+        .filter_map(|name| {
+            map.remove(&name).map(|(fetch_url, push_url)| GitRemoteItem {
+                name,
+                fetch_url,
+                push_url,
+            })
+        })
+        .collect())
+}
+
+pub fn git_remote_add(root: &Path, name: &str, url: &str) -> Result<GitRemoteItem, String> {
+    let clean_name = validate_remote_name(name)?;
+    let clean_url = validate_remote_url(url)?;
+
+    let existing = git_remote_list(root)?;
+    if existing.iter().any(|r| r.name == clean_name) {
+        return Err(format!("Remote '{clean_name}' đã tồn tại"));
+    }
+
+    run_git(root, &["remote", "add", "--", &clean_name, &clean_url])
+        .map_err(|e| sanitize_error_message(&e))?;
+
+    let display_url = sanitize_remote_url_for_display(&clean_url);
+    Ok(GitRemoteItem {
+        name: clean_name,
+        fetch_url: display_url.clone(),
+        push_url: display_url,
+    })
+}
+
 pub fn git_remote_get(root: &Path) -> Result<Option<String>, String> {
     match run_git(root, &["remote", "get-url", "origin"]) {
-        Ok(url) => Ok(Some(url.trim().to_string())),
+        Ok(url) => Ok(Some(sanitize_remote_url_for_display(&url))),
         Err(_) => Ok(None),
     }
 }
 
 pub fn git_remote_set(root: &Path, url: &str) -> Result<(), String> {
-    let trimmed = url.trim();
-    if trimmed.is_empty() {
-        return Err("URL remote không được để trống".to_string());
-    }
+    let clean_url = validate_remote_url(url)?;
     if git_remote_get(root)?.is_some() {
-        run_git(root, &["remote", "set-url", "origin", trimmed])?;
+        run_git(root, &["remote", "set-url", "origin", &clean_url])
+            .map_err(|e| sanitize_error_message(&e))?;
     } else {
-        run_git(root, &["remote", "add", "origin", trimmed])?;
+        run_git(root, &["remote", "add", "--", "origin", &clean_url])
+            .map_err(|e| sanitize_error_message(&e))?;
     }
     Ok(())
 }
@@ -603,7 +840,7 @@ pub fn git_abort_operation(root: &Path) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_porcelain_v2;
+    use super::*;
 
     #[test]
     fn parses_porcelain_v2_branch_and_statuses() {
@@ -627,5 +864,98 @@ u UU N... 100644 100644 100644 100644 a b c notes/conflict.md
         assert!(!files[1].staged && files[1].unstaged);
         assert!(files[2].untracked);
         assert!(files[3].is_conflict);
+    }
+
+    #[test]
+    fn validates_remote_names_and_urls_and_blocks_credentials() {
+        assert_eq!(validate_remote_name("origin").unwrap(), "origin");
+        assert_eq!(validate_remote_name("upstream-1").unwrap(), "upstream-1");
+        assert!(validate_remote_name("").is_err());
+        assert!(validate_remote_name("-origin").is_err());
+        assert!(validate_remote_name("bad name").is_err());
+        assert!(validate_remote_name("a/b").is_err());
+        assert!(validate_remote_name("a..b").is_err());
+
+        // Valid HTTPS & SSH
+        assert!(validate_remote_url("https://github.com/user/repo.git").is_ok());
+        assert!(validate_remote_url("git@github.com:user/repo.git").is_ok());
+        assert!(validate_remote_url("ssh://git@github.com/user/repo.git").is_ok());
+        assert!(validate_remote_url("ssh://git@gitlab.example.com:2222/team/repo.git").is_ok());
+
+        // Reject credentials, tokens, masked URLs, and unsupported schemes
+        assert!(validate_remote_url("https://user:secret@github.com/user/repo.git").is_err());
+        assert!(validate_remote_url("https://ghp_1234567890@github.com/user/repo.git").is_err());
+        assert!(validate_remote_url("https://github.com/user/repo.git?token=abc").is_err());
+        assert!(validate_remote_url("ssh://git:secret@github.com/user/repo.git").is_err());
+        assert!(validate_remote_url("git:secret@github.com:user/repo.git").is_err());
+        assert!(validate_remote_url("https://***@github.com/user/repo.git").is_err());
+        assert!(validate_remote_url("http://github.com/user/repo.git").is_err());
+        assert!(validate_remote_url("not-a-url").is_err());
+
+        // Sanitize display & error messages
+        assert_eq!(
+            sanitize_remote_url_for_display("https://ghp_secret@github.com/u/r.git"),
+            "https://***@github.com/u/r.git"
+        );
+        assert_eq!(
+            sanitize_remote_url_for_display("git@github.com:u/r.git"),
+            "git@github.com:u/r.git"
+        );
+        let err = sanitize_error_message(
+            "fatal: could not read https://user:secret@github.com/u/r.git token ghp_abc123",
+        );
+        assert!(!err.contains("secret"));
+        assert!(!err.contains("ghp_abc123"));
+        assert!(err.contains("https://***@github.com/u/r.git"));
+    }
+
+    #[test]
+    fn adds_and_lists_remotes_and_masks_preexisting_credentials_on_disk() {
+        if !is_git_available() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "northpad-git-remote-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        run_git(&dir, &["init"]).unwrap();
+
+        let added = git_remote_add(&dir, "origin", "https://github.com/user/repo.git").unwrap();
+        assert_eq!(added.name, "origin");
+        assert_eq!(added.fetch_url, "https://github.com/user/repo.git");
+
+        // Duplicate name must fail
+        assert!(git_remote_add(&dir, "origin", "git@github.com:user/other.git").is_err());
+
+        // Second SSH remote succeeds
+        let upstream = git_remote_add(&dir, "upstream", "git@github.com:org/repo.git").unwrap();
+        assert_eq!(upstream.name, "upstream");
+
+        let list = git_remote_list(&dir).unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "origin");
+        assert_eq!(list[1].name, "upstream");
+
+        // Simulate legacy credential URL already in .git/config -> get & list mask it, set rejects masked URL
+        run_git(
+            &dir,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://ghp_supersecret@github.com/user/repo.git",
+            ],
+        )
+        .unwrap();
+        let masked = git_remote_get(&dir).unwrap().unwrap();
+        assert_eq!(masked, "https://***@github.com/user/repo.git");
+        assert!(!masked.contains("ghp_supersecret"));
+        assert!(git_remote_set(&dir, &masked).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

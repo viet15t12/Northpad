@@ -2,40 +2,73 @@
 
 import { create } from "zustand";
 import { isTauriRuntime } from "@/lib/api";
-import { markdownApi } from "@/lib/markdownApi";
+import { markdownApi, type MdGitRemoteItem } from "@/lib/markdownApi";
+import { sanitizeRemoteError, sanitizeRemoteUrl } from "./gitRemoteValidation";
 
 interface GitRemoteStoreState {
-  originUrlByRepo: Record<string, string>;
+  remotesByRepo: Record<string, MdGitRemoteItem[]>;
   loadingByRepo: Record<string, boolean>;
-  loadOriginUrl: (repoId: string) => Promise<string>;
-  saveOriginUrl: (repoId: string, url: string) => Promise<void>;
+  loadRemotes: (repoId: string) => Promise<MdGitRemoteItem[]>;
+  addRemote: (repoId: string, name: string, url: string) => Promise<MdGitRemoteItem>;
 }
 
 export const useGitRemoteStore = create<GitRemoteStoreState>((set) => ({
-  originUrlByRepo: {},
+  remotesByRepo: {},
   loadingByRepo: {},
 
-  loadOriginUrl: async (repoId) => {
-    if (!isTauriRuntime()) return "";
+  loadRemotes: async (repoId) => {
+    if (!isTauriRuntime()) return [];
     set((s) => ({ loadingByRepo: { ...s.loadingByRepo, [repoId]: true } }));
     try {
-      const url = (await markdownApi.gitRemoteGet(repoId)) ?? "";
+      const list = await markdownApi.gitRemoteList(repoId);
+      const sanitized = list.map((item) => ({
+        ...item,
+        fetchUrl: sanitizeRemoteUrl(item.fetchUrl),
+        pushUrl: sanitizeRemoteUrl(item.pushUrl),
+      }));
       set((s) => ({
-        originUrlByRepo: { ...s.originUrlByRepo, [repoId]: url },
+        remotesByRepo: { ...s.remotesByRepo, [repoId]: sanitized },
         loadingByRepo: { ...s.loadingByRepo, [repoId]: false },
       }));
-      return url;
+      return sanitized;
     } catch {
       set((s) => ({ loadingByRepo: { ...s.loadingByRepo, [repoId]: false } }));
-      return "";
+      return [];
     }
   },
 
-  saveOriginUrl: async (repoId, url) => {
-    if (!isTauriRuntime()) return;
-    await markdownApi.gitRemoteSet(repoId, url);
-    set((s) => ({
-      originUrlByRepo: { ...s.originUrlByRepo, [repoId]: url },
-    }));
+  addRemote: async (repoId, name, url) => {
+    if (!isTauriRuntime()) {
+      const cleanUrl = sanitizeRemoteUrl(url.trim());
+      const fake: MdGitRemoteItem = {
+        name: name.trim(),
+        fetchUrl: cleanUrl,
+        pushUrl: cleanUrl,
+      };
+      set((s) => ({
+        remotesByRepo: {
+          ...s.remotesByRepo,
+          [repoId]: [...(s.remotesByRepo[repoId] ?? []), fake],
+        },
+      }));
+      return fake;
+    }
+    try {
+      const created = await markdownApi.gitRemoteAdd(repoId, name, url);
+      const sanitized: MdGitRemoteItem = {
+        ...created,
+        fetchUrl: sanitizeRemoteUrl(created.fetchUrl),
+        pushUrl: sanitizeRemoteUrl(created.pushUrl),
+      };
+      set((s) => ({
+        remotesByRepo: {
+          ...s.remotesByRepo,
+          [repoId]: [...(s.remotesByRepo[repoId] ?? []), sanitized],
+        },
+      }));
+      return sanitized;
+    } catch (err) {
+      throw new Error(sanitizeRemoteError(String(err)));
+    }
   },
 }));
