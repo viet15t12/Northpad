@@ -1438,7 +1438,7 @@ pub fn md_image_info(
 // P4: Tích hợp Git (chạy async trên worker thread qua spawn_blocking)
 // ============================================================================
 
-async fn run_blocking<T, F>(f: F) -> Result<T, String>
+pub(crate) async fn run_blocking<T, F>(f: F) -> Result<T, String>
 where
     T: Send + 'static,
     F: FnOnce() -> Result<T, String> + Send + 'static,
@@ -1654,25 +1654,6 @@ pub async fn md_git_stash_drop(
 ) -> Result<String, String> {
     let root = get_repo_root(&state, &repo_id)?;
     run_blocking(move || git::git_stash_drop(&root, index)).await
-}
-
-#[tauri::command]
-pub async fn md_git_remote_get(
-    state: State<'_, MarkdownState>,
-    repo_id: String,
-) -> Result<Option<String>, String> {
-    let root = get_repo_root(&state, &repo_id)?;
-    run_blocking(move || git::git_remote_get(&root)).await
-}
-
-#[tauri::command]
-pub async fn md_git_remote_set(
-    state: State<'_, MarkdownState>,
-    repo_id: String,
-    url: String,
-) -> Result<(), String> {
-    let root = get_repo_root(&state, &repo_id)?;
-    run_blocking(move || git::git_remote_set(&root, &url)).await
 }
 
 #[tauri::command]

@@ -33,6 +33,8 @@ import {
   type MdGitStashEntry,
 } from "@/lib/markdownApi";
 import { useMarkdownStore } from "@/store/useMarkdownStore";
+import { GitRemotePanel } from "./GitRemotePanel";
+import { useGitRemoteStore } from "./useGitRemoteStore";
 import { CreateRepoModal } from "../components/CreateRepoModal";
 
 export function GitPanel() {
@@ -422,7 +424,9 @@ export function GitPanel() {
                   className="flex w-full items-center rounded px-2 py-1.5 text-left hover:bg-muted"
                   onClick={async () => {
                     setMoreMenuOpen(false);
-                    const url = (await markdownApi.gitRemoteGet(activeRepo!.id)) ?? "";
+                    const url = await useGitRemoteStore
+                      .getState()
+                      .loadOriginUrl(activeRepo!.id);
                     setConfigModal({ kind: "remote", url });
                   }}
                 >
@@ -577,42 +581,19 @@ export function GitPanel() {
           {configModal && activeRepo && (
             <div className="space-y-2 rounded border bg-background p-2">
               {configModal.kind === "remote" ? (
-                <form
-                  className="space-y-1.5"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const url = configModal.url;
+                <GitRemotePanel
+                  initialUrl={configModal.url}
+                  onClose={() => setConfigModal(null)}
+                  onSaveOrigin={(url) => {
                     setConfigModal(null);
                     void runGitOp(
                       async () => {
-                        await markdownApi.gitRemoteSet(activeRepo.id, url);
+                        await useGitRemoteStore.getState().saveOriginUrl(activeRepo.id, url);
                       },
                       "Đã cập nhật remote origin",
                     );
                   }}
-                >
-                  <div className="font-medium">Remote origin URL</div>
-                  <input
-                    value={configModal.url}
-                    onChange={(e) => setConfigModal({ ...configModal, url: e.target.value })}
-                    placeholder="https://github.com/user/repo.git"
-                    className="h-7 w-full rounded border bg-background px-2 font-mono text-[11px]"
-                  />
-                  <div className="flex justify-end gap-1">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-6 text-[11px]"
-                      onClick={() => setConfigModal(null)}
-                    >
-                      Huỷ
-                    </Button>
-                    <Button type="submit" size="sm" className="h-6 text-[11px]">
-                      Lưu
-                    </Button>
-                  </div>
-                </form>
+                />
               ) : (
                 <form
                   className="space-y-1.5"

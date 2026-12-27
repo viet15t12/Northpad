@@ -2,6 +2,7 @@ pub mod calendar;
 pub mod checklist;
 pub mod gdrive;
 pub mod markdown;
+pub mod markdown_git_remote;
 pub mod markdown_repo_fs;
 pub mod pdf;
 pub mod translate;
