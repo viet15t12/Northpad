@@ -43,7 +43,6 @@ import {
   type MdDocument,
   type MdFolder,
   type MdGitFileStatus,
-  type MdRepo,
   type MdRepoEntry,
 } from "@/lib/markdownApi";
 import { useMarkdownStore, type MdStandaloneFilter } from "@/store/useMarkdownStore";
@@ -54,13 +53,10 @@ import {
   readCachedLibraryLayout,
   resolveLibraryLayout,
   writeCachedLibraryLayout,
+  type LibraryScope,
   type MarkdownLibraryLayout,
 } from "./libraryLayout";
-
-export type LibraryScope =
-  | { kind: "standalone"; filter: MdStandaloneFilter; folderId: string | null }
-  | { kind: "projects-root" }
-  | { kind: "repo"; repoId: string; relDir: string };
+import { ProjectFolderTree } from "./ProjectFolderTree";
 
 type MdRenameTargetPayload =
   | { kind: "folder"; id: string; originalName: string }
@@ -694,160 +690,6 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
     });
   };
 
-  const renderRepoSubtree = (repo: MdRepo, relDir: string, depth: number) => {
-    const entries = repoTreeCache[`${repo.id}:${relDir}`];
-    if (!entries) {
-      return (
-        <div
-          style={{ paddingLeft: `${depth * 12 + 20}px` }}
-          className="py-0.5 text-[11px] italic text-muted-foreground"
-        >
-          Đang tải…
-        </div>
-      );
-    }
-    const dirEntries = entries.filter((e) => e.isDir);
-    return dirEntries.map((entry) => {
-      const dirKey = `${repo.id}:${entry.relPath}`;
-      const isOpen = Boolean(expandedDirs[dirKey]);
-      const isSelected =
-        scope.kind === "repo" && scope.repoId === repo.id && scope.relDir === entry.relPath;
-      const dirty = Boolean(gitLookupByRepo[repo.id]?.dirtyDirs.has(entry.relPath));
-
-      return (
-        <div key={entry.relPath}>
-          <div
-            draggable
-            onDragStart={(e) => {
-              e.stopPropagation();
-              e.dataTransfer.setData(
-                "application/x-northpad-md-repo",
-                JSON.stringify({ repoId: repo.id, relPath: entry.relPath, isDir: true }),
-              );
-            }}
-            onDragOver={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setDragOverRepoKey(dirKey);
-            }}
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                setDragOverRepoKey(null);
-              }
-            }}
-            onDrop={(e) => void handleDropOnRepoDir(e, repo.id, entry.relPath)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              const rect = e.currentTarget.getBoundingClientRect();
-              setCtxMenu({
-                x: e.clientX,
-                y: e.clientY,
-                items: [
-                  {
-                    label: "Tạo file mới trong thư mục",
-                    onClick: () => {
-                      setScope({ kind: "repo", repoId: repo.id, relDir: entry.relPath });
-                      setCreatingRepoEntry({
-                        repoId: repo.id,
-                        parentRel: entry.relPath,
-                        kind: "file",
-                        value: "",
-                      });
-                    },
-                  },
-                  {
-                    label: "Tạo thư mục con",
-                    onClick: () => {
-                      setScope({ kind: "repo", repoId: repo.id, relDir: entry.relPath });
-                      setCreatingRepoEntry({
-                        repoId: repo.id,
-                        parentRel: entry.relPath,
-                        kind: "dir",
-                        value: "",
-                      });
-                    },
-                  },
-                  { type: "separator" },
-                  {
-                    label: "Sao chép đường dẫn tương đối",
-                    onClick: () => void navigator.clipboard.writeText(entry.relPath),
-                  },
-                  {
-                    label: "Đổi tên",
-                    onClick: () =>
-                      openRenamePopover(
-                        {
-                          kind: "repoEntry",
-                          repoId: repo.id,
-                          relPath: entry.relPath,
-                          isDir: true,
-                          originalName: entry.name,
-                        },
-                        rect.left + rect.width / 2,
-                        rect.bottom,
-                      ),
-                  },
-                  { type: "separator" },
-                  {
-                    label: "Xoá khỏi đĩa",
-                    danger: true,
-                    onClick: () =>
-                      setDeletingEntry({
-                        repoId: repo.id,
-                        relPath: entry.relPath,
-                        fullPath: `${repo.rootPath}/${entry.relPath}`,
-                        name: entry.name,
-                      }),
-                  },
-                ],
-              });
-            }}
-            style={{ paddingLeft: `${depth * 12 + 12}px` }}
-            className={`flex items-center gap-1 rounded py-1 pr-1.5 text-xs transition-colors ${
-              dragOverRepoKey === dirKey
-                ? "bg-primary/20 ring-1 ring-primary"
-                : isSelected
-                  ? "bg-secondary font-medium text-foreground"
-                  : "text-foreground/85 hover:bg-muted"
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => void toggleRepoDir(repo.id, entry.relPath)}
-              className="flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground"
-            >
-              {isOpen ? (
-                <ChevronDown className="h-3 w-3" />
-              ) : (
-                <ChevronRight className="h-3 w-3" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setScope({ kind: "repo", repoId: repo.id, relDir: entry.relPath });
-                if (!isOpen) void toggleRepoDir(repo.id, entry.relPath);
-              }}
-              className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-            >
-              {isOpen ? (
-                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-sky-500/80" />
-              ) : (
-                <Folder className="h-3.5 w-3.5 shrink-0 text-sky-500/80" />
-              )}
-              <span className="truncate">{entry.name}</span>
-              {dirty && (
-                <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500/80" />
-              )}
-            </button>
-          </div>
-          {isOpen && renderRepoSubtree(repo, entry.relPath, depth + 1)}
-        </div>
-      );
-    });
-  };
-
   const quickStandaloneFilters: { id: MdStandaloneFilter; label: string; icon: typeof Inbox }[] = [
     { id: "all", label: "Tất cả", icon: Inbox },
     { id: "recent", label: "Mở gần đây", icon: Clock },
@@ -875,191 +717,42 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
       >
         <div className="flex-1 space-y-4 overflow-y-auto p-2.5">
           {/* Nhóm 1: Dự án (Root) */}
-          <div>
-            <div className="mb-1 flex items-center justify-between px-1">
-              <button
-                type="button"
-                onClick={() => setScope({ kind: "projects-root" })}
-                className={`text-[11px] font-semibold uppercase tracking-wide transition-colors ${
-                  scope.kind === "projects-root"
-                    ? "text-primary"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                Dự án ({repos.length})
-              </button>
-              <div className="flex items-center gap-0.5">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-6 w-6"
-                  title="Thu gọn tất cả cây dự án"
-                  onClick={() => {
-                    setExpandedRepos({});
-                    setExpandedDirs({});
-                  }}
-                >
-                  <ChevronsDownUp className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-6 w-6"
-                  title="Tạo dự án mới (chọn chỗ lưu)"
-                  onClick={() => setCreateRepoOpen(true)}
-                >
-                  <FolderPlus className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-6 w-6"
-                  title="Gắn thư mục dự án có sẵn"
-                  onClick={() => void handleAddRepo()}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setScope({ kind: "projects-root" })}
-              className={`mb-1 flex w-full items-center gap-2 rounded px-2 py-1 text-xs transition-colors ${
-                scope.kind === "projects-root"
-                  ? "bg-secondary font-medium text-foreground"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
-              }`}
-            >
-              <FolderGit2 className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">Tất cả dự án</span>
-            </button>
-
-            <div className="space-y-0.5">
-              {repos.map((repo) => {
-                const isExp = Boolean(expandedRepos[repo.id]);
-                const isSelected =
-                  scope.kind === "repo" && scope.repoId === repo.id && scope.relDir === "";
-                const rootDropKey = `${repo.id}:`;
-                return (
-                  <div key={repo.id}>
-                    <div
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setDragOverRepoKey(rootDropKey);
-                      }}
-                      onDragLeave={(e) => {
-                        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                          setDragOverRepoKey(null);
-                        }
-                      }}
-                      onDrop={(e) => void handleDropOnRepoDir(e, repo.id, "")}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setCtxMenu({
-                          x: e.clientX,
-                          y: e.clientY,
-                          items: [
-                            {
-                              label: "Tạo file mới trong dự án",
-                              onClick: () => {
-                                setScope({ kind: "repo", repoId: repo.id, relDir: "" });
-                                setCreatingRepoEntry({
-                                  repoId: repo.id,
-                                  parentRel: "",
-                                  kind: "file",
-                                  value: "",
-                                });
-                              },
-                            },
-                            {
-                              label: "Tạo thư mục mới",
-                              onClick: () => {
-                                setScope({ kind: "repo", repoId: repo.id, relDir: "" });
-                                setCreatingRepoEntry({
-                                  repoId: repo.id,
-                                  parentRel: "",
-                                  kind: "dir",
-                                  value: "",
-                                });
-                              },
-                            },
-                            { type: "separator" },
-                            repo.isGit
-                              ? {
-                                  label: "Mở Source Control (Git)",
-                                  onClick: () => setSidebarTab("git"),
-                                }
-                              : {
-                                  label: "Khởi tạo Git (git init)",
-                                  onClick: () => void handleGitInitRepo(repo.id),
-                                },
-                            {
-                              label: "Làm mới cây thư mục",
-                              onClick: () => void loadRepoDir(repo.id, ""),
-                            },
-                            { type: "separator" },
-                            {
-                              label: "Gỡ dự án khỏi danh sách",
-                              danger: true,
-                              onClick: () => {
-                                if (window.confirm(`Gỡ "${repo.name}" khỏi danh sách Dự án?`)) {
-                                  void removeRepo(repo.id);
-                                }
-                              },
-                            },
-                          ],
-                        });
-                      }}
-                      className={`flex items-center gap-1 rounded py-1 pr-1.5 text-xs transition-colors ${
-                        dragOverRepoKey === rootDropKey
-                          ? "bg-primary/20 ring-1 ring-primary"
-                          : isSelected
-                            ? "bg-secondary font-medium text-foreground"
-                            : "text-foreground/90 hover:bg-muted"
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => void toggleRepoNode(repo.id)}
-                        className="flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground"
-                      >
-                        {isExp ? (
-                          <ChevronDown className="h-3 w-3" />
-                        ) : (
-                          <ChevronRight className="h-3 w-3" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setScope({ kind: "repo", repoId: repo.id, relDir: "" });
-                          if (!isExp) void toggleRepoNode(repo.id);
-                        }}
-                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-                        title={repo.rootPath}
-                      >
-                        <FolderGit2
-                          className={`h-3.5 w-3.5 shrink-0 ${
-                            repo.isGit ? "text-orange-500" : "text-sky-500"
-                          }`}
-                        />
-                        <span className="truncate">{repo.name}</span>
-                        {repo.isGit && (
-                          <span className="ml-auto rounded bg-orange-500/15 px-1 text-[9px] text-orange-600 dark:text-orange-400">
-                            Git
-                          </span>
-                        )}
-                      </button>
-                    </div>
-                    {isExp && renderRepoSubtree(repo, "", 1)}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          <ProjectFolderTree
+            repos={repos}
+            repoTreeCache={repoTreeCache}
+            gitLookupByRepo={gitLookupByRepo}
+            scope={scope}
+            expandedRepos={expandedRepos}
+            expandedDirs={expandedDirs}
+            dragOverRepoKey={dragOverRepoKey}
+            onSelectScope={setScope}
+            onCollapseAll={() => {
+              setExpandedRepos({});
+              setExpandedDirs({});
+            }}
+            onOpenCreateRepo={() => setCreateRepoOpen(true)}
+            onAddRepo={() => void handleAddRepo()}
+            onToggleRepoNode={(repoId) => void toggleRepoNode(repoId)}
+            onToggleRepoDir={(repoId, relDir) => void toggleRepoDir(repoId, relDir)}
+            onSetDragOverRepoKey={setDragOverRepoKey}
+            onDropOnRepoDir={(e, repoId, relDir) => void handleDropOnRepoDir(e, repoId, relDir)}
+            onStartCreateEntry={(repoId, parentRel, kind) =>
+              setCreatingRepoEntry({ repoId, parentRel, kind, value: "" })
+            }
+            onOpenRenameEntry={(repoId, relPath, isDir, originalName, anchorX, anchorY) =>
+              openRenamePopover(
+                { kind: "repoEntry", repoId, relPath, isDir, originalName },
+                anchorX,
+                anchorY,
+              )
+            }
+            onRequestDeleteEntry={(entry) => setDeletingEntry(entry)}
+            onOpenGitPanel={() => setSidebarTab("git")}
+            onGitInitRepo={(repoId) => void handleGitInitRepo(repoId)}
+            onReloadRepoDir={(repoId, relDir) => void loadRepoDir(repoId, relDir)}
+            onRemoveRepo={(repoId) => void removeRepo(repoId)}
+            onOpenContextMenu={setCtxMenu}
+          />
 
           {/* Nhóm 2: Kho tài liệu (Standalone) */}
           <div className="border-t pt-3">

@@ -1,7 +1,14 @@
 // Lưu & đọc kiểu hiển thị Thư viện Markdown ("list" | "grid") bền vững qua `md_settings`
 // kèm bản sao đồng bộ trong `localStorage` để tránh nháy "dòng -> lưới" trước khi `bootstrap()` hoàn tất.
 
+import type { MdStandaloneFilter } from "@/store/useMarkdownStore";
+
 export type MarkdownLibraryLayout = "grid" | "list";
+
+export type LibraryScope =
+  | { kind: "standalone"; filter: MdStandaloneFilter; folderId: string | null }
+  | { kind: "projects-root" }
+  | { kind: "repo"; repoId: string; relDir: string };
 
 export const MD_LIBRARY_LAYOUT_SETTING_KEY = "library.layout";
 export const MD_LIBRARY_LAYOUT_STORAGE_KEY = "northpad:md:library.layout";
