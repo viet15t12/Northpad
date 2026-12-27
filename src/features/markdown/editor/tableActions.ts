@@ -284,36 +284,63 @@ export function mutateTable(
   };
 }
 
+function containsGfmTable(text: string): boolean {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  for (let i = 0; i < lines.length - 1; i++) {
+    if (lines[i].includes("|") && isSeparatorRow(lines[i + 1])) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Chuyển TSV (Excel/Sheets) hoặc HTML `<table>` sang bảng Markdown GFM. */
 export function convertClipboardToGfmTable(
   plainText: string,
   htmlText?: string,
 ): string | null {
+  // Nếu text/plain đã là Markdown chứa bảng GFM (vd: copy toàn bộ tài liệu hoặc bảng Markdown gốc)
+  // thì giữ nguyên paste mặc định để không làm mất nội dung xung quanh và định dạng gốc.
+  if (plainText && containsGfmTable(plainText)) {
+    return null;
+  }
+
   if (htmlText && /<table[\s>]/i.test(htmlText)) {
     try {
       const doc = new DOMParser().parseFromString(htmlText, "text/html");
-      const trs = Array.from(doc.querySelectorAll("table tr"));
-      const grid = trs
-        .map((tr) =>
-          Array.from(tr.querySelectorAll("th, td")).map((cell) =>
-            (cell.textContent ?? "").trim().replace(/\s+/g, " "),
-          ),
-        )
-        .filter((r) => r.length > 0);
-      if (grid.length >= 2 && grid[0].length >= 2) {
-        const colCount = Math.max(...grid.map((r) => r.length));
-        const norm = grid.map((r) => {
-          const copy = [...r];
-          while (copy.length < colCount) copy.push("");
-          return copy;
-        });
-        return serializeGfmTable({
-          startLine: 0,
-          endLine: norm.length,
-          headers: norm[0],
-          alignments: Array.from({ length: colCount }, () => "left"),
-          rows: norm.slice(1),
-        });
+      const tables = Array.from(doc.body.querySelectorAll("table"));
+      if (tables.length === 1) {
+        // Chỉ chuyển đổi khi clipboard HTML chỉ chứa duy nhất 1 bảng, không có văn bản khác xung quanh
+        const bodyClone = doc.body.cloneNode(true) as HTMLElement;
+        bodyClone
+          .querySelectorAll("table, style, script, noscript, template, meta, link, title")
+          .forEach((el) => el.remove());
+        const hasOutsideContent = (bodyClone.textContent ?? "").trim().length > 0;
+        if (!hasOutsideContent) {
+          const trs = Array.from(tables[0].querySelectorAll("tr"));
+          const grid = trs
+            .map((tr) =>
+              Array.from(tr.querySelectorAll("th, td")).map((cell) =>
+                (cell.textContent ?? "").trim().replace(/\s+/g, " "),
+              ),
+            )
+            .filter((r) => r.length > 0);
+          if (grid.length >= 2 && grid[0].length >= 2) {
+            const colCount = Math.max(...grid.map((r) => r.length));
+            const norm = grid.map((r) => {
+              const copy = [...r];
+              while (copy.length < colCount) copy.push("");
+              return copy;
+            });
+            return serializeGfmTable({
+              startLine: 0,
+              endLine: norm.length,
+              headers: norm[0],
+              alignments: Array.from({ length: colCount }, () => "left"),
+              rows: norm.slice(1),
+            });
+          }
+        }
       }
     } catch {
       // Fallback sang TSV
@@ -326,7 +353,7 @@ export function convertClipboardToGfmTable(
       .trim()
       .split("\n")
       .map((line) => line.split("\t").map((c) => c.trim()));
-    if (lines.length >= 2 && lines[0].length >= 2) {
+    if (lines.length >= 2 && lines.every((r) => r.length >= 2)) {
       const colCount = Math.max(...lines.map((r) => r.length));
       const norm = lines.map((r) => {
         const copy = [...r];
