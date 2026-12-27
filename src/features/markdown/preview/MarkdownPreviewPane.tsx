@@ -1,13 +1,14 @@
 // Khung xem trước Markdown thời gian thực: GFM + highlight code + KaTeX + Frontmatter YAML gọn
 // + click trực tiếp checkbox task list + đồng bộ cuộn 2 chiều theo `data-source-line`.
 
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { isTauriRuntime } from "@/lib/api";
 import { buildMdAssetUrl } from "@/lib/markdownApi";
 import { useAppStore } from "@/store/useAppStore";
 import { useMarkdownStore, type MdTabState } from "@/store/useMarkdownStore";
 import type { WikilinkHoverInfo } from "../editor/CodeMirrorEditor";
 import { normalizeWikilinkNeedle } from "../knowledge/wikilink";
+import { enhanceCodeBlocksInContainer } from "./codeBlockEnhance";
 import { renderMarkdown } from "./markdownRenderer";
 import { interpolateScrollTop, type SourceLineAnchor } from "./scrollSync";
 import "./markdownPreview.css";
@@ -91,6 +92,15 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
     knowledgeKeysByNeedle,
     knowledgeNotesByKey,
   ]);
+
+  // Gắn thanh đầu khối mã (nhãn ngôn ngữ + nút Sao chép) theo [html] và memoize markup để không mất header khi re-render cùng HTML
+  const htmlMarkup = useMemo(() => ({ __html: html }), [html]);
+
+  useEffect(() => {
+    const el = contentRef.current;
+    if (!el || !html) return;
+    return enhanceCodeBlocksInContainer(el);
+  }, [html]);
 
   // Xây bảng ánh xạ `data-source-line` -> offsetTop chỉ khi HTML thay đổi
   useEffect(() => {
@@ -230,7 +240,7 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
           onMouseOver={handleContentMouseOver}
           onMouseOut={handleContentMouseOut}
           onChange={handleContentChange}
-          dangerouslySetInnerHTML={{ __html: html }}
+          dangerouslySetInnerHTML={htmlMarkup}
         />
       </div>
     </div>

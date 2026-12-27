@@ -231,6 +231,28 @@ export function applyColorToSelection(
   return true;
 }
 
+/** Chèn một khối Markdown (vd: sơ đồ Mermaid) mà KHÔNG ghi đè vùng đang chọn. */
+export function insertBlockAtCursor(view: EditorView, block: string): boolean {
+  const { state } = view;
+  const anchorPos = state.selection.main.to;
+  const line = state.doc.lineAt(anchorPos);
+  const trimmedBlock = block.trim();
+  if (!trimmedBlock) return false;
+
+  const isLineEmpty = line.text.trim().length === 0;
+  const insertPos = isLineEmpty ? line.from : line.to;
+  const prefix = isLineEmpty ? "" : "\n\n";
+  const suffix = insertPos < state.doc.length ? "\n\n" : "\n";
+  const insert = `${prefix}${trimmedBlock}${suffix}`;
+
+  view.dispatch({
+    changes: { from: insertPos, to: insertPos, insert },
+    selection: EditorSelection.cursor(insertPos + prefix.length + trimmedBlock.length),
+  });
+  view.focus();
+  return true;
+}
+
 /** Chèn bảng GFM mới tại con trỏ và đặt con trỏ vào ô đầu tiên. */
 export function insertGfmTable(view: EditorView, rows: number, cols: number): boolean {
   const tableText = buildEmptyGfmTable(rows, cols);

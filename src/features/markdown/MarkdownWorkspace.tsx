@@ -53,6 +53,12 @@ import {
   shouldExitFocusModeOnEscape,
 } from "./editor/editorLayoutConfig";
 import { EditorToolbar } from "./editor/EditorToolbar";
+import {
+  buildImageMarkdown,
+  canInsertImageIntoTab,
+  validateImageFile,
+} from "./editor/imageInsert";
+import { formatMermaidBlock, MERMAID_TEMPLATES } from "./editor/mermaidTemplates";
 import { GitDiffView } from "./editor/GitDiffView";
 import { ImageViewer } from "./editor/ImageViewer";
 import { MathEditorPopup } from "./editor/MathEditorPopup";
@@ -133,6 +139,10 @@ export default function MarkdownWorkspace() {
   const editorRef = useRef<MarkdownEditorHandle | null>(null);
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   const [cursorInTable, setCursorInTable] = useState(false);
+  const [historyState, setHistoryState] = useState<{ canUndo: boolean; canRedo: boolean }>({
+    canUndo: false,
+    canRedo: false,
+  });
   const [tablePickerOpen, setTablePickerOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<{ line: number; seq: number } | null>(null);
   const [splitRatio, setSplitRatio] = useState(() =>
@@ -258,6 +268,69 @@ export default function MarkdownWorkspace() {
     void setSetting("editor.splitRatio", String(clamped));
   };
 
+  const handleInsertMermaid = (code: string) => {
+    if (!activeTab || activeTab.isImage) return;
+    const block = formatMermaidBlock(code);
+    if (activeTab.viewMode === "preview") {
+      setTabViewMode(activeTab.id, "split");
+      setTimeout(() => editorRef.current?.insertBlock(block), 50);
+    } else {
+      editorRef.current?.insertBlock(block);
+    }
+  };
+
+  const handleInsertImageFile = async (file: File) => {
+    if (!activeTab || activeTab.isImage) return;
+    const check = validateImageFile(file);
+    if (!check.ok) {
+      useMarkdownStore.setState({ error: check.error });
+      return;
+    }
+
+    // Lưu snapshot tab & vị trí con trỏ TRƯỚC khi await để không chèn nhầm nếu đổi tab
+    const capturedTab = {
+      id: activeTab.id,
+      sourceKind: activeTab.sourceKind,
+      docId: activeTab.docId,
+      repoId: activeTab.repoId,
+      relPath: activeTab.relPath,
+    };
+    const capturedRange = editorRef.current?.getSelectionRange() ?? null;
+
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let relPath: string;
+      if (!isTauriRuntime()) {
+        relPath = URL.createObjectURL(file);
+      } else {
+        relPath = await markdownApi.savePastedImage({
+          sourceKind: capturedTab.sourceKind,
+          docId: capturedTab.docId,
+          repoId: capturedTab.repoId,
+          relPath: capturedTab.relPath,
+          bytes: Array.from(bytes),
+          ext: check.ext,
+        });
+      }
+
+      if (!canInsertImageIntoTab(capturedTab.id, useMarkdownStore.getState().activeTabId)) {
+        return;
+      }
+
+      const md = buildImageMarkdown(check.alt, relPath);
+      if (capturedRange) {
+        editorRef.current?.replaceRange(capturedRange.from, capturedRange.to, md);
+      } else {
+        editorRef.current?.insertBlock(md);
+      }
+      editorRef.current?.focus();
+    } catch (err) {
+      useMarkdownStore.setState({
+        error: `Không thể lưu ảnh vào assets/: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  };
+
   // Tự thoát Focus Mode nếu không có tab Markdown đang mở
   useEffect(() => {
     if (focusMode && (!activeTab || activeTab.isImage)) {
@@ -375,6 +448,7 @@ export default function MarkdownWorkspace() {
   // Reset trạng thái con trỏ khi chuyển tab
   useEffect(() => {
     setCursorInTable(false);
+    setHistoryState({ canUndo: false, canRedo: false });
     setTablePickerOpen(false);
     setEditTarget(null);
     setPropertiesForceOpen(false);
@@ -866,6 +940,12 @@ export default function MarkdownWorkspace() {
           run: () => setTablePickerOpen(true),
         },
         {
+          id: "insert-mermaid",
+          category: "Soạn thảo",
+          label: "Chèn sơ đồ Mermaid (Flowchart mẫu)",
+          run: () => handleInsertMermaid(MERMAID_TEMPLATES[0].code),
+        },
+        {
           id: "browser-preview",
           category: "Hiển thị",
           label: activeBrowserSession
@@ -1171,8 +1251,18 @@ export default function MarkdownWorkspace() {
                   wordWrap={wordWrap}
                   showLineNumbers={showLineNumbers}
                   focusMode={focusMode}
+                  canUndo={historyState.canUndo}
+                  canRedo={historyState.canRedo}
                   onSetTablePickerOpen={setTablePickerOpen}
                   onAction={(action) => editorRef.current?.runAction(action)}
+                  onUndo={() => {
+                    editorRef.current?.undo();
+                  }}
+                  onRedo={() => {
+                    editorRef.current?.redo();
+                  }}
+                  onInsertMermaid={handleInsertMermaid}
+                  onInsertImageFile={(file) => void handleInsertImageFile(file)}
                   onApplyColor={(mode, color) => editorRef.current?.applyColor(mode, color)}
                   onInsertTable={(rows, cols) => editorRef.current?.insertTable(rows, cols)}
                   onOpenMathPopup={openMathPopupAtCursor}
@@ -1295,6 +1385,13 @@ export default function MarkdownWorkspace() {
                             prev.line === line && prev.col === col ? prev : { line, col },
                           );
                           setCursorInTable((prev) => (prev === inTable ? prev : inTable));
+                        }}
+                        onHistoryChange={(canUndo, canRedo) => {
+                          setHistoryState((prev) =>
+                            prev.canUndo === canUndo && prev.canRedo === canRedo
+                              ? prev
+                              : { canUndo, canRedo },
+                          );
                         }}
                         onSaveShortcut={() => {
                           editorRef.current?.flushContent();

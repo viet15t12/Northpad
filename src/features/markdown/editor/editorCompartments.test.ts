@@ -1,4 +1,4 @@
-import { history, undo, undoDepth } from "@codemirror/commands";
+import { history, redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
 import { foldable } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { Compartment, EditorState } from "@codemirror/state";
@@ -141,5 +141,28 @@ describe("CodeMirror compartments, fold gutter, Alt+Z single-toggle, and undo pr
       },
     });
     expect(state.doc.toString()).toBe("Initial");
+  });
+
+  it("isolates undo/redo history strictly per tab state", () => {
+    let tabA = EditorState.create({ doc: "Tab A", extensions: [history()] });
+    let tabB = EditorState.create({ doc: "Tab B", extensions: [history()] });
+
+    tabA = tabA.update({ changes: { from: 5, to: 5, insert: " edit" } }).state;
+    expect(undoDepth(tabA)).toBe(1);
+    expect(redoDepth(tabA)).toBe(0);
+    expect(undoDepth(tabB)).toBe(0);
+    expect(redoDepth(tabB)).toBe(0);
+
+    // Undo and redo on Tab A do not leak into Tab B
+    undo({ state: tabA, dispatch: (tr) => { tabA = tr.state; } });
+    expect(tabA.doc.toString()).toBe("Tab A");
+    expect(undoDepth(tabA)).toBe(0);
+    expect(redoDepth(tabA)).toBe(1);
+    expect(tabB.doc.toString()).toBe("Tab B");
+
+    redo({ state: tabA, dispatch: (tr) => { tabA = tr.state; } });
+    expect(tabA.doc.toString()).toBe("Tab A edit");
+    expect(undoDepth(tabA)).toBe(1);
+    expect(redoDepth(tabA)).toBe(0);
   });
 });

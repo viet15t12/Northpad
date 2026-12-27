@@ -22,6 +22,7 @@ import {
   Heading5,
   Heading6,
   Highlighter,
+  ImagePlus,
   Italic,
   Keyboard,
   Link2,
@@ -35,6 +36,7 @@ import {
   Palette,
   PenLine,
   Quote,
+  Redo2,
   Save,
   Search,
   Sigma,
@@ -43,13 +45,17 @@ import {
   Subscript,
   Superscript,
   Table2,
+  Undo2,
+  Workflow,
   WrapText,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useMarkdownStore, type MdTabState } from "@/store/useMarkdownStore";
 import { ColorPicker } from "./ColorPicker";
 import { findNearestSplitPreset, SPLIT_RATIO_PRESETS } from "./editorLayoutConfig";
+import { ACCEPT_IMAGE_ATTR } from "./imageInsert";
 import type { MarkdownInlineAction } from "./markdownActions";
+import { MERMAID_TEMPLATES } from "./mermaidTemplates";
 import { TableGridPicker } from "./TableGridPicker";
 
 export interface EditorToolbarProps {
@@ -60,8 +66,14 @@ export interface EditorToolbarProps {
   wordWrap: boolean;
   showLineNumbers: boolean;
   focusMode: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
   onSetTablePickerOpen: (open: boolean) => void;
   onAction: (action: MarkdownInlineAction) => void;
+  onUndo: () => void;
+  onRedo: () => void;
+  onInsertMermaid: (code: string) => void;
+  onInsertImageFile: (file: File) => void;
   onApplyColor: (mode: "text" | "highlight", color: string | null) => void;
   onInsertTable: (rows: number, cols: number) => void;
   onOpenMathPopup: () => void;
@@ -82,8 +94,14 @@ export function EditorToolbar({
   wordWrap,
   showLineNumbers,
   focusMode,
+  canUndo,
+  canRedo,
   onSetTablePickerOpen,
   onAction,
+  onUndo,
+  onRedo,
+  onInsertMermaid,
+  onInsertImageFile,
   onApplyColor,
   onInsertTable,
   onOpenMathPopup,
@@ -105,6 +123,7 @@ export function EditorToolbar({
   } = useMarkdownStore();
 
   const [colorPopup, setColorPopup] = useState<"text" | "highlight" | null>(null);
+  const [mermaidOpen, setMermaidOpen] = useState(false);
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [anchorLeft, setAnchorLeft] = useState<number>(8);
@@ -113,8 +132,12 @@ export function EditorToolbar({
   const textColorBtnRef = useRef<HTMLButtonElement | null>(null);
   const highlightBtnRef = useRef<HTMLButtonElement | null>(null);
   const tableBtnRef = useRef<HTMLButtonElement | null>(null);
+  const mermaidBtnRef = useRef<HTMLButtonElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
 
-  const anyPopupOpen = Boolean(colorPopup || tablePickerOpen || overflowOpen || viewMenuOpen);
+  const anyPopupOpen = Boolean(
+    colorPopup || tablePickerOpen || mermaidOpen || overflowOpen || viewMenuOpen,
+  );
 
   const computeAnchorLeft = (btn: HTMLElement | null) => {
     const bar = toolbarRef.current;
@@ -136,6 +159,7 @@ export function EditorToolbar({
     const onMouseDown = (e: MouseEvent) => {
       if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
         setColorPopup(null);
+        setMermaidOpen(false);
         setOverflowOpen(false);
         setViewMenuOpen(false);
         onSetTablePickerOpen(false);
@@ -145,6 +169,7 @@ export function EditorToolbar({
       if (e.key === "Escape") {
         e.preventDefault();
         setColorPopup(null);
+        setMermaidOpen(false);
         setOverflowOpen(false);
         setViewMenuOpen(false);
         onSetTablePickerOpen(false);
@@ -177,6 +202,7 @@ export function EditorToolbar({
 
   const closeAllPopups = () => {
     setColorPopup(null);
+    setMermaidOpen(false);
     setOverflowOpen(false);
     setViewMenuOpen(false);
     onSetTablePickerOpen(false);
@@ -214,6 +240,27 @@ export function EditorToolbar({
           onClick={onOpenSearch}
         >
           <Search className="h-3.5 w-3.5" />
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 shrink-0"
+          title="Hoàn tác (Ctrl+Z)"
+          disabled={!canUndo}
+          onClick={onUndo}
+        >
+          <Undo2 className="h-3.5 w-3.5" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 shrink-0"
+          title="Làm lại (Ctrl+Y / Ctrl+Shift+Z)"
+          disabled={!canRedo}
+          onClick={onRedo}
+        >
+          <Redo2 className="h-3.5 w-3.5" />
         </Button>
 
         <div className="mx-1 h-4 w-px shrink-0 bg-border" />
@@ -361,6 +408,29 @@ export function EditorToolbar({
           variant="ghost"
           size="icon"
           className="h-7 w-7 shrink-0"
+          title="Chèn ảnh từ máy (lưu vào assets/)"
+          onClick={() => {
+            closeAllPopups();
+            imageInputRef.current?.click();
+          }}
+        >
+          <ImagePlus className="h-3.5 w-3.5" />
+        </Button>
+        <input
+          ref={imageInputRef}
+          type="file"
+          accept={ACCEPT_IMAGE_ATTR}
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) onInsertImageFile(file);
+          }}
+        />
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 shrink-0"
           title="Khối mã nguồn"
           onClick={() => onAction("codeBlock")}
         >
@@ -377,6 +447,7 @@ export function EditorToolbar({
           title="Chèn bảng (Alt+T)"
           onClick={() => {
             setColorPopup(null);
+            setMermaidOpen(false);
             setOverflowOpen(false);
             setViewMenuOpen(false);
             setAnchorLeft(computeAnchorLeft(tableBtnRef.current));
@@ -384,6 +455,24 @@ export function EditorToolbar({
           }}
         >
           <Table2 className="h-3.5 w-3.5" />
+        </Button>
+
+        <Button
+          ref={mermaidBtnRef}
+          variant={mermaidOpen ? "secondary" : "ghost"}
+          size="icon"
+          className="h-7 w-7 shrink-0"
+          title="Chèn sơ đồ Mermaid mẫu"
+          onClick={() => {
+            setColorPopup(null);
+            onSetTablePickerOpen(false);
+            setOverflowOpen(false);
+            setViewMenuOpen(false);
+            setAnchorLeft(computeAnchorLeft(mermaidBtnRef.current));
+            setMermaidOpen((v) => !v);
+          }}
+        >
+          <Workflow className="h-3.5 w-3.5" />
         </Button>
 
         <Button
@@ -425,6 +514,31 @@ export function EditorToolbar({
             onInsert={({ rows, cols }) => onInsertTable(rows, cols)}
             onClose={() => onSetTablePickerOpen(false)}
           />
+        </div>
+      )}
+
+      {mermaidOpen && (
+        <div
+          className="absolute top-9 z-50 w-56 rounded-lg border bg-popover p-1.5 text-xs text-popover-foreground shadow-lg"
+          style={{ left: anchorLeft }}
+        >
+          <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Chèn sơ đồ Mermaid
+          </div>
+          {MERMAID_TEMPLATES.map((tpl) => (
+            <button
+              key={tpl.id}
+              type="button"
+              onClick={() => {
+                onInsertMermaid(tpl.code);
+                setMermaidOpen(false);
+              }}
+              className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left hover:bg-accent hover:text-accent-foreground"
+            >
+              <span className="font-medium">{tpl.label}</span>
+              <span className="text-[10px] text-muted-foreground">{tpl.description}</span>
+            </button>
+          ))}
         </div>
       )}
 

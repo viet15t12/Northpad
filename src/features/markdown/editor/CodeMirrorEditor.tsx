@@ -7,7 +7,16 @@
 // - Đồng bộ cuộn 2 chiều & nhảy tới dòng từ Outline.
 
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentWithTab,
+  redo,
+  redoDepth,
+  undo,
+  undoDepth,
+} from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
@@ -47,6 +56,7 @@ import {
   applyColorToSelection,
   findMathAtCursor,
   handleSmartPaste,
+  insertBlockAtCursor,
   insertGfmTable,
   insertOrUpdateMath,
   isCursorInGfmTable,
@@ -72,6 +82,10 @@ import {
 
 export interface MarkdownEditorHandle {
   runAction: (action: MarkdownInlineAction) => void;
+  undo: () => boolean;
+  redo: () => boolean;
+  getSelectionRange: () => { from: number; to: number } | null;
+  insertBlock: (block: string) => boolean;
   applyColor: (mode: "text" | "highlight", color: string | null) => void;
   insertTable: (rows: number, cols: number) => void;
   runTableAction: (action: TableToolbarAction) => void;
@@ -109,6 +123,7 @@ export interface CodeMirrorEditorProps {
   onContentChange: (nextContent: string, editLine: number) => void;
   onDirtyChange?: () => void;
   onCursorChange: (line: number, col: number, inTable: boolean) => void;
+  onHistoryChange?: (canUndo: boolean, canRedo: boolean) => void;
   onSaveShortcut?: () => void;
   onOpenMathPopup?: () => void;
   onOpenTablePicker?: () => void;
@@ -425,6 +440,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       onContentChange,
       onDirtyChange,
       onCursorChange,
+      onHistoryChange,
       onSaveShortcut,
       onOpenMathPopup,
       onOpenTablePicker,
@@ -459,6 +475,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       onContentChange,
       onDirtyChange,
       onCursorChange,
+      onHistoryChange,
       onSaveShortcut,
       onOpenMathPopup,
       onOpenTablePicker,
@@ -472,6 +489,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       onContentChange,
       onDirtyChange,
       onCursorChange,
+      onHistoryChange,
       onSaveShortcut,
       onOpenMathPopup,
       onOpenTablePicker,
@@ -502,6 +520,29 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
     useImperativeHandle(ref, () => ({
       runAction: (action) => {
         if (viewRef.current) runMarkdownAction(viewRef.current, action);
+      },
+      undo: () => {
+        const view = viewRef.current;
+        if (!view) return false;
+        const ok = undo(view);
+        view.focus();
+        return ok;
+      },
+      redo: () => {
+        const view = viewRef.current;
+        if (!view) return false;
+        const ok = redo(view);
+        view.focus();
+        return ok;
+      },
+      getSelectionRange: () => {
+        const view = viewRef.current;
+        if (!view) return null;
+        const { from, to } = view.state.selection.main;
+        return { from, to };
+      },
+      insertBlock: (block) => {
+        return viewRef.current ? insertBlockAtCursor(viewRef.current, block) : false;
       },
       applyColor: (mode, color) => {
         if (viewRef.current) applyColorToSelection(viewRef.current, mode, color);
@@ -735,6 +776,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
             paste: (event, view) =>
               handleSmartPaste(view, event, async (bytes, ext) => {
                 if (!isTauriRuntime()) {
+                  if (viewRef.current !== view) return null;
                   return URL.createObjectURL(
                     new Blob([new Uint8Array(bytes)], { type: `image/${ext}` }),
                   );
@@ -744,7 +786,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
                   .tabs.find((t) => t.id === tab.id);
                 if (!curTab) return null;
                 try {
-                  return await markdownApi.savePastedImage({
+                  const saved = await markdownApi.savePastedImage({
                     sourceKind: curTab.sourceKind,
                     docId: curTab.docId,
                     repoId: curTab.repoId,
@@ -752,6 +794,9 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
                     bytes: Array.from(bytes),
                     ext,
                   });
+                  // Không chèn nếu người dùng đã chuyển sang tab khác trong lúc đang lưu ảnh
+                  if (viewRef.current !== view) return null;
+                  return saved;
                 } catch {
                   return null;
                 }
@@ -759,6 +804,10 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
           }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) {
+              callbacksRef.current.onHistoryChange?.(
+                undoDepth(update.state) > 0,
+                redoDepth(update.state) > 0,
+              );
               const isExternalSync =
                 update.transactions.length > 0 &&
                 update.transactions.every((tr) => tr.annotation(externalSyncAnnotation));
@@ -805,6 +854,10 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       const view = new EditorView({ state, parent: host });
       viewRef.current = view;
       restoreTabFoldedLines(tab.id, view);
+      callbacksRef.current.onHistoryChange?.(
+        undoDepth(view.state) > 0,
+        redoDepth(view.state) > 0,
+      );
 
       // Ctrl + lăn chuột để phóng to / thu nhỏ cỡ chữ trong trình soạn thảo
       let saveFontTimer: ReturnType<typeof setTimeout> | null = null;
