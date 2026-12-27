@@ -2,7 +2,7 @@
 // - Cột trái: Cây điều hướng thống nhất (Kho tài liệu + Dự án & Git)
 // - Cột phải: Thanh công cụ, Breadcrumb, Lưới/Danh sách thư mục con & tệp với thao tác độc lập.
 
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
@@ -54,6 +54,23 @@ export type LibraryScope =
   | { kind: "standalone"; filter: MdStandaloneFilter; folderId: string | null }
   | { kind: "projects-root" }
   | { kind: "repo"; repoId: string; relDir: string };
+
+type MdRenameTargetPayload =
+  | { kind: "folder"; id: string; originalName: string }
+  | { kind: "doc"; id: string; originalName: string }
+  | {
+      kind: "repoEntry";
+      repoId: string;
+      relPath: string;
+      isDir: boolean;
+      originalName: string;
+    };
+
+type MdRenameTarget = MdRenameTargetPayload & {
+  x: number;
+  y: number;
+  caretOffset: number;
+};
 
 const fmtDate = (ms: number | null) => {
   if (!ms) return "—";
@@ -131,11 +148,10 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
     kind: "file" | "dir";
     value: string;
   } | null>(null);
-  const [editing, setEditing] = useState<
-    | { kind: "folder" | "doc"; id: string; value: string }
-    | { kind: "repoEntry"; repoId: string; relPath: string; value: string }
-    | null
-  >(null);
+  const [renameTarget, setRenameTarget] = useState<MdRenameTarget | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [renamingBusy, setRenamingBusy] = useState(false);
+  const renameInputRef = useRef<HTMLInputElement>(null);
 
   const [dragOverFolderId, setDragOverFolderId] = useState<string | "root" | null>(null);
   const [dragOverRepoKey, setDragOverRepoKey] = useState<string | null>(null);
@@ -206,6 +222,15 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
       }
     }
   }, [scope, repoTreeCache, loadRepoDir]);
+
+  useEffect(() => {
+    if (!renameTarget) return;
+    const t = window.setTimeout(() => {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [renameTarget]);
 
   const isDescendantFolder = (targetId: string | null, draggedFolderId: string): boolean => {
     let cur = targetId;
@@ -310,26 +335,60 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
     setCreatingRepoEntry(null);
   };
 
+  const openRenamePopover = (
+    target: MdRenameTargetPayload,
+    anchorX: number,
+    anchorY: number,
+  ) => {
+    const popW = 360;
+    const popH = 165;
+    const left = Math.max(12, Math.min(anchorX - popW / 2, window.innerWidth - popW - 12));
+    const top = Math.max(12, Math.min(anchorY + 10, window.innerHeight - popH - 12));
+    const caretOffset = Math.max(24, Math.min(anchorX - left, popW - 24));
+    setRenameValue(target.originalName);
+    setRenameTarget({ ...target, x: left, y: top, caretOffset });
+  };
+
   const submitRename = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editing) return;
-    const val = editing.value.trim();
-    if (val) {
-      if (editing.kind === "folder") {
-        await renameFolder(editing.id, val);
-      } else if (editing.kind === "doc") {
-        await renameStandaloneDoc(editing.id, val);
-      } else if (editing.kind === "repoEntry") {
-        const parent = editing.relPath.includes("/")
-          ? editing.relPath.slice(0, editing.relPath.lastIndexOf("/"))
+    if (!renameTarget || renamingBusy) return;
+    const val = renameValue.trim();
+    if (!val || val === renameTarget.originalName) return;
+    setRenamingBusy(true);
+    try {
+      if (renameTarget.kind === "folder") {
+        await renameFolder(renameTarget.id, val);
+      } else if (renameTarget.kind === "doc") {
+        await renameStandaloneDoc(renameTarget.id, val);
+      } else if (renameTarget.kind === "repoEntry") {
+        const parent = renameTarget.relPath.includes("/")
+          ? renameTarget.relPath.slice(0, renameTarget.relPath.lastIndexOf("/"))
           : "";
         const newRel = parent ? `${parent}/${val}` : val;
-        if (newRel !== editing.relPath) {
-          await renameRepoEntry(editing.repoId, editing.relPath, newRel);
+        if (newRel !== renameTarget.relPath) {
+          await renameRepoEntry(renameTarget.repoId, renameTarget.relPath, newRel);
+          if (
+            renameTarget.isDir &&
+            scope.kind === "repo" &&
+            scope.repoId === renameTarget.repoId
+          ) {
+            if (scope.relDir === renameTarget.relPath) {
+              setScope({ kind: "repo", repoId: scope.repoId, relDir: newRel });
+            } else if (scope.relDir.startsWith(`${renameTarget.relPath}/`)) {
+              setScope({
+                kind: "repo",
+                repoId: scope.repoId,
+                relDir: `${newRel}${scope.relDir.slice(renameTarget.relPath.length)}`,
+              });
+            }
+          }
         }
       }
+      setRenameTarget(null);
+      setRenameValue("");
+    } finally {
+      setRenamingBusy(false);
     }
-    setEditing(null);
   };
 
   const startTreeResize = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -520,6 +579,7 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
             onContextMenu={(e) => {
               e.preventDefault();
               e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
               setCtxMenu({
                 x: e.clientX,
                 y: e.clientY,
@@ -539,7 +599,11 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
                   {
                     label: "Đổi tên thư mục",
                     onClick: () =>
-                      setEditing({ kind: "folder", id: folder.id, value: folder.name }),
+                      openRenamePopover(
+                        { kind: "folder", id: folder.id, originalName: folder.name },
+                        rect.left + rect.width / 2,
+                        rect.bottom,
+                      ),
                   },
                   {
                     label: "Xoá thư mục",
@@ -653,6 +717,7 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
             onContextMenu={(e) => {
               e.preventDefault();
               e.stopPropagation();
+              const rect = e.currentTarget.getBoundingClientRect();
               setCtxMenu({
                 x: e.clientX,
                 y: e.clientY,
@@ -688,18 +753,18 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
                   },
                   {
                     label: "Đổi tên",
-                    onClick: () => {
-                      const nextName = window.prompt("Đổi tên thư mục:", entry.name);
-                      if (nextName && nextName.trim() && nextName.trim() !== entry.name) {
-                        const parent = entry.relPath.includes("/")
-                          ? entry.relPath.slice(0, entry.relPath.lastIndexOf("/"))
-                          : "";
-                        const newRel = parent
-                          ? `${parent}/${nextName.trim()}`
-                          : nextName.trim();
-                        void renameRepoEntry(repo.id, entry.relPath, newRel);
-                      }
-                    },
+                    onClick: () =>
+                      openRenamePopover(
+                        {
+                          kind: "repoEntry",
+                          repoId: repo.id,
+                          relPath: entry.relPath,
+                          isDir: true,
+                          originalName: entry.name,
+                        },
+                        rect.left + rect.width / 2,
+                        rect.bottom,
+                      ),
                   },
                   { type: "separator" },
                   {
@@ -1587,10 +1652,6 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
                     const badge = !entry.isDir
                       ? getGitBadge(activeRepo.id, entry.relPath)
                       : null;
-                    const isRenaming =
-                      editing?.kind === "repoEntry" &&
-                      editing.repoId === activeRepo.id &&
-                      editing.relPath === entry.relPath;
 
                     const entryKey = `${activeRepo.id}:${entry.relPath}`;
                     return (
@@ -1629,6 +1690,7 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
                         }}
                         onContextMenu={(e) => {
                           e.preventDefault();
+                          const rect = e.currentTarget.getBoundingClientRect();
                           const items: MdContextMenuItem[] = [];
                           if (!entry.isDir) {
                             items.push({
@@ -1656,12 +1718,17 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
                             {
                               label: "Đổi tên",
                               onClick: () =>
-                                setEditing({
-                                  kind: "repoEntry",
-                                  repoId: activeRepo.id,
-                                  relPath: entry.relPath,
-                                  value: entry.name,
-                                }),
+                                openRenamePopover(
+                                  {
+                                    kind: "repoEntry",
+                                    repoId: activeRepo.id,
+                                    relPath: entry.relPath,
+                                    isDir: entry.isDir,
+                                    originalName: entry.name,
+                                  },
+                                  rect.left + rect.width / 2,
+                                  rect.bottom,
+                                ),
                             },
                             { type: "separator" },
                             {
@@ -1684,56 +1751,36 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
                             : "bg-card/40 hover:bg-muted/60"
                         } ${layout === "grid" ? "flex-col items-start py-3" : ""}`}
                       >
-                        {isRenaming ? (
-                          <form onSubmit={submitRename} className="w-full flex-1">
-                            <input
-                              autoFocus
-                              value={editing.value}
-                              onChange={(e) =>
-                                setEditing({ ...editing, value: e.target.value })
-                              }
-                              onKeyDown={(e) => {
-                                if (e.key === "Escape") {
-                                  e.preventDefault();
-                                  setEditing(null);
-                                }
-                              }}
-                              onBlur={() => setEditing(null)}
-                              className="h-6 w-full rounded border bg-background px-1.5 text-xs"
-                            />
-                          </form>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (entry.isDir) {
-                                setExpandedDirs((m) => ({
-                                  ...m,
-                                  [`${activeRepo.id}:${entry.relPath}`]: true,
-                                }));
-                                setScope({
-                                  kind: "repo",
-                                  repoId: activeRepo.id,
-                                  relDir: entry.relPath,
-                                });
-                              } else {
-                                void openRepoFile(activeRepo.id, entry.relPath);
-                              }
-                            }}
-                            className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                          >
-                            {entry.isDir ? (
-                              <Folder className="h-4 w-4 shrink-0 text-sky-500" />
-                            ) : entry.isImage ? (
-                              <ImageIcon className="h-4 w-4 shrink-0 text-emerald-500" />
-                            ) : (
-                              <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
-                            )}
-                            <span className="truncate font-medium text-foreground">
-                              {entry.name}
-                            </span>
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (entry.isDir) {
+                              setExpandedDirs((m) => ({
+                                ...m,
+                                [`${activeRepo.id}:${entry.relPath}`]: true,
+                              }));
+                              setScope({
+                                kind: "repo",
+                                repoId: activeRepo.id,
+                                relDir: entry.relPath,
+                              });
+                            } else {
+                              void openRepoFile(activeRepo.id, entry.relPath);
+                            }
+                          }}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                        >
+                          {entry.isDir ? (
+                            <Folder className="h-4 w-4 shrink-0 text-sky-500" />
+                          ) : entry.isImage ? (
+                            <ImageIcon className="h-4 w-4 shrink-0 text-emerald-500" />
+                          ) : (
+                            <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
+                          )}
+                          <span className="truncate font-medium text-foreground">
+                            {entry.name}
+                          </span>
+                        </button>
 
                         <div className="flex shrink-0 items-center gap-2">
                           {!entry.isDir && (
@@ -1762,14 +1809,20 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
                             <button
                               type="button"
                               title="Đổi tên"
-                              onClick={() =>
-                                setEditing({
-                                  kind: "repoEntry",
-                                  repoId: activeRepo.id,
-                                  relPath: entry.relPath,
-                                  value: entry.name,
-                                })
-                              }
+                              onClick={(e) => {
+                                const rect = e.currentTarget.getBoundingClientRect();
+                                openRenamePopover(
+                                  {
+                                    kind: "repoEntry",
+                                    repoId: activeRepo.id,
+                                    relPath: entry.relPath,
+                                    isDir: entry.isDir,
+                                    originalName: entry.name,
+                                  },
+                                  rect.left + rect.width / 2,
+                                  rect.bottom,
+                                );
+                              }}
                               className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
                             >
                               <Pencil className="h-3 w-3" />
@@ -1828,8 +1881,6 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
                         }
                       >
                         {rightStandaloneFolders.map((folder) => {
-                          const isRenaming =
-                            editing?.kind === "folder" && editing.id === folder.id;
                           const count = (docsByFolder.get(folder.id) ?? []).length;
                           return (
                             <div
@@ -1848,60 +1899,45 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
                                   : "bg-card/40 hover:bg-muted/60"
                               }`}
                             >
-                              {isRenaming ? (
-                                <form onSubmit={submitRename} className="flex-1">
-                                  <input
-                                    autoFocus
-                                    value={editing.value}
-                                    onChange={(e) =>
-                                      setEditing({ ...editing, value: e.target.value })
-                                    }
-                                    onKeyDown={(e) => {
-                                      if (e.key === "Escape") {
-                                        e.preventDefault();
-                                        setEditing(null);
-                                      }
-                                    }}
-                                    onBlur={() => setEditing(null)}
-                                    className="h-6 w-full rounded border bg-background px-1.5 text-xs"
-                                  />
-                                </form>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setExpandedStandalone((m) => ({
-                                      ...m,
-                                      [folder.id]: true,
-                                    }));
-                                    setScope({
-                                      kind: "standalone",
-                                      filter: "folder",
-                                      folderId: folder.id,
-                                    });
-                                  }}
-                                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                                >
-                                  <Folder className="h-4 w-4 shrink-0 text-amber-500" />
-                                  <span className="truncate font-medium">
-                                    {folder.name}
-                                  </span>
-                                  <span className="text-[11px] text-muted-foreground">
-                                    ({count})
-                                  </span>
-                                </button>
-                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setExpandedStandalone((m) => ({
+                                    ...m,
+                                    [folder.id]: true,
+                                  }));
+                                  setScope({
+                                    kind: "standalone",
+                                    filter: "folder",
+                                    folderId: folder.id,
+                                  });
+                                }}
+                                className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                              >
+                                <Folder className="h-4 w-4 shrink-0 text-amber-500" />
+                                <span className="truncate font-medium">
+                                  {folder.name}
+                                </span>
+                                <span className="text-[11px] text-muted-foreground">
+                                  ({count})
+                                </span>
+                              </button>
                               <div className="hidden items-center gap-0.5 group-hover:flex">
                                 <button
                                   type="button"
                                   title="Đổi tên thư mục"
-                                  onClick={() =>
-                                    setEditing({
-                                      kind: "folder",
-                                      id: folder.id,
-                                      value: folder.name,
-                                    })
-                                  }
+                                  onClick={(e) => {
+                                    const rect = e.currentTarget.getBoundingClientRect();
+                                    openRenamePopover(
+                                      {
+                                        kind: "folder",
+                                        id: folder.id,
+                                        originalName: folder.name,
+                                      },
+                                      rect.left + rect.width / 2,
+                                      rect.bottom,
+                                    );
+                                  }}
                                   className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
                                 >
                                   <Pencil className="h-3 w-3" />
@@ -1945,8 +1981,6 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
                         {rightStandaloneDocs.map((doc) => {
                           const missing =
                             doc.storageMode === "link" && doc.fileExists === false;
-                          const isRenaming =
-                            editing?.kind === "doc" && editing.id === doc.id;
                           return (
                             <div
                               key={doc.id}
@@ -1961,49 +1995,29 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
                                 layout === "grid" ? "flex-col items-start py-3" : ""
                               }`}
                             >
-                              {isRenaming ? (
-                                <form onSubmit={submitRename} className="w-full flex-1">
-                                  <input
-                                    autoFocus
-                                    value={editing.value}
-                                    onChange={(e) =>
-                                      setEditing({ ...editing, value: e.target.value })
-                                    }
-                                    onKeyDown={(e) => {
-                                      if (e.key === "Escape") {
-                                        e.preventDefault();
-                                        setEditing(null);
-                                      }
-                                    }}
-                                    onBlur={() => setEditing(null)}
-                                    className="h-6 w-full rounded border bg-background px-1.5 text-xs"
-                                  />
-                                </form>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (!missing) void openStandaloneDoc(doc.id);
-                                  }}
-                                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                                  title={doc.filePath}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!missing) void openStandaloneDoc(doc.id);
+                                }}
+                                className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                                title={doc.filePath}
+                              >
+                                {missing ? (
+                                  <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
+                                ) : doc.storageMode === "link" ? (
+                                  <Link2 className="h-4 w-4 shrink-0 text-sky-500" />
+                                ) : (
+                                  <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
+                                )}
+                                <span
+                                  className={`truncate font-medium ${
+                                    missing ? "line-through opacity-70" : ""
+                                  }`}
                                 >
-                                  {missing ? (
-                                    <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500" />
-                                  ) : doc.storageMode === "link" ? (
-                                    <Link2 className="h-4 w-4 shrink-0 text-sky-500" />
-                                  ) : (
-                                    <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
-                                  )}
-                                  <span
-                                    className={`truncate font-medium ${
-                                      missing ? "line-through opacity-70" : ""
-                                    }`}
-                                  >
-                                    {doc.title}
-                                  </span>
-                                </button>
-                              )}
+                                  {doc.title}
+                                </span>
+                              </button>
 
                               <div className="flex shrink-0 items-center gap-2">
                                 <span className="text-[11px] text-muted-foreground">
@@ -2042,13 +2056,18 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
                                     <button
                                       type="button"
                                       title="Đổi tên"
-                                      onClick={() =>
-                                        setEditing({
-                                          kind: "doc",
-                                          id: doc.id,
-                                          value: doc.title,
-                                        })
-                                      }
+                                      onClick={(e) => {
+                                        const rect = e.currentTarget.getBoundingClientRect();
+                                        openRenamePopover(
+                                          {
+                                            kind: "doc",
+                                            id: doc.id,
+                                            originalName: doc.title,
+                                          },
+                                          rect.left + rect.width / 2,
+                                          rect.bottom,
+                                        );
+                                      }}
                                       className="hidden rounded p-1 text-muted-foreground hover:text-foreground group-hover:inline-flex"
                                     >
                                       <Pencil className="h-3 w-3" />
@@ -2107,6 +2126,72 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
           }
           onCancel={() => setDeletingEntry(null)}
         />
+      )}
+      {/* Hộp nổi Đổi tên kiểu GNOME Files (giống thư viện PDF) */}
+      {renameTarget && (
+        <div
+          className="fixed inset-0 z-50"
+          onMouseDown={() => {
+            if (!renamingBusy) setRenameTarget(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !renamingBusy) setRenameTarget(null);
+          }}
+        >
+          <div
+            style={{ left: renameTarget.x, top: renameTarget.y }}
+            onMouseDown={(e) => e.stopPropagation()}
+            className="fixed w-[360px] rounded-xl border border-border bg-popover/95 p-4 text-popover-foreground shadow-2xl backdrop-blur-md"
+          >
+            {/* Mũi tên chỉ lên mục đang đổi tên */}
+            <div
+              style={{ left: renameTarget.caretOffset - 6 }}
+              className="absolute -top-1.5 h-3 w-3 rotate-45 border-l border-t border-border bg-popover"
+            />
+            <h3 className="mb-3 text-center text-sm font-semibold">
+              {renameTarget.kind === "folder" ||
+              (renameTarget.kind === "repoEntry" && renameTarget.isDir)
+                ? "Đổi tên thư mục"
+                : "Đổi tên tài liệu"}
+            </h3>
+            <form onSubmit={(e) => void submitRename(e)} className="space-y-3">
+              <input
+                ref={renameInputRef}
+                type="text"
+                value={renameValue}
+                disabled={renamingBusy}
+                onChange={(e) => setRenameValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && !renamingBusy) setRenameTarget(null);
+                }}
+                placeholder="Nhập tên mới…"
+                className="w-full rounded-lg border-2 border-primary/80 bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-primary"
+              />
+              <div className="flex items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={renamingBusy}
+                  onClick={() => setRenameTarget(null)}
+                >
+                  Huỷ
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={
+                    renamingBusy ||
+                    !renameValue.trim() ||
+                    renameValue.trim() === renameTarget.originalName
+                  }
+                >
+                  {renamingBusy ? "Đang lưu…" : "Đổi tên"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
       <CreateRepoModal
         open={createRepoOpen}
