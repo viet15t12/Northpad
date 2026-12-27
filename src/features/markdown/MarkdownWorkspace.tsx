@@ -35,6 +35,7 @@ import {
   HoverPreviewPopover,
   type HoverPreviewState,
 } from "./components/HoverPreviewPopover";
+import { ImportUrlModal } from "./components/ImportUrlModal";
 import { QuickSwitcherModal } from "./components/QuickSwitcherModal";
 import { WikilinkDisambigModal } from "./components/WikilinkDisambigModal";
 import { WikilinkRenameModal } from "./components/WikilinkRenameModal";
@@ -77,6 +78,12 @@ import {
   type MdBacklinkHit,
 } from "./knowledge/wikilink";
 import { MarkdownLibraryView } from "./library/MarkdownLibraryView";
+import {
+  buildStandaloneHtmlDocument,
+  exportTextDocument,
+  printStandaloneHtml,
+} from "./export/markdownExport";
+import { copyTextToClipboard } from "./preview/codeBlockEnhance";
 import { MarkdownPreviewPane } from "./preview/MarkdownPreviewPane";
 import { renderMarkdown } from "./preview/markdownRenderer";
 import { SnippetSettings } from "./settings/SnippetSettings";
@@ -152,6 +159,9 @@ export default function MarkdownWorkspace() {
   const [osDragging, setOsDragging] = useState(false);
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [importUrlOpen, setImportUrlOpen] = useState(false);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [disambigState, setDisambigState] = useState<{
     target: string;
     heading: string | null;
@@ -331,6 +341,127 @@ export default function MarkdownWorkspace() {
     }
   };
 
+  const showActionNotice = (message: string) => {
+    setActionNotice(message);
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => {
+      setActionNotice(null);
+      noticeTimerRef.current = null;
+    }, 2600);
+  };
+
+  const handleExportMd = async () => {
+    if (!activeTab || activeTab.isImage) return;
+    try {
+      const content = editorRef.current?.flushContent() ?? activeTab.content;
+      const res = await exportTextDocument({
+        title: activeTab.title,
+        content,
+        ext: "md",
+      });
+      if (res.saved) showActionNotice("Đã xuất tệp Markdown (.md).");
+    } catch (err) {
+      useMarkdownStore.setState({
+        error: `Xuất Markdown thất bại: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  };
+
+  const handleExportHtml = async () => {
+    if (!activeTab || activeTab.isImage) return;
+    try {
+      const content = editorRef.current?.flushContent() ?? activeTab.content;
+      const rendered = await renderMarkdown(content, {
+        isDark: resolvedTheme === "dark",
+      });
+      const htmlDoc = buildStandaloneHtmlDocument({
+        title: activeTab.title,
+        bodyHtml: rendered.html,
+        isDark: resolvedTheme === "dark",
+      });
+      const res = await exportTextDocument({
+        title: activeTab.title,
+        content: htmlDoc,
+        ext: "html",
+      });
+      if (res.saved) showActionNotice("Đã xuất tệp HTML (.html).");
+    } catch (err) {
+      useMarkdownStore.setState({
+        error: `Xuất HTML thất bại: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  };
+
+  const handlePrintPdf = async () => {
+    if (!activeTab || activeTab.isImage) return;
+    try {
+      const content = editorRef.current?.flushContent() ?? activeTab.content;
+      const rendered = await renderMarkdown(content, { isDark: false });
+      const htmlDoc = buildStandaloneHtmlDocument({
+        title: activeTab.title,
+        bodyHtml: rendered.html,
+        isDark: false,
+      });
+      printStandaloneHtml(htmlDoc);
+    } catch (err) {
+      useMarkdownStore.setState({
+        error: `Không thể mở hộp thoại in/PDF: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  };
+
+  const handleCopyHtml = async () => {
+    if (!activeTab || activeTab.isImage) return;
+    try {
+      const content = editorRef.current?.flushContent() ?? activeTab.content;
+      const rendered = await renderMarkdown(content, {
+        isDark: resolvedTheme === "dark",
+      });
+      const ok = await copyTextToClipboard(rendered.html);
+      if (ok) {
+        showActionNotice("Đã sao chép HTML vào clipboard.");
+      } else {
+        useMarkdownStore.setState({
+          error: "Không thể truy cập clipboard để sao chép HTML.",
+        });
+      }
+    } catch (err) {
+      useMarkdownStore.setState({
+        error: `Sao chép HTML thất bại: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  };
+
+  const handleImportedFromUrl = async (result: {
+    title: string;
+    content: string;
+    mode: "new-doc" | "insert-current";
+  }) => {
+    if (result.mode === "insert-current" && activeTab && !activeTab.isImage) {
+      if (activeTab.viewMode === "preview") {
+        setTabViewMode(activeTab.id, "split");
+        setTimeout(() => editorRef.current?.insertBlock(result.content), 50);
+      } else {
+        editorRef.current?.insertBlock(result.content);
+      }
+      showActionNotice("Đã chèn nội dung từ URL.");
+      return;
+    }
+
+    const activeDoc =
+      activeTab?.sourceKind === "standalone" && activeTab.docId
+        ? useMarkdownStore.getState().documents.find((d) => d.id === activeTab.docId)
+        : null;
+    await createStandaloneDoc(result.title, activeDoc?.folderId ?? null);
+    const nextState = useMarkdownStore.getState();
+    const createdTab = nextState.tabs.find((t) => t.id === nextState.activeTabId);
+    if (createdTab) {
+      updateTabContent(createdTab.id, result.content);
+      await saveTab(createdTab.id, true);
+    }
+    showActionNotice(`Đã nhập tài liệu "${result.title}" từ URL.`);
+  };
+
   // Tự thoát Focus Mode nếu không có tab Markdown đang mở
   useEffect(() => {
     if (focusMode && (!activeTab || activeTab.isImage)) {
@@ -437,11 +568,12 @@ export default function MarkdownWorkspace() {
     return () => scheduler.cancel();
   }, [activeTab?.id, activeTab?.hasConflict]);
 
-  // Dọn dẹp timer Hover Preview khi unmount MarkdownWorkspace
+  // Dọn dẹp timer Hover Preview & Notice khi unmount MarkdownWorkspace
   useEffect(() => {
     return () => {
       if (hoverShowTimerRef.current) clearTimeout(hoverShowTimerRef.current);
       if (hoverHideTimerRef.current) clearTimeout(hoverHideTimerRef.current);
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     };
   }, []);
 
@@ -536,6 +668,7 @@ export default function MarkdownWorkspace() {
           hasOpenOverlay:
             quickSwitcherOpen ||
             commandPaletteOpen ||
+            importUrlOpen ||
             mathPopup.open ||
             Boolean(disambigState) ||
             tablePickerOpen ||
@@ -568,6 +701,7 @@ export default function MarkdownWorkspace() {
     focusMode,
     quickSwitcherOpen,
     commandPaletteOpen,
+    importUrlOpen,
     mathPopup.open,
     disambigState,
     tablePickerOpen,
@@ -819,6 +953,12 @@ export default function MarkdownWorkspace() {
         run: () => void createStandaloneDoc(),
       },
       {
+        id: "import-from-url",
+        category: "Tài liệu",
+        label: "Nhập Markdown từ URL...",
+        run: () => setImportUrlOpen(true),
+      },
+      {
         id: "toggle-git",
         category: "Sidebar",
         label: "Mở / Đóng bảng Source Control (Git)",
@@ -872,6 +1012,30 @@ export default function MarkdownWorkspace() {
             editorRef.current?.flushContent();
             void saveTab(activeTab.id);
           },
+        },
+        {
+          id: "export-md",
+          category: "Xuất & In",
+          label: "Xuất tài liệu ra Markdown (.md)",
+          run: () => void handleExportMd(),
+        },
+        {
+          id: "export-html",
+          category: "Xuất & In",
+          label: "Xuất tài liệu ra HTML (.html)",
+          run: () => void handleExportHtml(),
+        },
+        {
+          id: "print-pdf",
+          category: "Xuất & In",
+          label: "In / Lưu tài liệu ra PDF",
+          run: () => void handlePrintPdf(),
+        },
+        {
+          id: "copy-html",
+          category: "Xuất & In",
+          label: "Sao chép HTML đã kết xuất",
+          run: () => void handleCopyHtml(),
         },
         {
           id: "view-split",
@@ -1202,6 +1366,15 @@ export default function MarkdownWorkspace() {
           </div>
         )}
 
+        {actionNotice && (
+          <div className="flex items-center justify-between border-b border-primary/30 bg-primary/10 px-3 py-1.5 text-xs text-primary">
+            <span>{actionNotice}</span>
+            <button type="button" className="underline" onClick={() => setActionNotice(null)}>
+              Đóng
+            </button>
+          </div>
+        )}
+
         {activeTab?.hasConflict && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-700 dark:text-amber-300">
             <span className="inline-flex items-center gap-1.5">
@@ -1279,6 +1452,11 @@ export default function MarkdownWorkspace() {
                   onToggleWordWrap={toggleWordWrap}
                   onToggleLineNumbers={toggleLineNumbers}
                   onToggleFocusMode={() => setFocusMode((v) => !v)}
+                  onExportMd={() => void handleExportMd()}
+                  onExportHtml={() => void handleExportHtml()}
+                  onPrintPdf={() => void handlePrintPdf()}
+                  onCopyHtml={() => void handleCopyHtml()}
+                  onOpenImportUrl={() => setImportUrlOpen(true)}
                   onSave={() => {
                     editorRef.current?.flushContent();
                     void saveTab(activeTab.id);
@@ -1565,6 +1743,14 @@ export default function MarkdownWorkspace() {
           editorRef.current?.insertMath(latex, displayMode, mathPopup.replaceRange)
         }
         onClose={() => setMathPopup((s) => ({ ...s, open: false }))}
+      />
+
+      {/* Nhập Markdown từ URL (có sanitize) */}
+      <ImportUrlModal
+        open={importUrlOpen}
+        canInsertIntoActiveTab={Boolean(activeTab && !activeTab.isImage)}
+        onClose={() => setImportUrlOpen(false)}
+        onImported={handleImportedFromUrl}
       />
 
       {/* Hộp thoại Cài đặt viết tắt (mục 3.8) */}

@@ -291,6 +291,8 @@ pub fn run() {
             commands::markdown::md_bump_snippet_use,
             commands::markdown::md_export_snippets,
             commands::markdown::md_import_snippets,
+            commands::markdown::md_write_export_file,
+            commands::markdown::md_fetch_markdown_url,
             commands::calendar::cal_list_calendars,
             commands::calendar::cal_upsert_calendar,
             commands::calendar::cal_delete_calendar,

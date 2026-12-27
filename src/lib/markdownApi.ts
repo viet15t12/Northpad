@@ -239,6 +239,12 @@ export interface MdBrowserPreviewSession {
   token: string;
 }
 
+export interface MdFetchedUrl {
+  finalUrl: string;
+  content: string;
+  contentType: string;
+}
+
 export function buildMdAssetUrl(scopeId: string, relPath: string): string {
   const cleaned = relPath.replace(/^\.\//, "").replace(/^\/+/, "");
   return convertFileSrc(`asset/${scopeId}/${cleaned}`, "esach-md");
@@ -462,4 +468,7 @@ export const markdownApi = {
   bumpSnippetUse: (id: string) => invoke<void>("md_bump_snippet_use", { id }),
   exportSnippets: () => invoke<string>("md_export_snippets"),
   importSnippets: (json: string) => invoke<number>("md_import_snippets", { json }),
+  writeExportFile: (outputPath: string, content: string) =>
+    invoke<void>("md_write_export_file", { outputPath, content }),
+  fetchMarkdownUrl: (url: string) => invoke<MdFetchedUrl>("md_fetch_markdown_url", { url }),
 };

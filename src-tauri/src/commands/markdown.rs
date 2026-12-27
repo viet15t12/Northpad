@@ -1990,3 +1990,146 @@ pub fn md_scan_knowledge_index(
         changed_doc_id.as_deref(),
     )
 }
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MdFetchedUrl {
+    pub final_url: String,
+    pub content: String,
+    pub content_type: String,
+}
+
+fn is_blocked_host(host: &str) -> bool {
+    let h = host.trim().trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase();
+    if h.is_empty()
+        || h == "localhost"
+        || h == "0.0.0.0"
+        || h == "::"
+        || h == "::1"
+        || h.ends_with(".localhost")
+        || h.ends_with(".local")
+        || h.ends_with(".internal")
+    {
+        return true;
+    }
+    if let Ok(ip) = h.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => {
+                v4.is_loopback()
+                    || v4.is_private()
+                    || v4.is_link_local()
+                    || v4.is_unspecified()
+                    || v4.is_broadcast()
+                    || v4.is_multicast()
+                    || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64)
+            }
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || v6.is_multicast()
+                    || ((v6.segments()[0] & 0xfe00) == 0xfc00)
+                    || ((v6.segments()[0] & 0xffc0) == 0xfe80)
+                    || v6.to_ipv4_mapped().map_or(false, |v4| {
+                        v4.is_loopback() || v4.is_private() || v4.is_link_local() || v4.is_unspecified()
+                    })
+            }
+        };
+    }
+    false
+}
+
+fn validate_public_http_url(parsed: &url::Url) -> Result<(), String> {
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err("Chỉ hỗ trợ đường dẫn http:// hoặc https://".to_string());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "URL thiếu tên miền hợp lệ".to_string())?;
+    if is_blocked_host(host) {
+        return Err("Không cho phép tải từ địa chỉ nội bộ hoặc localhost".to_string());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn md_write_export_file(output_path: String, content: String) -> Result<(), String> {
+    let path = Path::new(&output_path);
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext != "md" && ext != "html" {
+        return Err("Chỉ hỗ trợ xuất tệp định dạng .md hoặc .html".to_string());
+    }
+    write_atomic(path, content.as_bytes())
+}
+
+#[tauri::command]
+pub async fn md_fetch_markdown_url(url: String) -> Result<MdFetchedUrl, String> {
+    const MAX_BYTES: usize = 2 * 1024 * 1024;
+    let parsed = url::Url::parse(url.trim()).map_err(|_| "Đường dẫn URL không hợp lệ".to_string())?;
+    validate_public_http_url(&parsed)?;
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::limited(5))
+        .user_agent("Northpad/1.6")
+        .build()
+        .map_err(|e| format!("Khởi tạo HTTP client thất bại: {e}"))?;
+
+    let mut resp = client
+        .get(parsed)
+        .send()
+        .await
+        .map_err(|e| format!("Không thể tải URL: {e}"))?;
+
+    // Kiểm tra lại host sau khi redirect (chống SSRF qua redirect)
+    validate_public_http_url(resp.url())?;
+
+    if !resp.status().is_success() {
+        return Err(format!("Máy chủ trả về mã lỗi HTTP {}", resp.status().as_u16()));
+    }
+
+    let content_type = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    if content_type.starts_with("image/")
+        || content_type.starts_with("video/")
+        || content_type.starts_with("audio/")
+        || content_type.starts_with("application/pdf")
+        || content_type.starts_with("application/zip")
+    {
+        return Err("URL trỏ tới tệp nhị phân, không phải tài liệu văn bản/Markdown".to_string());
+    }
+
+    if let Some(len) = resp.content_length() {
+        if len as usize > MAX_BYTES {
+            return Err("Nội dung từ URL vượt quá giới hạn 2 MB".to_string());
+        }
+    }
+
+    let final_url = resp.url().to_string();
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Lỗi đọc dữ liệu từ URL: {e}"))?
+    {
+        if buf.len() + chunk.len() > MAX_BYTES {
+            return Err("Nội dung từ URL vượt quá giới hạn 2 MB".to_string());
+        }
+        buf.extend_from_slice(&chunk);
+    }
+
+    let content = String::from_utf8_lossy(&buf).into_owned();
+    Ok(MdFetchedUrl {
+        final_url,
+        content,
+        content_type,
+    })
+}

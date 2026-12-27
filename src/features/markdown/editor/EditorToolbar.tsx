@@ -11,8 +11,11 @@ import {
   ChevronDown,
   Code,
   Columns2,
+  Copy,
+  Download,
   Eye,
   FileCode,
+  FileText,
   Globe,
   Hash,
   Heading1,
@@ -35,6 +38,7 @@ import {
   MoreHorizontal,
   Palette,
   PenLine,
+  Printer,
   Quote,
   Redo2,
   Save,
@@ -83,6 +87,11 @@ export interface EditorToolbarProps {
   onToggleWordWrap: () => void;
   onToggleLineNumbers: () => void;
   onToggleFocusMode: () => void;
+  onExportMd: () => void;
+  onExportHtml: () => void;
+  onPrintPdf: () => void;
+  onCopyHtml: () => void;
+  onOpenImportUrl: () => void;
   onSave: () => void;
 }
 
@@ -111,6 +120,11 @@ export function EditorToolbar({
   onToggleWordWrap,
   onToggleLineNumbers,
   onToggleFocusMode,
+  onExportMd,
+  onExportHtml,
+  onPrintPdf,
+  onCopyHtml,
+  onOpenImportUrl,
   onSave,
 }: EditorToolbarProps) {
   const {
@@ -126,6 +140,7 @@ export function EditorToolbar({
   const [mermaidOpen, setMermaidOpen] = useState(false);
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
   const [anchorLeft, setAnchorLeft] = useState<number>(8);
 
   const toolbarRef = useRef<HTMLDivElement | null>(null);
@@ -136,7 +151,7 @@ export function EditorToolbar({
   const imageInputRef = useRef<HTMLInputElement | null>(null);
 
   const anyPopupOpen = Boolean(
-    colorPopup || tablePickerOpen || mermaidOpen || overflowOpen || viewMenuOpen,
+    colorPopup || tablePickerOpen || mermaidOpen || overflowOpen || viewMenuOpen || exportMenuOpen,
   );
 
   const computeAnchorLeft = (btn: HTMLElement | null) => {
@@ -162,6 +177,7 @@ export function EditorToolbar({
         setMermaidOpen(false);
         setOverflowOpen(false);
         setViewMenuOpen(false);
+        setExportMenuOpen(false);
         onSetTablePickerOpen(false);
       }
     };
@@ -172,6 +188,7 @@ export function EditorToolbar({
         setMermaidOpen(false);
         setOverflowOpen(false);
         setViewMenuOpen(false);
+        setExportMenuOpen(false);
         onSetTablePickerOpen(false);
       }
     };
@@ -205,6 +222,7 @@ export function EditorToolbar({
     setMermaidOpen(false);
     setOverflowOpen(false);
     setViewMenuOpen(false);
+    setExportMenuOpen(false);
     onSetTablePickerOpen(false);
   };
 
@@ -756,6 +774,95 @@ export function EditorToolbar({
                   );
                 })}
               </div>
+            </div>
+          )}
+        </div>
+
+        {/* Dropdown Xuất / In / Sao chép HTML / Nhập URL */}
+        <div className="relative">
+          <Button
+            variant={exportMenuOpen ? "secondary" : "ghost"}
+            size="sm"
+            className="h-7 gap-1 px-2 text-xs"
+            title="Xuất tệp, In/PDF, Sao chép HTML hoặc Nhập từ URL"
+            onClick={() => {
+              setColorPopup(null);
+              setMermaidOpen(false);
+              setOverflowOpen(false);
+              setViewMenuOpen(false);
+              onSetTablePickerOpen(false);
+              setExportMenuOpen((v) => !v);
+            }}
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Xuất</span>
+            <ChevronDown className="h-3 w-3 opacity-60" />
+          </Button>
+
+          {exportMenuOpen && (
+            <div className="absolute right-0 top-8 z-50 w-52 rounded-lg border bg-popover p-1.5 text-xs text-popover-foreground shadow-lg">
+              <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Xuất &amp; In
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onExportMd();
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent hover:text-accent-foreground"
+              >
+                <FileText className="h-3.5 w-3.5 text-muted-foreground" />
+                <span>Xuất Markdown (.md)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onExportHtml();
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent hover:text-accent-foreground"
+              >
+                <FileCode className="h-3.5 w-3.5 text-muted-foreground" />
+                <span>Xuất HTML (.html)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onPrintPdf();
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent hover:text-accent-foreground"
+              >
+                <Printer className="h-3.5 w-3.5 text-muted-foreground" />
+                <span>In / Lưu PDF</span>
+              </button>
+
+              <div className="my-1 h-px bg-border" />
+              <button
+                type="button"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onCopyHtml();
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent hover:text-accent-foreground"
+              >
+                <Copy className="h-3.5 w-3.5 text-muted-foreground" />
+                <span>Sao chép HTML</span>
+              </button>
+
+              <div className="my-1 h-px bg-border" />
+              <button
+                type="button"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onOpenImportUrl();
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent hover:text-accent-foreground"
+              >
+                <Globe className="h-3.5 w-3.5 text-muted-foreground" />
+                <span>Nhập từ URL...</span>
+              </button>
             </div>
           )}
         </div>
