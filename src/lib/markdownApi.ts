@@ -321,6 +321,8 @@ export const markdownApi = {
     }),
   repoCreateDir: (repoId: string, relPath: string) =>
     invoke<string>("md_repo_create_dir", { repoId, relPath }),
+  repoDirHiddenCount: (repoId: string, relDir: string) =>
+    invoke<number>("md_repo_dir_hidden_count", { repoId, relDir }),
   repoRenameEntry: (repoId: string, oldRelPath: string, newRelPath: string) =>
     invoke<string>("md_repo_rename_entry", { repoId, oldRelPath, newRelPath }),
   repoDeleteEntry: (repoId: string, relPath: string) =>

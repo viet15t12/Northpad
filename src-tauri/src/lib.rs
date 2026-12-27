@@ -241,6 +241,7 @@ pub fn run() {
             commands::markdown_repo_fs::md_list_repo_tree,
             commands::markdown_repo_fs::md_repo_create_file,
             commands::markdown_repo_fs::md_repo_create_dir,
+            commands::markdown_repo_fs::md_repo_dir_hidden_count,
             commands::markdown_repo_fs::md_repo_rename_entry,
             commands::markdown_repo_fs::md_repo_delete_entry,
             commands::markdown::md_search_in_repo,

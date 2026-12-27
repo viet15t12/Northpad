@@ -1,13 +1,16 @@
-// Cây điều hướng Dự án & Thư mục thực trên ổ đĩa cho trang Thư viện Markdown.
+// Cây điều hướng Dự án > Thư mục > File .md khớp với thư mục thật trên ổ đĩa.
 
 import {
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
+  FilePlus2,
+  FileText,
   Folder,
   FolderGit2,
   FolderOpen,
   FolderPlus,
+  Image as ImageIcon,
   Plus,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -27,6 +30,7 @@ export interface ProjectFolderTreeProps {
   expandedDirs: Record<string, boolean>;
   dragOverRepoKey: string | null;
   onSelectScope: (scope: LibraryScope) => void;
+  onOpenFile: (repoId: string, relPath: string) => void;
   onCollapseAll: () => void;
   onOpenCreateRepo: () => void;
   onAddRepo: () => void;
@@ -66,6 +70,7 @@ export function ProjectFolderTree({
   expandedDirs,
   dragOverRepoKey,
   onSelectScope,
+  onOpenFile,
   onCollapseAll,
   onOpenCreateRepo,
   onAddRepo,
@@ -94,131 +99,261 @@ export function ProjectFolderTree({
         </div>
       );
     }
-    const dirEntries = entries.filter((e) => e.isDir);
-    return dirEntries.map((entry) => {
-      const dirKey = `${repo.id}:${entry.relPath}`;
-      const isOpen = Boolean(expandedDirs[dirKey]);
-      const isSelected =
-        scope.kind === "repo" && scope.repoId === repo.id && scope.relDir === entry.relPath;
-      const dirty = Boolean(gitLookupByRepo[repo.id]?.dirtyDirs.has(entry.relPath));
 
+    if (entries.length === 0) {
       return (
-        <div key={entry.relPath}>
-          <div
-            draggable
-            onDragStart={(e) => {
-              e.stopPropagation();
-              e.dataTransfer.setData(
-                "application/x-northpad-md-repo",
-                JSON.stringify({ repoId: repo.id, relPath: entry.relPath, isDir: true }),
-              );
-            }}
-            onDragOver={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onSetDragOverRepoKey(dirKey);
-            }}
-            onDragLeave={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                onSetDragOverRepoKey(null);
-              }
-            }}
-            onDrop={(e) => onDropOnRepoDir(e, repo.id, entry.relPath)}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              const rect = e.currentTarget.getBoundingClientRect();
-              onOpenContextMenu({
-                x: e.clientX,
-                y: e.clientY,
-                items: [
-                  {
-                    label: "Tạo file mới trong thư mục",
-                    onClick: () => {
-                      onSelectScope({ kind: "repo", repoId: repo.id, relDir: entry.relPath });
-                      onStartCreateEntry(repo.id, entry.relPath, "file");
-                    },
-                  },
-                  {
-                    label: "Tạo thư mục con",
-                    onClick: () => {
-                      onSelectScope({ kind: "repo", repoId: repo.id, relDir: entry.relPath });
-                      onStartCreateEntry(repo.id, entry.relPath, "dir");
-                    },
-                  },
-                  { type: "separator" },
-                  {
-                    label: "Sao chép đường dẫn tương đối",
-                    onClick: () => void navigator.clipboard.writeText(entry.relPath),
-                  },
-                  {
-                    label: "Đổi tên",
-                    onClick: () =>
-                      onOpenRenameEntry(
-                        repo.id,
-                        entry.relPath,
-                        true,
-                        entry.name,
-                        rect.left + rect.width / 2,
-                        rect.bottom,
-                      ),
-                  },
-                  { type: "separator" },
-                  {
-                    label: "Xoá khỏi đĩa",
-                    danger: true,
-                    onClick: () =>
-                      onRequestDeleteEntry({
-                        repoId: repo.id,
-                        relPath: entry.relPath,
-                        fullPath: `${repo.rootPath}/${entry.relPath}`,
-                        name: entry.name,
-                        isDir: true,
-                      }),
-                  },
-                ],
-              });
-            }}
-            style={{ paddingLeft: `${depth * 12 + 12}px` }}
-            className={`flex items-center gap-1 rounded py-1 pr-1.5 text-xs transition-colors ${
-              dragOverRepoKey === dirKey
-                ? "bg-primary/20 ring-1 ring-primary"
-                : isSelected
-                  ? "bg-secondary font-medium text-foreground"
-                  : "text-foreground/85 hover:bg-muted"
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => onToggleRepoDir(repo.id, entry.relPath)}
-              className="flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground"
-            >
-              {isOpen ? (
-                <ChevronDown className="h-3 w-3" />
-              ) : (
-                <ChevronRight className="h-3 w-3" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onSelectScope({ kind: "repo", repoId: repo.id, relDir: entry.relPath });
-                if (!isOpen) onToggleRepoDir(repo.id, entry.relPath);
+        <div
+          style={{ paddingLeft: `${depth * 12 + 20}px` }}
+          className="py-0.5 text-[11px] italic text-muted-foreground/75"
+        >
+          Trống
+        </div>
+      );
+    }
+
+    // Hiển thị đầy đủ: thư mục con trước, tiếp theo là các tệp (.md / ảnh) cùng cấp
+    const sortedEntries = [...entries].sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      return a.name.localeCompare(b.name, "vi");
+    });
+
+    return sortedEntries.map((entry) => {
+      if (entry.isDir) {
+        const dirKey = `${repo.id}:${entry.relPath}`;
+        const isOpen = Boolean(expandedDirs[dirKey]);
+        const isSelected =
+          scope.kind === "repo" && scope.repoId === repo.id && scope.relDir === entry.relPath;
+        const dirty = Boolean(gitLookupByRepo[repo.id]?.dirtyDirs.has(entry.relPath));
+
+        return (
+          <div key={entry.relPath}>
+            <div
+              draggable
+              onDragStart={(e) => {
+                e.stopPropagation();
+                e.dataTransfer.setData(
+                  "application/x-northpad-md-repo",
+                  JSON.stringify({ repoId: repo.id, relPath: entry.relPath, isDir: true }),
+                );
               }}
-              className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onSetDragOverRepoKey(dirKey);
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                  onSetDragOverRepoKey(null);
+                }
+              }}
+              onDrop={(e) => onDropOnRepoDir(e, repo.id, entry.relPath)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                onOpenContextMenu({
+                  x: e.clientX,
+                  y: e.clientY,
+                  items: [
+                    {
+                      label: "Tạo file .md trong thư mục",
+                      onClick: () => {
+                        onSelectScope({ kind: "repo", repoId: repo.id, relDir: entry.relPath });
+                        if (!isOpen) onToggleRepoDir(repo.id, entry.relPath);
+                        onStartCreateEntry(repo.id, entry.relPath, "file");
+                      },
+                    },
+                    {
+                      label: "Tạo thư mục con",
+                      onClick: () => {
+                        onSelectScope({ kind: "repo", repoId: repo.id, relDir: entry.relPath });
+                        if (!isOpen) onToggleRepoDir(repo.id, entry.relPath);
+                        onStartCreateEntry(repo.id, entry.relPath, "dir");
+                      },
+                    },
+                    { type: "separator" },
+                    {
+                      label: "Sao chép đường dẫn tương đối",
+                      onClick: () => void navigator.clipboard.writeText(entry.relPath),
+                    },
+                    {
+                      label: "Đổi tên",
+                      onClick: () =>
+                        onOpenRenameEntry(
+                          repo.id,
+                          entry.relPath,
+                          true,
+                          entry.name,
+                          rect.left + rect.width / 2,
+                          rect.bottom,
+                        ),
+                    },
+                    { type: "separator" },
+                    {
+                      label: "Xoá khỏi đĩa",
+                      danger: true,
+                      onClick: () =>
+                        onRequestDeleteEntry({
+                          repoId: repo.id,
+                          relPath: entry.relPath,
+                          fullPath: `${repo.rootPath}/${entry.relPath}`,
+                          name: entry.name,
+                          isDir: true,
+                        }),
+                    },
+                  ],
+                });
+              }}
+              style={{ paddingLeft: `${depth * 12 + 12}px` }}
+              className={`group flex items-center gap-1 rounded py-1 pr-1.5 text-xs transition-colors ${
+                dragOverRepoKey === dirKey
+                  ? "bg-primary/20 ring-1 ring-primary"
+                  : isSelected
+                    ? "bg-secondary font-medium text-foreground"
+                    : "text-foreground/85 hover:bg-muted"
+              }`}
             >
-              {isOpen ? (
-                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-sky-500/80" />
-              ) : (
-                <Folder className="h-3.5 w-3.5 shrink-0 text-sky-500/80" />
-              )}
-              <span className="truncate">{entry.name}</span>
+              <button
+                type="button"
+                onClick={() => onToggleRepoDir(repo.id, entry.relPath)}
+                className="flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground"
+                aria-label={isOpen ? `Thu gọn ${entry.name}` : `Mở ${entry.name}`}
+              >
+                {isOpen ? (
+                  <ChevronDown className="h-3 w-3" />
+                ) : (
+                  <ChevronRight className="h-3 w-3" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSelectScope({ kind: "repo", repoId: repo.id, relDir: entry.relPath });
+                  if (!isOpen) onToggleRepoDir(repo.id, entry.relPath);
+                }}
+                className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+              >
+                {isOpen ? (
+                  <FolderOpen className="h-3.5 w-3.5 shrink-0 text-sky-500/80" />
+                ) : (
+                  <Folder className="h-3.5 w-3.5 shrink-0 text-sky-500/80" />
+                )}
+                <span className="truncate">{entry.name}</span>
+              </button>
+              <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+                <button
+                  type="button"
+                  title="Tạo file .md trong thư mục này"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectScope({ kind: "repo", repoId: repo.id, relDir: entry.relPath });
+                    if (!isOpen) onToggleRepoDir(repo.id, entry.relPath);
+                    onStartCreateEntry(repo.id, entry.relPath, "file");
+                  }}
+                  className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                >
+                  <FilePlus2 className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  title="Tạo thư mục con"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectScope({ kind: "repo", repoId: repo.id, relDir: entry.relPath });
+                    if (!isOpen) onToggleRepoDir(repo.id, entry.relPath);
+                    onStartCreateEntry(repo.id, entry.relPath, "dir");
+                  }}
+                  className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                >
+                  <FolderPlus className="h-3 w-3" />
+                </button>
+              </div>
               {dirty && (
-                <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500/80" />
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500/80 group-hover:hidden" />
               )}
-            </button>
+            </div>
+            {isOpen && renderRepoSubtree(repo, entry.relPath, depth + 1)}
           </div>
-          {isOpen && renderRepoSubtree(repo, entry.relPath, depth + 1)}
+        );
+      }
+
+      // File (.md / ảnh) nằm trong dự án hoặc thư mục
+      const gitSt = gitLookupByRepo[repo.id]?.fileMap.get(entry.relPath);
+      return (
+        <div
+          key={entry.relPath}
+          draggable
+          onDragStart={(e) => {
+            e.stopPropagation();
+            e.dataTransfer.setData(
+              "application/x-northpad-md-repo",
+              JSON.stringify({ repoId: repo.id, relPath: entry.relPath, isDir: false }),
+            );
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const rect = e.currentTarget.getBoundingClientRect();
+            onOpenContextMenu({
+              x: e.clientX,
+              y: e.clientY,
+              items: [
+                {
+                  label: "Mở tệp",
+                  onClick: () => onOpenFile(repo.id, entry.relPath),
+                },
+                { type: "separator" },
+                {
+                  label: "Sao chép đường dẫn tương đối",
+                  onClick: () => void navigator.clipboard.writeText(entry.relPath),
+                },
+                {
+                  label: "Đổi tên",
+                  onClick: () =>
+                    onOpenRenameEntry(
+                      repo.id,
+                      entry.relPath,
+                      false,
+                      entry.name,
+                      rect.left + rect.width / 2,
+                      rect.bottom,
+                    ),
+                },
+                { type: "separator" },
+                {
+                  label: "Xoá khỏi đĩa",
+                  danger: true,
+                  onClick: () =>
+                    onRequestDeleteEntry({
+                      repoId: repo.id,
+                      relPath: entry.relPath,
+                      fullPath: `${repo.rootPath}/${entry.relPath}`,
+                      name: entry.name,
+                      isDir: false,
+                    }),
+                },
+              ],
+            });
+          }}
+          style={{ paddingLeft: `${depth * 12 + 28}px` }}
+          className="flex items-center gap-1.5 rounded py-0.5 pr-1.5 text-xs text-foreground/80 transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <button
+            type="button"
+            onClick={() => onOpenFile(repo.id, entry.relPath)}
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            title={entry.relPath}
+          >
+            {entry.isImage ? (
+              <ImageIcon className="h-3.5 w-3.5 shrink-0 text-emerald-500/80" />
+            ) : (
+              <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            )}
+            <span className="truncate">{entry.name}</span>
+          </button>
+          {gitSt && (
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500/80" />
+          )}
         </div>
       );
     });
@@ -310,9 +445,10 @@ export function ProjectFolderTree({
                     y: e.clientY,
                     items: [
                       {
-                        label: "Tạo file mới trong dự án",
+                        label: "Tạo file .md mới trong dự án",
                         onClick: () => {
                           onSelectScope({ kind: "repo", repoId: repo.id, relDir: "" });
+                          if (!isExp) onToggleRepoNode(repo.id);
                           onStartCreateEntry(repo.id, "", "file");
                         },
                       },
@@ -320,6 +456,7 @@ export function ProjectFolderTree({
                         label: "Tạo thư mục mới",
                         onClick: () => {
                           onSelectScope({ kind: "repo", repoId: repo.id, relDir: "" });
+                          if (!isExp) onToggleRepoNode(repo.id);
                           onStartCreateEntry(repo.id, "", "dir");
                         },
                       },
@@ -350,7 +487,7 @@ export function ProjectFolderTree({
                     ],
                   });
                 }}
-                className={`flex items-center gap-1 rounded py-1 pr-1.5 text-xs transition-colors ${
+                className={`group flex items-center gap-1 rounded py-1 pr-1.5 text-xs transition-colors ${
                   dragOverRepoKey === rootDropKey
                     ? "bg-primary/20 ring-1 ring-primary"
                     : isSelected
@@ -384,12 +521,40 @@ export function ProjectFolderTree({
                     }`}
                   />
                   <span className="truncate">{repo.name}</span>
-                  {repo.isGit && (
-                    <span className="ml-auto rounded bg-orange-500/15 px-1 text-[9px] text-orange-600 dark:text-orange-400">
-                      Git
-                    </span>
-                  )}
                 </button>
+                <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+                  <button
+                    type="button"
+                    title="Tạo file .md ngay trong dự án"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectScope({ kind: "repo", repoId: repo.id, relDir: "" });
+                      if (!isExp) onToggleRepoNode(repo.id);
+                      onStartCreateEntry(repo.id, "", "file");
+                    }}
+                    className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                  >
+                    <FilePlus2 className="h-3 w-3" />
+                  </button>
+                  <button
+                    type="button"
+                    title="Tạo thư mục trong dự án"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectScope({ kind: "repo", repoId: repo.id, relDir: "" });
+                      if (!isExp) onToggleRepoNode(repo.id);
+                      onStartCreateEntry(repo.id, "", "dir");
+                    }}
+                    className="rounded p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
+                  >
+                    <FolderPlus className="h-3 w-3" />
+                  </button>
+                </div>
+                {repo.isGit && (
+                  <span className="ml-auto rounded bg-orange-500/15 px-1 text-[9px] text-orange-600 group-hover:hidden dark:text-orange-400">
+                    Git
+                  </span>
+                )}
               </div>
               {isExp && renderRepoSubtree(repo, "", 1)}
             </div>

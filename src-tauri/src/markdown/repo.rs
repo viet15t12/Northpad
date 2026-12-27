@@ -92,32 +92,121 @@ pub fn resolve_within_root(root_path: &Path, rel_path: &str) -> Result<PathBuf, 
     Ok(canonical_target)
 }
 
+/// Kiểm tra từng segment trong đường dẫn tương đối: chặn tên không hợp lệ, `..`, `.git`, ký tự cấm.
+pub fn validate_entry_rel_path(rel_path: &str) -> Result<String, String> {
+    let trimmed = rel_path.trim();
+    if trimmed.is_empty() {
+        return Err("Tên tệp hoặc thư mục không được để trống".to_string());
+    }
+    if trimmed.starts_with('/') || trimmed.starts_with('\\') || trimmed.contains('\\') {
+        return Err("Đường dẫn không hợp lệ (không được chứa ký tự \\ hoặc bắt đầu bằng /)".to_string());
+    }
+
+    const RESERVED: &[&str] = &[
+        "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7",
+        "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+    ];
+
+    let mut clean_segments: Vec<&str> = Vec::new();
+    for raw_seg in trimmed.split('/') {
+        if raw_seg.is_empty() {
+            return Err("Đường dẫn chứa đoạn rỗng không hợp lệ".to_string());
+        }
+        if raw_seg == "." || raw_seg == ".." {
+            return Err("Không cho phép dùng '.' hoặc '..' trong đường dẫn".to_string());
+        }
+        if raw_seg.ends_with('.') || raw_seg.ends_with(' ') || raw_seg.starts_with(' ') {
+            return Err("Tên không được bắt đầu bằng khoảng trắng hoặc kết thúc bằng dấu chấm/khoảng trắng".to_string());
+        }
+        if raw_seg
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+        {
+            return Err("Tên chứa ký tự không hợp lệ (< > : \" | ? *)".to_string());
+        }
+        let lower = raw_seg.to_ascii_lowercase();
+        if lower == ".git" || lower == "node_modules" {
+            return Err(format!("Không được thao tác trực tiếp với thư mục hệ thống '{raw_seg}'"));
+        }
+        let stem = lower.split('.').next().unwrap_or("");
+        if RESERVED.contains(&stem) {
+            return Err(format!("Tên '{raw_seg}' thuộc danh sách tên hệ thống không hợp lệ"));
+        }
+        clean_segments.push(raw_seg);
+    }
+
+    if clean_segments.is_empty() {
+        return Err("Đường dẫn không được để trống".to_string());
+    }
+    Ok(clean_segments.join("/"))
+}
+
 /// Kiểm tra đường dẫn mới (chưa tồn tại) để tạo file/thư mục an toàn bên trong `root_path`.
 pub fn resolve_new_within_root(root_path: &Path, rel_path: &str) -> Result<PathBuf, String> {
     let canonical_root = root_path
         .canonicalize()
         .map_err(|e| format!("không đọc được thư mục gốc: {e}"))?;
-    let rel = Path::new(rel_path.trim_start_matches('/'));
-    if rel.as_os_str().is_empty() {
-        return Err("Đường dẫn mới không được để trống".to_string());
-    }
+    let clean_rel = validate_entry_rel_path(rel_path)?;
+    let rel = Path::new(&clean_rel);
     for comp in rel.components() {
         if matches!(comp, Component::ParentDir | Component::RootDir | Component::Prefix(_)) {
             return Err("Đường dẫn không hợp lệ".to_string());
         }
     }
     let full = canonical_root.join(rel);
-    if let Some(parent) = full.parent() {
-        if parent.exists() {
-            let cp = parent
+    // Kiểm tra mọi thư mục cha đã tồn tại trên đĩa để chống symlink thoát khỏi repo
+    let mut ancestor = full.parent();
+    while let Some(dir) = ancestor {
+        if dir.exists() {
+            let cp = dir
                 .canonicalize()
                 .map_err(|e| format!("không đọc được thư mục cha: {e}"))?;
             if !cp.starts_with(&canonical_root) {
                 return Err("Thư mục cha vượt ra ngoài thư mục cho phép".to_string());
             }
+            break;
         }
+        ancestor = dir.parent();
     }
     Ok(full)
+}
+
+/// Đếm số tệp không hiển thị mặc định (file ẩn/định dạng khác, bỏ qua `.git`) bên trong một thư mục
+/// để cảnh báo người dùng trước khi xoá thư mục khỏi đĩa.
+pub fn count_dir_hidden_entries(root_path: &Path, rel_dir: &str) -> Result<usize, String> {
+    let target_dir = resolve_within_root(root_path, rel_dir)?;
+    if !target_dir.is_dir() {
+        return Ok(0);
+    }
+    let mut hidden_count = 0usize;
+    let mut stack = vec![target_dir];
+    while let Some(dir) = stack.pop() {
+        let Ok(read) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for item in read.flatten() {
+            let path = item.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if name == ".git" {
+                continue;
+            }
+            let Ok(ft) = item.file_type() else {
+                continue;
+            };
+            if ft.is_dir() {
+                if IGNORED_DIRS.contains(&name) {
+                    hidden_count += 1;
+                } else {
+                    stack.push(path);
+                }
+            } else if !is_default_visible_file(&path) {
+                hidden_count += 1;
+            }
+        }
+    }
+    Ok(hidden_count)
 }
 
 fn to_rel_unix(root: &Path, target: &Path) -> String {
@@ -313,4 +402,74 @@ fn parse_image_dimensions(bytes: &[u8]) -> Option<(Option<u32>, Option<u32>)> {
         }
     }
     None
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_temp_project(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "northpad-repo-test-{label}-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn validates_entry_paths_and_rejects_traversal_and_invalid_names() {
+        assert_eq!(validate_entry_rel_path("ghi-chu.md").unwrap(), "ghi-chu.md");
+        assert_eq!(
+            validate_entry_rel_path("Thư mục A/Thư mục con/bai-2.md").unwrap(),
+            "Thư mục A/Thư mục con/bai-2.md"
+        );
+
+        assert!(validate_entry_rel_path("").is_err());
+        assert!(validate_entry_rel_path("../secret.md").is_err());
+        assert!(validate_entry_rel_path("a/../b.md").is_err());
+        assert!(validate_entry_rel_path("/etc/passwd").is_err());
+        assert!(validate_entry_rel_path("a\\b.md").is_err());
+        assert!(validate_entry_rel_path(".git/config").is_err());
+        assert!(validate_entry_rel_path("bad*name.md").is_err());
+        assert!(validate_entry_rel_path("CON.md").is_err());
+    }
+
+    #[test]
+    fn lists_nested_project_tree_hides_git_and_counts_hidden_files() {
+        let root = make_temp_project("tree");
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::write(root.join(".git/HEAD"), "ref: refs/heads/main").unwrap();
+        fs::write(root.join("ghi-chu.md"), "# Root note").unwrap();
+
+        fs::create_dir_all(root.join("Thu muc A/Thu muc con")).unwrap();
+        fs::write(root.join("Thu muc A/bai-1.md"), "# Bai 1").unwrap();
+        fs::write(root.join("Thu muc A/Thu muc con/bai-2.md"), "# Bai 2").unwrap();
+        fs::write(root.join("Thu muc A/Thu muc con/hidden.json"), "{}").unwrap();
+
+        let root_entries = list_dir_entries(&root, "", false).unwrap();
+        let root_names: Vec<&str> = root_entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(root_names, vec!["Thu muc A", "ghi-chu.md"]);
+        assert!(!root_names.contains(&".git"));
+
+        let a_entries = list_dir_entries(&root, "Thu muc A", false).unwrap();
+        let a_names: Vec<&str> = a_entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(a_names, vec!["Thu muc con", "bai-1.md"]);
+
+        let sub_entries = list_dir_entries(&root, "Thu muc A/Thu muc con", false).unwrap();
+        let sub_names: Vec<&str> = sub_entries.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(sub_names, vec!["bai-2.md"]);
+
+        assert_eq!(count_dir_hidden_entries(&root, "Thu muc A").unwrap(), 1);
+        assert_eq!(
+            count_dir_hidden_entries(&root, "Thu muc A/Thu muc con").unwrap(),
+            1
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

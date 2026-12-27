@@ -6,7 +6,10 @@ use tauri::State;
 
 use crate::markdown::{
     now_ms,
-    repo::{list_dir_entries, resolve_new_within_root, resolve_within_root, MdRepoEntry},
+    repo::{
+        count_dir_hidden_entries, list_dir_entries, resolve_new_within_root, resolve_within_root,
+        validate_entry_rel_path, MdRepoEntry,
+    },
     vault::write_atomic,
     MarkdownState,
 };
@@ -32,13 +35,17 @@ pub fn md_repo_create_file(
     initial_content: Option<String>,
 ) -> Result<String, String> {
     let root = get_repo_root(&state, &repo_id)?;
-    let target = resolve_new_within_root(&root, &rel_path)?;
+    let clean_rel = validate_entry_rel_path(&rel_path)?;
+    let target = resolve_new_within_root(&root, &clean_rel)?;
     if target.exists() {
-        return Err("File đã tồn tại".to_string());
+        return Err("File đã tồn tại, không ghi đè".to_string());
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("Không tạo được thư mục cha: {e}"))?;
     }
     let content = initial_content.unwrap_or_default();
     write_atomic(&target, content.as_bytes())?;
-    Ok(rel_path.trim_start_matches('/').to_string())
+    Ok(clean_rel)
 }
 
 #[tauri::command]
@@ -48,12 +55,23 @@ pub fn md_repo_create_dir(
     rel_path: String,
 ) -> Result<String, String> {
     let root = get_repo_root(&state, &repo_id)?;
-    let target = resolve_new_within_root(&root, &rel_path)?;
+    let clean_rel = validate_entry_rel_path(&rel_path)?;
+    let target = resolve_new_within_root(&root, &clean_rel)?;
     if target.exists() {
         return Err("Thư mục đã tồn tại".to_string());
     }
     fs::create_dir_all(&target).map_err(|e| format!("Không tạo được thư mục: {e}"))?;
-    Ok(rel_path.trim_start_matches('/').to_string())
+    Ok(clean_rel)
+}
+
+#[tauri::command]
+pub fn md_repo_dir_hidden_count(
+    state: State<'_, MarkdownState>,
+    repo_id: String,
+    rel_dir: String,
+) -> Result<usize, String> {
+    let root = get_repo_root(&state, &repo_id)?;
+    count_dir_hidden_entries(&root, &rel_dir)
 }
 
 #[tauri::command]

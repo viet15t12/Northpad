@@ -57,6 +57,7 @@ import {
   type MarkdownLibraryLayout,
 } from "./libraryLayout";
 import { ProjectFolderTree } from "./ProjectFolderTree";
+import { validateRepoEntryCreation } from "./repoEntryValidation";
 
 type MdRenameTargetPayload =
   | { kind: "folder"; id: string; originalName: string }
@@ -165,6 +166,7 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
     parentRel: string;
     kind: "file" | "dir";
     value: string;
+    error?: string | null;
   } | null>(null);
   const [renameTarget, setRenameTarget] = useState<MdRenameTarget | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -185,6 +187,8 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
     relPath: string;
     fullPath: string;
     name: string;
+    isDir?: boolean;
+    hiddenCount?: number;
   } | null>(null);
 
   // Maps & lookups
@@ -336,19 +340,50 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
     setCreatingFolderParent(undefined);
   };
 
+  const requestDeleteRepoEntry = async (entry: {
+    repoId: string;
+    relPath: string;
+    fullPath: string;
+    name: string;
+    isDir?: boolean;
+  }) => {
+    let hiddenCount = 0;
+    if (entry.isDir && isTauriRuntime()) {
+      try {
+        hiddenCount = await markdownApi.repoDirHiddenCount(entry.repoId, entry.relPath);
+      } catch {
+        hiddenCount = 0;
+      }
+    }
+    setDeletingEntry({ ...entry, hiddenCount });
+  };
+
   const submitCreateRepoEntry = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!creatingRepoEntry) return;
-    const name = creatingRepoEntry.value.trim();
-    if (name) {
-      const rel = creatingRepoEntry.parentRel
-        ? `${creatingRepoEntry.parentRel}/${name}`
-        : name;
-      if (creatingRepoEntry.kind === "file") {
-        await createRepoFile(creatingRepoEntry.repoId, rel);
-      } else {
-        await createRepoDir(creatingRepoEntry.repoId, rel);
+    const existingEntries =
+      repoTreeCache[`${creatingRepoEntry.repoId}:${creatingRepoEntry.parentRel}`];
+    const check = validateRepoEntryCreation({
+      rawName: creatingRepoEntry.value,
+      kind: creatingRepoEntry.kind,
+      parentRel: creatingRepoEntry.parentRel,
+      existingEntries,
+    });
+    if (!check.ok) {
+      setCreatingRepoEntry({ ...creatingRepoEntry, error: check.error });
+      return;
+    }
+    if (creatingRepoEntry.kind === "file") {
+      await createRepoFile(creatingRepoEntry.repoId, check.relPath);
+    } else {
+      await createRepoDir(creatingRepoEntry.repoId, check.relPath);
+      if (creatingRepoEntry.parentRel) {
+        setExpandedDirs((m) => ({
+          ...m,
+          [`${creatingRepoEntry.repoId}:${creatingRepoEntry.parentRel}`]: true,
+        }));
       }
+      setExpandedRepos((m) => ({ ...m, [creatingRepoEntry.repoId]: true }));
     }
     setCreatingRepoEntry(null);
   };
@@ -726,6 +761,7 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
             expandedDirs={expandedDirs}
             dragOverRepoKey={dragOverRepoKey}
             onSelectScope={setScope}
+            onOpenFile={(repoId, relPath) => void openRepoFile(repoId, relPath)}
             onCollapseAll={() => {
               setExpandedRepos({});
               setExpandedDirs({});
@@ -746,7 +782,7 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
                 anchorY,
               )
             }
-            onRequestDeleteEntry={(entry) => setDeletingEntry(entry)}
+            onRequestDeleteEntry={(entry) => void requestDeleteRepoEntry(entry)}
             onOpenGitPanel={() => setSidebarTab("git")}
             onGitInitRepo={(repoId) => void handleGitInitRepo(repoId)}
             onReloadRepoDir={(repoId, relDir) => void loadRepoDir(repoId, relDir)}
@@ -1188,37 +1224,49 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           {/* Inline create file/dir in Repo */}
           {creatingRepoEntry && scope.kind === "repo" && creatingRepoEntry.repoId === scope.repoId && (
-            <form onSubmit={submitCreateRepoEntry} className="mb-3 flex items-center gap-2 rounded-md border bg-muted/30 p-2">
-              <span className="text-xs text-muted-foreground">
-                {creatingRepoEntry.kind === "file" ? "Tên tệp mới:" : "Tên thư mục mới:"}
-              </span>
-              <input
-                autoFocus
-                value={creatingRepoEntry.value}
-                onChange={(e) =>
-                  setCreatingRepoEntry({ ...creatingRepoEntry, value: e.target.value })
-                }
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    e.preventDefault();
-                    setCreatingRepoEntry(null);
+            <form
+              onSubmit={submitCreateRepoEntry}
+              className="mb-3 space-y-1.5 rounded-md border bg-muted/30 p-2"
+            >
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-muted-foreground">
+                  {creatingRepoEntry.kind === "file" ? "Tên tệp mới:" : "Tên thư mục mới:"}
+                </span>
+                <input
+                  autoFocus
+                  value={creatingRepoEntry.value}
+                  onChange={(e) =>
+                    setCreatingRepoEntry({
+                      ...creatingRepoEntry,
+                      value: e.target.value,
+                      error: null,
+                    })
                   }
-                }}
-                placeholder={creatingRepoEntry.kind === "file" ? "ghi-chu.md" : "tai-lieu"}
-                className="h-7 flex-1 rounded border bg-background px-2 text-xs outline-none focus:border-primary"
-              />
-              <Button type="submit" size="sm" className="h-7 text-xs">
-                Tạo
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="h-7 text-xs"
-                onClick={() => setCreatingRepoEntry(null)}
-              >
-                Huỷ
-              </Button>
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setCreatingRepoEntry(null);
+                    }
+                  }}
+                  placeholder={creatingRepoEntry.kind === "file" ? "ghi-chu.md" : "tai-lieu"}
+                  className="h-7 flex-1 rounded border bg-background px-2 text-xs outline-none focus:border-primary"
+                />
+                <Button type="submit" size="sm" className="h-7 text-xs">
+                  Tạo
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-7 text-xs"
+                  onClick={() => setCreatingRepoEntry(null)}
+                >
+                  Huỷ
+                </Button>
+              </div>
+              {creatingRepoEntry.error && (
+                <p className="text-[11px] text-destructive">{creatingRepoEntry.error}</p>
+              )}
             </form>
           )}
 
@@ -1832,7 +1880,11 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
       )}
       {deletingEntry && (
         <DeleteFileConfirmModal
-          title={deletingEntry.name}
+          title={
+            deletingEntry.hiddenCount && deletingEntry.hiddenCount > 0
+              ? `${deletingEntry.name} (cảnh báo: còn ${deletingEntry.hiddenCount} tệp không hiển thị bên trong)`
+              : deletingEntry.name
+          }
           fileType="Markdown"
           filePath={deletingEntry.fullPath}
           allowUnlink={false}
