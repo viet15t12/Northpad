@@ -18,10 +18,16 @@ export type MarkdownInlineAction =
   | "h1"
   | "h2"
   | "h3"
+  | "h4"
+  | "h5"
+  | "h6"
   | "bold"
   | "italic"
   | "strikethrough"
   | "inlineCode"
+  | "superscript"
+  | "subscript"
+  | "kbd"
   | "link"
   | "codeBlock"
   | "quote"
@@ -90,7 +96,7 @@ export function prefixSelectedLines(view: EditorView, prefix: string): boolean {
   return true;
 }
 
-export function setHeadingLevel(view: EditorView, level: 1 | 2 | 3): boolean {
+export function setHeadingLevel(view: EditorView, level: 1 | 2 | 3 | 4 | 5 | 6): boolean {
   const { state } = view;
   const line = state.doc.lineAt(state.selection.main.head);
   const existing = /^(#{1,6})\s+/.exec(line.text);
@@ -121,6 +127,12 @@ export function runMarkdownAction(view: EditorView, action: MarkdownInlineAction
       return setHeadingLevel(view, 2);
     case "h3":
       return setHeadingLevel(view, 3);
+    case "h4":
+      return setHeadingLevel(view, 4);
+    case "h5":
+      return setHeadingLevel(view, 5);
+    case "h6":
+      return setHeadingLevel(view, 6);
     case "bold":
       return wrapWithMarkers(view, "**", "**", "chữ đậm");
     case "italic":
@@ -129,6 +141,12 @@ export function runMarkdownAction(view: EditorView, action: MarkdownInlineAction
       return wrapWithMarkers(view, "~~", "~~", "gạch ngang");
     case "inlineCode":
       return wrapWithMarkers(view, "`", "`", "code");
+    case "superscript":
+      return wrapWithMarkers(view, "<sup>", "</sup>", "chỉ số trên");
+    case "subscript":
+      return wrapWithMarkers(view, "<sub>", "</sub>", "chỉ số dưới");
+    case "kbd":
+      return wrapWithMarkers(view, "<kbd>", "</kbd>", "Ctrl");
     case "link": {
       const { from, to } = view.state.selection.main;
       const sel = view.state.sliceDoc(from, to) || "tiêu đề liên kết";

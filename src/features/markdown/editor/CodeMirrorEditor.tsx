@@ -17,7 +17,13 @@ import {
   search,
   searchKeymap,
 } from "@codemirror/search";
-import { Annotation, EditorState, Compartment, RangeSetBuilder } from "@codemirror/state";
+import {
+  Annotation,
+  Compartment,
+  EditorState,
+  type Extension,
+  RangeSetBuilder,
+} from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -36,6 +42,7 @@ import { useAppStore } from "@/store/useAppStore";
 import { useMarkdownStore, type MdTabState } from "@/store/useMarkdownStore";
 import { MdContextMenu, type MdContextMenuItem } from "../components/MdContextMenu";
 import { sanitizeInlineColorStyle } from "../preview/markdownRenderer";
+import { parseBooleanSetting } from "./editorLayoutConfig";
 import {
   applyColorToSelection,
   findMathAtCursor,
@@ -108,6 +115,7 @@ export interface CodeMirrorEditorProps {
   onOpenLink?: (href: string) => void;
   onOpenWikilink?: (target: string, heading: string | null) => void;
   onHoverWikilink?: (info: WikilinkHoverInfo | null) => void;
+  onToggleWordWrap?: () => void;
 }
 
 function extractMarkdownLinkAtPos(
@@ -149,7 +157,17 @@ function extractMarkdownLinkAtPos(
 
 const highlightCompartment = new Compartment();
 const fontSizeCompartment = new Compartment();
+const wordWrapCompartment = new Compartment();
+const lineNumbersCompartment = new Compartment();
 const externalSyncAnnotation = Annotation.define<boolean>();
+
+export function createWordWrapExtension(enabled: boolean): Extension {
+  return enabled ? EditorView.lineWrapping : [];
+}
+
+export function createLineNumbersExtension(enabled: boolean): Extension {
+  return enabled ? lineNumbers() : [];
+}
 
 function buildFontSizeTheme(px: number) {
   return EditorView.theme({
@@ -413,6 +431,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       onOpenLink,
       onOpenWikilink,
       onHoverWikilink,
+      onToggleWordWrap,
     } = props;
     const hostRef = useRef<HTMLDivElement | null>(null);
     const viewRef = useRef<EditorView | null>(null);
@@ -426,6 +445,10 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       y: number;
       items: MdContextMenuItem[];
     } | null>(null);
+    const wordWrapSetting = useMarkdownStore((s) => s.settings["editor.wordWrap"]);
+    const lineNumbersSetting = useMarkdownStore((s) => s.settings["editor.lineNumbers"]);
+    const wordWrap = parseBooleanSetting(wordWrapSetting, true);
+    const showLineNumbers = parseBooleanSetting(lineNumbersSetting, true);
     const appTheme = useAppStore((s) => s.theme);
     const isDark =
       appTheme === "dark" ||
@@ -442,6 +465,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       onOpenLink,
       onOpenWikilink,
       onHoverWikilink,
+      onToggleWordWrap,
       title: tab.title,
     });
     callbacksRef.current = {
@@ -454,6 +478,7 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       onOpenLink,
       onOpenWikilink,
       onHoverWikilink,
+      onToggleWordWrap,
       title: tab.title,
     };
 
@@ -559,17 +584,21 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       const host = hostRef.current;
       if (!host) return;
 
+      const initialSettings = useMarkdownStore.getState().settings;
+      const initialWordWrap = parseBooleanSetting(initialSettings["editor.wordWrap"], true);
+      const initialLineNumbers = parseBooleanSetting(initialSettings["editor.lineNumbers"], true);
+
       const state = EditorState.create({
         doc: tab.content,
         extensions: [
-          lineNumbers(),
+          lineNumbersCompartment.of(createLineNumbersExtension(initialLineNumbers)),
           createMarkdownFoldExtension(),
           highlightActiveLine(),
           drawSelection(),
           history(),
           search({ top: true }),
           highlightSelectionMatches(),
-          EditorView.lineWrapping,
+          wordWrapCompartment.of(createWordWrapExtension(initialWordWrap)),
           markdown({ base: markdownLanguage, codeLanguages: languages }),
           highlightCompartment.of(
             syntaxHighlighting(isDark ? markdownDarkHighlightStyle : markdownLightHighlightStyle),
@@ -641,6 +670,13 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
             {
               key: "Alt-Shift-f",
               run: (v) => runTableAction(v, "format"),
+            },
+            {
+              key: "Alt-z",
+              run: () => {
+                callbacksRef.current.onToggleWordWrap?.();
+                return true;
+              },
             },
             {
               key: "Enter",
@@ -818,6 +854,24 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
         ),
       });
     }, [isDark]);
+
+    // Cập nhật ngắt dòng (Word Wrap) trực tiếp qua Compartment (không remount EditorView)
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch({
+        effects: wordWrapCompartment.reconfigure(createWordWrapExtension(wordWrap)),
+      });
+    }, [wordWrap]);
+
+    // Cập nhật hiển thị số dòng qua Compartment (giữ nguyên foldGutter)
+    useEffect(() => {
+      const view = viewRef.current;
+      if (!view) return;
+      view.dispatch({
+        effects: lineNumbersCompartment.reconfigure(createLineNumbersExtension(showLineNumbers)),
+      });
+    }, [showLineNumbers]);
 
     // Đồng bộ nếu nội dung nạp bất đồng bộ từ đĩa sau khi tab mở
     useEffect(() => {

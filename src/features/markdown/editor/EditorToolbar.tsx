@@ -1,24 +1,37 @@
-// Thanh công cụ định dạng nhanh (Compact Toolbar) + nút nâng cao (Màu chữ/nền, Lưới bảng, Công thức Σ, Viết tắt) + View Mode.
+// Thanh công cụ định dạng 1 hàng (Compact Single-Row Toolbar):
+// - Cụm trái cuộn ngang (min-w-0 flex-1 overflow-x-auto) cho nút định dạng chính
+// - Nút tràn `⋯` và cụm phải (Sync Scroll, Chế độ xem & Tỉ lệ chia soạn:xem, Trình duyệt, Chế độ tập trung)
+//   nằm ngoài vùng cuộn để popover/dropdown không bao giờ bị cắt.
 
 import { useEffect, useRef, useState } from "react";
 import {
   Bold,
+  Check,
   CheckSquare,
+  ChevronDown,
   Code,
   Columns2,
   Eye,
   FileCode,
   Globe,
+  Hash,
   Heading1,
   Heading2,
   Heading3,
+  Heading4,
+  Heading5,
+  Heading6,
   Highlighter,
   Italic,
+  Keyboard,
   Link2,
   Link2Off,
   List,
   ListOrdered,
+  Maximize2,
+  Minimize2,
   Minus,
+  MoreHorizontal,
   Palette,
   PenLine,
   Quote,
@@ -27,11 +40,15 @@ import {
   Sigma,
   Sparkles,
   Strikethrough,
+  Subscript,
+  Superscript,
   Table2,
+  WrapText,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useMarkdownStore, type MdTabState } from "@/store/useMarkdownStore";
 import { ColorPicker } from "./ColorPicker";
+import { findNearestSplitPreset, SPLIT_RATIO_PRESETS } from "./editorLayoutConfig";
 import type { MarkdownInlineAction } from "./markdownActions";
 import { TableGridPicker } from "./TableGridPicker";
 
@@ -39,6 +56,10 @@ export interface EditorToolbarProps {
   tab: MdTabState;
   tablePickerOpen: boolean;
   browserPreviewActive: boolean;
+  splitRatio: number;
+  wordWrap: boolean;
+  showLineNumbers: boolean;
+  focusMode: boolean;
   onSetTablePickerOpen: (open: boolean) => void;
   onAction: (action: MarkdownInlineAction) => void;
   onApplyColor: (mode: "text" | "highlight", color: string | null) => void;
@@ -46,6 +67,10 @@ export interface EditorToolbarProps {
   onOpenMathPopup: () => void;
   onOpenSearch: () => void;
   onToggleBrowserPreview: () => void;
+  onSelectSplitRatio: (ratio: number) => void;
+  onToggleWordWrap: () => void;
+  onToggleLineNumbers: () => void;
+  onToggleFocusMode: () => void;
   onSave: () => void;
 }
 
@@ -53,6 +78,10 @@ export function EditorToolbar({
   tab,
   tablePickerOpen,
   browserPreviewActive,
+  splitRatio,
+  wordWrap,
+  showLineNumbers,
+  focusMode,
   onSetTablePickerOpen,
   onAction,
   onApplyColor,
@@ -60,6 +89,10 @@ export function EditorToolbar({
   onOpenMathPopup,
   onOpenSearch,
   onToggleBrowserPreview,
+  onSelectSplitRatio,
+  onToggleWordWrap,
+  onToggleLineNumbers,
+  onToggleFocusMode,
   onSave,
 }: EditorToolbarProps) {
   const {
@@ -72,19 +105,48 @@ export function EditorToolbar({
   } = useMarkdownStore();
 
   const [colorPopup, setColorPopup] = useState<"text" | "highlight" | null>(null);
+  const [overflowOpen, setOverflowOpen] = useState(false);
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [anchorLeft, setAnchorLeft] = useState<number>(8);
+
   const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const textColorBtnRef = useRef<HTMLButtonElement | null>(null);
+  const highlightBtnRef = useRef<HTMLButtonElement | null>(null);
+  const tableBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const anyPopupOpen = Boolean(colorPopup || tablePickerOpen || overflowOpen || viewMenuOpen);
+
+  const computeAnchorLeft = (btn: HTMLElement | null) => {
+    const bar = toolbarRef.current;
+    if (!bar || !btn) return 8;
+    const barRect = bar.getBoundingClientRect();
+    const btnRect = btn.getBoundingClientRect();
+    const raw = btnRect.left - barRect.left;
+    return Math.max(8, Math.min(raw, Math.max(8, barRect.width - 240)));
+  };
 
   useEffect(() => {
-    if (!colorPopup && !tablePickerOpen) return;
+    if (tablePickerOpen) {
+      setAnchorLeft(computeAnchorLeft(tableBtnRef.current));
+    }
+  }, [tablePickerOpen]);
+
+  useEffect(() => {
+    if (!anyPopupOpen) return;
     const onMouseDown = (e: MouseEvent) => {
       if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
         setColorPopup(null);
+        setOverflowOpen(false);
+        setViewMenuOpen(false);
         onSetTablePickerOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
         setColorPopup(null);
+        setOverflowOpen(false);
+        setViewMenuOpen(false);
         onSetTablePickerOpen(false);
       }
     };
@@ -94,7 +156,7 @@ export function EditorToolbar({
       window.removeEventListener("mousedown", onMouseDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [colorPopup, tablePickerOpen, onSetTablePickerOpen]);
+  }, [anyPopupOpen, onSetTablePickerOpen]);
 
   const recentColors: string[] = (() => {
     try {
@@ -113,17 +175,32 @@ export function EditorToolbar({
     }
   };
 
+  const closeAllPopups = () => {
+    setColorPopup(null);
+    setOverflowOpen(false);
+    setViewMenuOpen(false);
+    onSetTablePickerOpen(false);
+  };
+
+  const nearestPreset = findNearestSplitPreset(splitRatio);
+  const viewModeLabel =
+    tab.viewMode === "editor"
+      ? "Soạn"
+      : tab.viewMode === "preview"
+        ? "Xem trước"
+        : `Song song · ${nearestPreset}`;
+
   return (
     <div
       ref={toolbarRef}
-      className="relative flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-1 border-b bg-card/40 px-2 py-1"
+      className="relative flex h-9 shrink-0 flex-nowrap items-center gap-1 border-b bg-card/40 px-2"
     >
-      {/* Nhóm định dạng nhanh */}
-      <div className="flex flex-wrap items-center gap-0.5">
+      {/* Nhóm định dạng chính bên trái: cuộn ngang gọn trong 1 hàng */}
+      <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className="h-7 w-7 shrink-0"
           title="Lưu (Ctrl+S)"
           onClick={onSave}
         >
@@ -132,19 +209,19 @@ export function EditorToolbar({
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className="h-7 w-7 shrink-0"
           title="Tìm & Thay thế trong file (Ctrl+F)"
           onClick={onOpenSearch}
         >
           <Search className="h-3.5 w-3.5" />
         </Button>
 
-        <div className="mx-1 h-4 w-px bg-border" />
+        <div className="mx-1 h-4 w-px shrink-0 bg-border" />
 
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className="h-7 w-7 shrink-0"
           title="Tiêu đề 1"
           onClick={() => onAction("h1")}
         >
@@ -153,7 +230,7 @@ export function EditorToolbar({
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className="h-7 w-7 shrink-0"
           title="Tiêu đề 2"
           onClick={() => onAction("h2")}
         >
@@ -162,19 +239,19 @@ export function EditorToolbar({
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className="h-7 w-7 shrink-0"
           title="Tiêu đề 3"
           onClick={() => onAction("h3")}
         >
           <Heading3 className="h-3.5 w-3.5" />
         </Button>
 
-        <div className="mx-1 h-4 w-px bg-border" />
+        <div className="mx-1 h-4 w-px shrink-0 bg-border" />
 
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className="h-7 w-7 shrink-0"
           title="Đậm (Ctrl+B)"
           onClick={() => onAction("bold")}
         >
@@ -183,7 +260,7 @@ export function EditorToolbar({
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className="h-7 w-7 shrink-0"
           title="Nghiêng (Ctrl+I)"
           onClick={() => onAction("italic")}
         >
@@ -192,7 +269,7 @@ export function EditorToolbar({
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className="h-7 w-7 shrink-0"
           title="Gạch ngang (Ctrl+Shift+X)"
           onClick={() => onAction("strikethrough")}
         >
@@ -201,70 +278,53 @@ export function EditorToolbar({
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className="h-7 w-7 shrink-0"
           title="Inline Code (Ctrl+E)"
           onClick={() => onAction("inlineCode")}
         >
           <Code className="h-3.5 w-3.5" />
         </Button>
 
-        {/* Đổi màu chữ & tô nền (mục 3.7.1) */}
-        <div className="relative">
-          <Button
-            variant={colorPopup === "text" ? "secondary" : "ghost"}
-            size="icon"
-            className="h-7 w-7"
-            title="Màu chữ"
-            onClick={() => {
-              onSetTablePickerOpen(false);
-              setColorPopup((p) => (p === "text" ? null : "text"));
-            }}
-          >
-            <Palette className="h-3.5 w-3.5" />
-          </Button>
-          {colorPopup === "text" && (
-            <div className="absolute left-0 top-8 z-50">
-              <ColorPicker
-                mode="text"
-                recentColors={recentColors}
-                onSelect={(c) => handleSelectColor("text", c)}
-                onClose={() => setColorPopup(null)}
-              />
-            </div>
-          )}
-        </div>
+        <Button
+          ref={textColorBtnRef}
+          variant={colorPopup === "text" ? "secondary" : "ghost"}
+          size="icon"
+          className="h-7 w-7 shrink-0"
+          title="Màu chữ"
+          onClick={() => {
+            onSetTablePickerOpen(false);
+            setOverflowOpen(false);
+            setViewMenuOpen(false);
+            setAnchorLeft(computeAnchorLeft(textColorBtnRef.current));
+            setColorPopup((p) => (p === "text" ? null : "text"));
+          }}
+        >
+          <Palette className="h-3.5 w-3.5" />
+        </Button>
 
-        <div className="relative">
-          <Button
-            variant={colorPopup === "highlight" ? "secondary" : "ghost"}
-            size="icon"
-            className="h-7 w-7"
-            title="Tô màu nền (Highlight)"
-            onClick={() => {
-              onSetTablePickerOpen(false);
-              setColorPopup((p) => (p === "highlight" ? null : "highlight"));
-            }}
-          >
-            <Highlighter className="h-3.5 w-3.5" />
-          </Button>
-          {colorPopup === "highlight" && (
-            <div className="absolute left-0 top-8 z-50">
-              <ColorPicker
-                mode="highlight"
-                recentColors={recentColors}
-                onSelect={(c) => handleSelectColor("highlight", c)}
-                onClose={() => setColorPopup(null)}
-              />
-            </div>
-          )}
-        </div>
+        <Button
+          ref={highlightBtnRef}
+          variant={colorPopup === "highlight" ? "secondary" : "ghost"}
+          size="icon"
+          className="h-7 w-7 shrink-0"
+          title="Tô màu nền (Highlight)"
+          onClick={() => {
+            onSetTablePickerOpen(false);
+            setOverflowOpen(false);
+            setViewMenuOpen(false);
+            setAnchorLeft(computeAnchorLeft(highlightBtnRef.current));
+            setColorPopup((p) => (p === "highlight" ? null : "highlight"));
+          }}
+        >
+          <Highlighter className="h-3.5 w-3.5" />
+        </Button>
 
-        <div className="mx-1 h-4 w-px bg-border" />
+        <div className="mx-1 h-4 w-px shrink-0 bg-border" />
 
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className="h-7 w-7 shrink-0"
           title="Danh sách dấu chấm"
           onClick={() => onAction("bulletList")}
         >
@@ -273,7 +333,7 @@ export function EditorToolbar({
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className="h-7 w-7 shrink-0"
           title="Danh sách đánh số"
           onClick={() => onAction("numberedList")}
         >
@@ -282,7 +342,7 @@ export function EditorToolbar({
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className="h-7 w-7 shrink-0"
           title="Task List"
           onClick={() => onAction("taskList")}
         >
@@ -291,25 +351,7 @@ export function EditorToolbar({
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
-          title="Trích dẫn"
-          onClick={() => onAction("quote")}
-        >
-          <Quote className="h-3.5 w-3.5" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
-          title="Khối mã nguồn"
-          onClick={() => onAction("codeBlock")}
-        >
-          <FileCode className="h-3.5 w-3.5" />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7"
+          className="h-7 w-7 shrink-0"
           title="Chèn liên kết (Ctrl+K)"
           onClick={() => onAction("link")}
         >
@@ -318,55 +360,46 @@ export function EditorToolbar({
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
-          title="Đường kẻ ngang"
-          onClick={() => onAction("horizontalRule")}
+          className="h-7 w-7 shrink-0"
+          title="Khối mã nguồn"
+          onClick={() => onAction("codeBlock")}
         >
-          <Minus className="h-3.5 w-3.5" />
+          <FileCode className="h-3.5 w-3.5" />
         </Button>
 
-        <div className="mx-1 h-4 w-px bg-border" />
+        <div className="mx-1 h-4 w-px shrink-0 bg-border" />
 
-        {/* Lưới chèn bảng kiểu MS Word (mục 3.7.2) */}
-        <div className="relative">
-          <Button
-            variant={tablePickerOpen ? "secondary" : "ghost"}
-            size="icon"
-            className="h-7 w-7"
-            title="Chèn bảng (Alt+T)"
-            onClick={() => {
-              setColorPopup(null);
-              onSetTablePickerOpen(!tablePickerOpen);
-            }}
-          >
-            <Table2 className="h-3.5 w-3.5" />
-          </Button>
-          {tablePickerOpen && (
-            <div className="absolute left-0 top-8 z-50">
-              <TableGridPicker
-                onInsert={({ rows, cols }) => onInsertTable(rows, cols)}
-                onClose={() => onSetTablePickerOpen(false)}
-              />
-            </div>
-          )}
-        </div>
+        <Button
+          ref={tableBtnRef}
+          variant={tablePickerOpen ? "secondary" : "ghost"}
+          size="icon"
+          className="h-7 w-7 shrink-0"
+          title="Chèn bảng (Alt+T)"
+          onClick={() => {
+            setColorPopup(null);
+            setOverflowOpen(false);
+            setViewMenuOpen(false);
+            setAnchorLeft(computeAnchorLeft(tableBtnRef.current));
+            onSetTablePickerOpen(!tablePickerOpen);
+          }}
+        >
+          <Table2 className="h-3.5 w-3.5" />
+        </Button>
 
-        {/* Giao diện nổi nhập công thức Σ (mục 3.7.3) */}
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className="h-7 w-7 shrink-0"
           title="Chèn / sửa công thức toán (Ctrl+M)"
           onClick={onOpenMathPopup}
         >
           <Sigma className="h-3.5 w-3.5" />
         </Button>
 
-        {/* Cài đặt viết tắt (mục 3.8) */}
         <Button
           variant="ghost"
           size="icon"
-          className="h-7 w-7"
+          className="h-7 w-7 shrink-0"
           title="Cài đặt viết tắt (Snippets)"
           onClick={() => setSnippetModalOpen(true)}
         >
@@ -374,8 +407,140 @@ export function EditorToolbar({
         </Button>
       </div>
 
-      {/* Nhóm chế độ xem */}
-      <div className="flex items-center gap-1">
+      {/* Popover ColorPicker & TableGridPicker nằm NGOÀI vùng overflow-x-auto để không bị cắt */}
+      {colorPopup && (
+        <div className="absolute top-9 z-50" style={{ left: anchorLeft }}>
+          <ColorPicker
+            mode={colorPopup}
+            recentColors={recentColors}
+            onSelect={(c) => handleSelectColor(colorPopup, c)}
+            onClose={() => setColorPopup(null)}
+          />
+        </div>
+      )}
+
+      {tablePickerOpen && (
+        <div className="absolute top-9 z-50" style={{ left: anchorLeft }}>
+          <TableGridPicker
+            onInsert={({ rows, cols }) => onInsertTable(rows, cols)}
+            onClose={() => onSetTablePickerOpen(false)}
+          />
+        </div>
+      )}
+
+      {/* Nút menu tràn `⋯` (nằm ngoài vùng cuộn) */}
+      <div className="relative shrink-0">
+        <Button
+          variant={overflowOpen ? "secondary" : "ghost"}
+          size="icon"
+          className="h-7 w-7"
+          title="Định dạng mở rộng & Hiển thị"
+          onClick={() => {
+            setColorPopup(null);
+            setViewMenuOpen(false);
+            onSetTablePickerOpen(false);
+            setOverflowOpen((v) => !v);
+          }}
+        >
+          <MoreHorizontal className="h-3.5 w-3.5" />
+        </Button>
+
+        {overflowOpen && (
+          <div className="absolute right-0 top-8 z-50 w-56 rounded-lg border bg-popover p-1.5 text-xs text-popover-foreground shadow-lg">
+            <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+              Định dạng mở rộng
+            </div>
+            <div className="grid grid-cols-3 gap-0.5 pb-1">
+              {(
+                [
+                  { action: "h4", label: "H4", icon: Heading4 },
+                  { action: "h5", label: "H5", icon: Heading5 },
+                  { action: "h6", label: "H6", icon: Heading6 },
+                ] as const
+              ).map(({ action, label, icon: Icon }) => (
+                <button
+                  key={action}
+                  type="button"
+                  onClick={() => {
+                    onAction(action);
+                    setOverflowOpen(false);
+                  }}
+                  className="flex items-center justify-center gap-1 rounded px-2 py-1.5 hover:bg-accent hover:text-accent-foreground"
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+
+            {(
+              [
+                { action: "quote", label: "Trích dẫn (>)", icon: Quote },
+                { action: "horizontalRule", label: "Đường kẻ ngang (---)", icon: Minus },
+                { action: "superscript", label: "Chỉ số trên (sup)", icon: Superscript },
+                { action: "subscript", label: "Chỉ số dưới (sub)", icon: Subscript },
+                { action: "kbd", label: "Phím tắt (kbd)", icon: Keyboard },
+              ] as const
+            ).map(({ action, label, icon: Icon }) => (
+              <button
+                key={action}
+                type="button"
+                onClick={() => {
+                  onAction(action);
+                  setOverflowOpen(false);
+                }}
+                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-accent hover:text-accent-foreground"
+              >
+                <Icon className="h-3.5 w-3.5 text-muted-foreground" />
+                <span>{label}</span>
+              </button>
+            ))}
+
+            <div className="my-1 h-px bg-border" />
+            <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+              Hiển thị trình soạn thảo
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                onToggleWordWrap();
+                setOverflowOpen(false);
+              }}
+              className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left hover:bg-accent hover:text-accent-foreground"
+            >
+              <span className="inline-flex items-center gap-2">
+                <WrapText className="h-3.5 w-3.5 text-muted-foreground" />
+                <span>Ngắt dòng</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                <span>Alt+Z</span>
+                <Check className={`h-3.5 w-3.5 text-primary ${wordWrap ? "opacity-100" : "opacity-0"}`} />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onToggleLineNumbers();
+                setOverflowOpen(false);
+              }}
+              className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left hover:bg-accent hover:text-accent-foreground"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Hash className="h-3.5 w-3.5 text-muted-foreground" />
+                <span>Hiện số dòng</span>
+              </span>
+              <Check className={`h-3.5 w-3.5 text-primary ${showLineNumbers ? "opacity-100" : "opacity-0"}`} />
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="mx-0.5 h-4 w-px shrink-0 bg-border" />
+
+      {/* Cụm điều khiển khung nhìn bên phải (nằm ngoài vùng cuộn) */}
+      <div className="flex shrink-0 items-center gap-1">
         {tab.viewMode === "split" && (
           <Button
             variant={syncScroll ? "secondary" : "ghost"}
@@ -391,36 +556,96 @@ export function EditorToolbar({
             {syncScroll ? <Link2 className="h-3.5 w-3.5" /> : <Link2Off className="h-3.5 w-3.5" />}
           </Button>
         )}
-        <Button
-          variant={tab.viewMode === "editor" ? "secondary" : "ghost"}
-          size="sm"
-          className="h-7 gap-1 px-2 text-xs"
-          onClick={() => setTabViewMode(tab.id, "editor")}
-          title="Chỉ soạn thảo"
-        >
-          <PenLine className="h-3.5 w-3.5" />
-          Soạn
-        </Button>
-        <Button
-          variant={tab.viewMode === "split" ? "secondary" : "ghost"}
-          size="sm"
-          className="h-7 gap-1 px-2 text-xs"
-          onClick={() => setTabViewMode(tab.id, "split")}
-          title="Song song (Ctrl+\\)"
-        >
-          <Columns2 className="h-3.5 w-3.5" />
-          Song song
-        </Button>
-        <Button
-          variant={tab.viewMode === "preview" ? "secondary" : "ghost"}
-          size="sm"
-          className="h-7 gap-1 px-2 text-xs"
-          onClick={() => setTabViewMode(tab.id, "preview")}
-          title="Xem trước (Ctrl+Shift+V)"
-        >
-          <Eye className="h-3.5 w-3.5" />
-          Xem trước
-        </Button>
+
+        {/* Dropdown Chế độ xem + Tỉ lệ chia soạn:xem */}
+        <div className="relative">
+          <Button
+            variant={viewMenuOpen ? "secondary" : "ghost"}
+            size="sm"
+            className="h-7 gap-1 px-2 text-xs"
+            title="Chế độ xem & Tỉ lệ chia khung (Soạn : Xem)"
+            onClick={() => {
+              setColorPopup(null);
+              setOverflowOpen(false);
+              onSetTablePickerOpen(false);
+              setViewMenuOpen((v) => !v);
+            }}
+          >
+            {tab.viewMode === "editor" ? (
+              <PenLine className="h-3.5 w-3.5" />
+            ) : tab.viewMode === "preview" ? (
+              <Eye className="h-3.5 w-3.5" />
+            ) : (
+              <Columns2 className="h-3.5 w-3.5" />
+            )}
+            <span>{viewModeLabel}</span>
+            <ChevronDown className="h-3 w-3 opacity-60" />
+          </Button>
+
+          {viewMenuOpen && (
+            <div className="absolute right-0 top-8 z-50 w-56 rounded-lg border bg-popover p-1.5 text-xs text-popover-foreground shadow-lg">
+              <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Chế độ xem
+              </div>
+              {(
+                [
+                  { mode: "editor", label: "Chỉ soạn thảo", shortcut: "", icon: PenLine },
+                  { mode: "split", label: "Song song", shortcut: "Ctrl+\\", icon: Columns2 },
+                  { mode: "preview", label: "Chỉ xem trước", shortcut: "Ctrl+Shift+V", icon: Eye },
+                ] as const
+              ).map(({ mode, label, shortcut, icon: Icon }) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => {
+                    setTabViewMode(tab.id, mode);
+                    setViewMenuOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left hover:bg-accent hover:text-accent-foreground ${
+                    tab.viewMode === mode ? "bg-secondary/70 font-medium" : ""
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Icon className="h-3.5 w-3.5 text-muted-foreground" />
+                    <span>{label}</span>
+                  </span>
+                  {shortcut && (
+                    <span className="text-[10px] text-muted-foreground">{shortcut}</span>
+                  )}
+                </button>
+              ))}
+
+              <div className="my-1.5 h-px bg-border" />
+              <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Tỉ lệ chia (Soạn : Xem)
+              </div>
+              <div className="grid grid-cols-3 gap-1 p-1">
+                {SPLIT_RATIO_PRESETS.map((preset) => {
+                  const isActive =
+                    tab.viewMode === "split" && Math.abs(preset.percent - splitRatio) <= 1.5;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        onSelectSplitRatio(preset.percent);
+                        setViewMenuOpen(false);
+                      }}
+                      className={`rounded border px-2 py-1 text-center font-mono text-[11px] transition-colors ${
+                        isActive
+                          ? "border-primary bg-primary/15 font-semibold text-primary"
+                          : "border-transparent bg-muted/40 hover:border-border hover:bg-accent"
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+
         <Button
           variant={browserPreviewActive ? "secondary" : "ghost"}
           size="sm"
@@ -430,10 +655,32 @@ export function EditorToolbar({
               ? "Đang phát trên trình duyệt — bấm để dừng (Ctrl+Shift+B)"
               : "Mở trên trình duyệt ngoài (Ctrl+Shift+B)"
           }
-          onClick={onToggleBrowserPreview}
+          onClick={() => {
+            closeAllPopups();
+            onToggleBrowserPreview();
+          }}
         >
           <Globe className="h-3.5 w-3.5" />
-          {browserPreviewActive ? "Dừng phát" : "Trình duyệt"}
+          <span className="hidden sm:inline">
+            {browserPreviewActive ? "Dừng phát" : "Trình duyệt"}
+          </span>
+        </Button>
+
+        <Button
+          variant={focusMode ? "secondary" : "ghost"}
+          size="icon"
+          className="h-7 w-7"
+          title="Chế độ tập trung (Ctrl+Shift+Enter)"
+          onClick={() => {
+            closeAllPopups();
+            onToggleFocusMode();
+          }}
+        >
+          {focusMode ? (
+            <Minimize2 className="h-3.5 w-3.5" />
+          ) : (
+            <Maximize2 className="h-3.5 w-3.5" />
+          )}
         </Button>
       </div>
     </div>

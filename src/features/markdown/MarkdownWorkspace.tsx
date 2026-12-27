@@ -7,13 +7,17 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   AlertTriangle,
+  Columns2,
   Command,
+  Eye,
   FileSearch,
   GitBranch,
   Hash,
   Link2,
   ListTree,
+  Minimize2,
   PanelLeftClose,
+  PenLine,
   RefreshCw,
   Search,
   Upload,
@@ -41,6 +45,13 @@ import {
   type MarkdownEditorHandle,
   type WikilinkHoverInfo,
 } from "./editor/CodeMirrorEditor";
+import {
+  clampSplitRatio,
+  isWordWrapShortcut,
+  parseBooleanSetting,
+  parseSplitRatioSetting,
+  shouldExitFocusModeOnEscape,
+} from "./editor/editorLayoutConfig";
 import { EditorToolbar } from "./editor/EditorToolbar";
 import { GitDiffView } from "./editor/GitDiffView";
 import { ImageViewer } from "./editor/ImageViewer";
@@ -124,7 +135,10 @@ export default function MarkdownWorkspace() {
   const [cursorInTable, setCursorInTable] = useState(false);
   const [tablePickerOpen, setTablePickerOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<{ line: number; seq: number } | null>(null);
-  const [splitRatio, setSplitRatio] = useState(50);
+  const [splitRatio, setSplitRatio] = useState(() =>
+    parseSplitRatioSetting(settings["editor.splitRatio"]),
+  );
+  const [focusMode, setFocusMode] = useState(false);
   const [osDragging, setOsDragging] = useState(false);
   const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -138,6 +152,12 @@ export default function MarkdownWorkspace() {
   const hoverShowTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const plainHoverEnabled = settings["editor.hoverPreviewPlain"] !== "false";
+  const wordWrap = parseBooleanSetting(settings["editor.wordWrap"], true);
+  const showLineNumbers = parseBooleanSetting(settings["editor.lineNumbers"], true);
+
+  useEffect(() => {
+    setSplitRatio(parseSplitRatioSetting(settings["editor.splitRatio"]));
+  }, [settings["editor.splitRatio"]]);
 
   const [mathPopup, setMathPopup] = useState<{
     open: boolean;
@@ -212,6 +232,38 @@ export default function MarkdownWorkspace() {
   const activeBrowserSession = activeTab ? browserPreviewByTab[activeTab.id] ?? null : null;
   const activeSidePanel: "git" | "search" | "tags" =
     sidebarTab === "search" ? "search" : sidebarTab === "tags" ? "tags" : "git";
+
+  const toggleWordWrap = () => {
+    const cur = parseBooleanSetting(
+      useMarkdownStore.getState().settings["editor.wordWrap"],
+      true,
+    );
+    void setSetting("editor.wordWrap", cur ? "false" : "true");
+  };
+
+  const toggleLineNumbers = () => {
+    const cur = parseBooleanSetting(
+      useMarkdownStore.getState().settings["editor.lineNumbers"],
+      true,
+    );
+    void setSetting("editor.lineNumbers", cur ? "false" : "true");
+  };
+
+  const handleSelectSplitRatio = (ratio: number) => {
+    const clamped = clampSplitRatio(ratio);
+    setSplitRatio(clamped);
+    if (activeTab && activeTab.viewMode !== "split") {
+      setTabViewMode(activeTab.id, "split");
+    }
+    void setSetting("editor.splitRatio", String(clamped));
+  };
+
+  // Tự thoát Focus Mode nếu không có tab Markdown đang mở
+  useEffect(() => {
+    if (focusMode && (!activeTab || activeTab.isImage)) {
+      setFocusMode(false);
+    }
+  }, [focusMode, activeTab]);
 
   // Cập nhật tức thì Knowledge Index trong RAM khi đang gõ (debounce 250 ms) để Backlinks & Outgoing Links đổi ngay
   useEffect(() => {
@@ -394,6 +446,32 @@ export default function MarkdownWorkspace() {
         return;
       }
       if (!activeTab) return;
+      if (isWordWrapShortcut(e) && !activeTab.isImage) {
+        e.preventDefault();
+        toggleWordWrap();
+        return;
+      }
+      if (mod && e.shiftKey && !e.altKey && e.key === "Enter" && !activeTab.isImage) {
+        e.preventDefault();
+        setFocusMode((v) => !v);
+        return;
+      }
+      if (
+        shouldExitFocusModeOnEscape(e, {
+          focusMode,
+          hasOpenOverlay:
+            quickSwitcherOpen ||
+            commandPaletteOpen ||
+            mathPopup.open ||
+            Boolean(disambigState) ||
+            tablePickerOpen ||
+            Boolean(document.querySelector(".cm-panel.cm-search")),
+        })
+      ) {
+        e.preventDefault();
+        setFocusMode(false);
+        return;
+      }
       if (mod && !e.shiftKey && e.key === "\\") {
         e.preventDefault();
         setTabViewMode(activeTab.id, activeTab.viewMode === "split" ? "editor" : "split");
@@ -411,7 +489,17 @@ export default function MarkdownWorkspace() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeTab, createStandaloneDoc, setTabViewMode]);
+  }, [
+    activeTab,
+    focusMode,
+    quickSwitcherOpen,
+    commandPaletteOpen,
+    mathPopup.open,
+    disambigState,
+    tablePickerOpen,
+    createStandaloneDoc,
+    setTabViewMode,
+  ]);
 
   const stats = useMemo(() => {
     if (!activeTab || activeTab.isImage) return null;
@@ -445,13 +533,16 @@ export default function MarkdownWorkspace() {
     const container = e.currentTarget.parentElement;
     if (!container) return;
     const rect = container.getBoundingClientRect();
+    let latestRatio = splitRatio;
     const onMove = (ev: MouseEvent) => {
       const pct = ((ev.clientX - rect.left) / rect.width) * 100;
-      setSplitRatio(Math.max(25, Math.min(75, pct)));
+      latestRatio = clampSplitRatio(pct);
+      setSplitRatio(latestRatio);
     };
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      void setSetting("editor.splitRatio", String(latestRatio));
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
@@ -802,6 +893,30 @@ export default function MarkdownWorkspace() {
           run: () => setPropertiesForceOpen((v) => !v),
         },
         {
+          id: "toggle-word-wrap",
+          category: "Hiển thị",
+          label: wordWrap
+            ? "Tắt ngắt dòng tự động (Word Wrap)"
+            : "Bật ngắt dòng tự động (Word Wrap)",
+          shortcut: "Alt+Z",
+          run: () => toggleWordWrap(),
+        },
+        {
+          id: "toggle-line-numbers",
+          category: "Hiển thị",
+          label: showLineNumbers ? "Ẩn số dòng (Line Numbers)" : "Hiện số dòng (Line Numbers)",
+          run: () => toggleLineNumbers(),
+        },
+        {
+          id: "toggle-focus-mode",
+          category: "Hiển thị",
+          label: focusMode
+            ? "Thoát chế độ tập trung (Focus Mode)"
+            : "Bật chế độ tập trung (Focus Mode)",
+          shortcut: "Ctrl+Shift+Enter",
+          run: () => setFocusMode((v) => !v),
+        },
+        {
           id: "toggle-plain-hover",
           category: "Cài đặt",
           label: plainHoverEnabled
@@ -822,6 +937,9 @@ export default function MarkdownWorkspace() {
     outlineOpen,
     rightPanelTab,
     plainHoverEnabled,
+    wordWrap,
+    showLineNumbers,
+    focusMode,
     createStandaloneDoc,
     setSidebarTab,
     toggleSidebar,
@@ -843,7 +961,7 @@ export default function MarkdownWorkspace() {
         </div>
       )}
       {/* Sidebar trái (tuỳ chọn): chỉ dành cho Source Control (Git) & Tìm kiếm trong Repo */}
-      {sidebarOpen && (
+      {sidebarOpen && !focusMode && (
         <aside className="flex w-72 shrink-0 flex-col border-r bg-card/60">
           <div className="flex items-center justify-between border-b px-2 py-1.5">
             <div className="flex items-center gap-1">
@@ -903,7 +1021,8 @@ export default function MarkdownWorkspace() {
 
       {/* Vùng làm việc chính: TabBar + (Thư viện hoặc Editor/Preview) + StatusBar */}
       <section className="flex min-w-0 flex-1 flex-col">
-        <div className="flex items-center border-b bg-muted/20">
+        {!focusMode && (
+          <div className="flex items-center border-b bg-muted/20">
           <div className="min-w-0 flex-1">
             <MarkdownTabBar />
           </div>
@@ -992,6 +1111,7 @@ export default function MarkdownWorkspace() {
             )}
           </div>
         </div>
+        )}
 
         {error && (
           <div className="flex items-center justify-between border-b border-destructive/40 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
@@ -1041,12 +1161,16 @@ export default function MarkdownWorkspace() {
           <GitDiffView diff={activeDiff} onClose={closeGitDiff} />
         ) : activeTab ? (
           <>
-            {!activeTab.isImage && (
+            {!activeTab.isImage && !focusMode && (
               <>
                 <EditorToolbar
                   tab={activeTab}
                   tablePickerOpen={tablePickerOpen}
                   browserPreviewActive={Boolean(activeBrowserSession)}
+                  splitRatio={splitRatio}
+                  wordWrap={wordWrap}
+                  showLineNumbers={showLineNumbers}
+                  focusMode={focusMode}
                   onSetTablePickerOpen={setTablePickerOpen}
                   onAction={(action) => editorRef.current?.runAction(action)}
                   onApplyColor={(mode, color) => editorRef.current?.applyColor(mode, color)}
@@ -1061,6 +1185,10 @@ export default function MarkdownWorkspace() {
                     }
                   }}
                   onToggleBrowserPreview={() => void toggleBrowserPreview()}
+                  onSelectSplitRatio={handleSelectSplitRatio}
+                  onToggleWordWrap={toggleWordWrap}
+                  onToggleLineNumbers={toggleLineNumbers}
+                  onToggleFocusMode={() => setFocusMode((v) => !v)}
                   onSave={() => {
                     editorRef.current?.flushContent();
                     void saveTab(activeTab.id);
@@ -1078,7 +1206,63 @@ export default function MarkdownWorkspace() {
               </>
             )}
 
-            <div className="flex min-h-0 flex-1 overflow-hidden">
+            <div className="relative flex min-h-0 flex-1 overflow-hidden">
+              {focusMode && !activeTab.isImage && (
+                <div className="absolute right-3 top-3 z-30 flex items-center gap-1 rounded-lg border bg-popover/90 px-1.5 py-1 text-xs shadow-md backdrop-blur-sm opacity-65 transition-opacity hover:opacity-100">
+                  {activeTab.isDirty && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        editorRef.current?.flushContent();
+                        void saveTab(activeTab.id);
+                      }}
+                      className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-amber-600 hover:bg-accent dark:text-amber-400"
+                      title="Chưa lưu — bấm để lưu (Ctrl+S)"
+                    >
+                      <span className="h-2 w-2 rounded-full bg-amber-500" />
+                    </button>
+                  )}
+                  <Button
+                    variant={activeTab.viewMode === "editor" ? "secondary" : "ghost"}
+                    size="icon"
+                    className="h-6 w-6"
+                    title="Chỉ soạn thảo"
+                    onClick={() => setTabViewMode(activeTab.id, "editor")}
+                  >
+                    <PenLine className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    variant={activeTab.viewMode === "split" ? "secondary" : "ghost"}
+                    size="icon"
+                    className="h-6 w-6"
+                    title="Song song (Ctrl+\)"
+                    onClick={() => setTabViewMode(activeTab.id, "split")}
+                  >
+                    <Columns2 className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    variant={activeTab.viewMode === "preview" ? "secondary" : "ghost"}
+                    size="icon"
+                    className="h-6 w-6"
+                    title="Chỉ xem trước (Ctrl+Shift+V)"
+                    onClick={() => setTabViewMode(activeTab.id, "preview")}
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                  </Button>
+                  <div className="mx-0.5 h-3.5 w-px bg-border" />
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 gap-1 px-2 text-[11px]"
+                    title="Thoát chế độ tập trung (Esc)"
+                    onClick={() => setFocusMode(false)}
+                  >
+                    <Minimize2 className="h-3 w-3" />
+                    <span>Thoát</span>
+                  </Button>
+                </div>
+              )}
+
               {activeTab.isImage ? (
                 <ImageViewer tab={activeTab} />
               ) : (
@@ -1121,6 +1305,7 @@ export default function MarkdownWorkspace() {
                         onOpenLink={handleOpenMarkdownLink}
                         onOpenWikilink={handleOpenWikilink}
                         onHoverWikilink={handleHoverWikilink}
+                        onToggleWordWrap={toggleWordWrap}
                       />
                     </div>
                   )}
@@ -1128,9 +1313,11 @@ export default function MarkdownWorkspace() {
                   {activeTab.viewMode === "split" && (
                     <div
                       onMouseDown={startSplitResize}
-                      className="w-1 shrink-0 cursor-col-resize bg-border/70 transition-colors hover:bg-primary/60"
+                      className="group relative flex w-1.5 shrink-0 cursor-col-resize items-center justify-center bg-border/60 transition-colors hover:bg-primary/25"
                       title="Kéo để thay đổi tỉ lệ Soạn thảo / Xem trước"
-                    />
+                    >
+                      <div className="h-8 w-0.5 rounded-full bg-muted-foreground/40 transition-colors group-hover:bg-primary" />
+                    </div>
                   )}
 
                   {(activeTab.viewMode === "preview" || activeTab.viewMode === "split") && (
@@ -1151,7 +1338,7 @@ export default function MarkdownWorkspace() {
                 </>
               )}
 
-              {outlineOpen && !activeTab.isImage && (
+              {outlineOpen && !focusMode && !activeTab.isImage && (
                 <aside className="flex w-64 shrink-0 flex-col border-l bg-card/40">
                   <div className="flex items-center gap-1 border-b px-2 py-1.5">
                     <Button
@@ -1199,6 +1386,7 @@ export default function MarkdownWorkspace() {
         </div>
 
         {/* Thanh trạng thái đáy (Status Bar) */}
+        {!focusMode && (
         <footer className="flex h-7 shrink-0 items-center justify-between border-t bg-muted/30 px-3 text-[11px] text-muted-foreground">
           <div className="flex items-center gap-3">
             {(() => {
@@ -1267,6 +1455,7 @@ export default function MarkdownWorkspace() {
             )}
           </div>
         </footer>
+        )}
       </section>
 
       {/* Cửa sổ nổi nhập công thức toán kiểu MathType (mục 3.7.3) */}
