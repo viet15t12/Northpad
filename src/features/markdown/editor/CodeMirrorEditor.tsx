@@ -6,7 +6,14 @@
 // - Decoration tô màu trực tiếp thẻ <span style="color:..."> và <mark style="background-color:..."> trong Editor
 // - Đồng bộ cuộn 2 chiều & nhảy tới dòng từ Outline.
 
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import {
+  forwardRef,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   defaultKeymap,
   history,
@@ -32,6 +39,7 @@ import {
   EditorState,
   type Extension,
   RangeSetBuilder,
+  Transaction,
 } from "@codemirror/state";
 import {
   Decoration,
@@ -74,6 +82,11 @@ import {
   runUnfoldAll,
   saveTabFoldedLines,
 } from "./markdownFold";
+import {
+  getTabEditorSession,
+  restoreEditorStateFromSession,
+  saveTabEditorSession,
+} from "./tabSessionCache";
 import {
   createWikilinkCompletionSource,
   extractWikilinkAtPos,
@@ -174,6 +187,7 @@ const highlightCompartment = new Compartment();
 const fontSizeCompartment = new Compartment();
 const wordWrapCompartment = new Compartment();
 const lineNumbersCompartment = new Compartment();
+const runtimeCompartment = new Compartment();
 const externalSyncAnnotation = Annotation.define<boolean>();
 
 export function createWordWrapExtension(enabled: boolean): Extension {
@@ -471,6 +485,9 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       (appTheme === "system" &&
         typeof window !== "undefined" &&
         window.matchMedia("(prefers-color-scheme: dark)").matches);
+    const prevThemeRef = useRef<boolean>(isDark);
+    const prevWordWrapRef = useRef<boolean>(wordWrap);
+    const prevLineNumbersRef = useRef<boolean>(showLineNumbers);
     const callbacksRef = useRef({
       onContentChange,
       onDirtyChange,
@@ -620,240 +637,332 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       },
     }));
 
-    // Khởi tạo EditorView mới khi đổi tab
-    useEffect(() => {
+    // Khởi tạo hoặc khôi phục EditorView khi đổi tab / remount phân hệ Markdown.
+    // Dùng `useLayoutEffect` để cleanup chạy ĐỒNG BỘ TRƯỚC khi React gỡ DOM khỏi document,
+    // tránh `view.scrollDOM.scrollTop` bị trình duyệt reset về 0 khi unmount (ví dụ chuyển sang Thư viện hoặc phân hệ khác).
+    useLayoutEffect(() => {
       const host = hostRef.current;
       if (!host) return;
 
       const initialSettings = useMarkdownStore.getState().settings;
       const initialWordWrap = parseBooleanSetting(initialSettings["editor.wordWrap"], true);
       const initialLineNumbers = parseBooleanSetting(initialSettings["editor.lineNumbers"], true);
+      const initialFontSize = Math.min(
+        32,
+        Math.max(10, Number(initialSettings["editor.fontSize"]) || 14),
+      );
+      const highlightExt = syntaxHighlighting(
+        isDark ? markdownDarkHighlightStyle : markdownLightHighlightStyle,
+      );
+      const wordWrapExt = createWordWrapExtension(initialWordWrap);
+      const lineNumbersExt = createLineNumbersExtension(initialLineNumbers);
+      const fontSizeExt = buildFontSizeTheme(initialFontSize);
 
-      const state = EditorState.create({
-        doc: tab.content,
-        extensions: [
-          lineNumbersCompartment.of(createLineNumbersExtension(initialLineNumbers)),
-          createMarkdownFoldExtension(),
-          highlightActiveLine(),
-          drawSelection(),
-          history(),
-          search({ top: true }),
-          highlightSelectionMatches(),
-          wordWrapCompartment.of(createWordWrapExtension(initialWordWrap)),
-          markdown({ base: markdownLanguage, codeLanguages: languages }),
-          highlightCompartment.of(
-            syntaxHighlighting(isDark ? markdownDarkHighlightStyle : markdownLightHighlightStyle),
-          ),
-          fontSizeCompartment.of(
-            buildFontSizeTheme(
-              Math.min(
-                32,
-                Math.max(
-                  10,
-                  Number(useMarkdownStore.getState().settings["editor.fontSize"]) || 14,
-                ),
-              ),
+      // Các extension gắn với ref/callback của lần mount hiện tại đều nằm trong `runtimeCompartment`
+      // để khi khôi phục `EditorState` từ cache luôn được reconfigure, không giữ callback/props cũ.
+      const runtimeExtensions: Extension[] = [
+        createSnippetExtension({
+          getSnippets: () => useMarkdownStore.getState().snippets,
+          getPrefix: () => useMarkdownStore.getState().settings["snippet.prefix"] || "/",
+          getFilename: () => callbacksRef.current.title,
+          onCommandSnippet: (cmd) => {
+            if (cmd === "open_math_editor") callbacksRef.current.onOpenMathPopup?.();
+            if (cmd === "open_table_picker") callbacksRef.current.onOpenTablePicker?.();
+          },
+          onSnippetUsed: (id) => useMarkdownStore.getState().bumpSnippetUse(id),
+          extraCompletionSources: [
+            createWikilinkCompletionSource(() =>
+              Object.values(useMarkdownStore.getState().knowledgeNotesByKey),
             ),
-          ),
-          northpadEditorTheme,
-          inlineColorPlugin,
-          wikilinkDecorationPlugin,
-          createSnippetExtension({
-            getSnippets: () => useMarkdownStore.getState().snippets,
-            getPrefix: () => useMarkdownStore.getState().settings["snippet.prefix"] || "/",
-            getFilename: () => callbacksRef.current.title,
-            onCommandSnippet: (cmd) => {
-              if (cmd === "open_math_editor") callbacksRef.current.onOpenMathPopup?.();
-              if (cmd === "open_table_picker") callbacksRef.current.onOpenTablePicker?.();
+          ],
+        }),
+        keymap.of([
+          {
+            key: "Mod-s",
+            run: () => {
+              callbacksRef.current.onSaveShortcut?.();
+              return true;
             },
-            onSnippetUsed: (id) => useMarkdownStore.getState().bumpSnippetUse(id),
-            extraCompletionSources: [
-              createWikilinkCompletionSource(() =>
-                Object.values(useMarkdownStore.getState().knowledgeNotesByKey),
-              ),
-            ],
-          }),
-          keymap.of([
-            {
-              key: "Mod-s",
-              run: () => {
-                callbacksRef.current.onSaveShortcut?.();
-                return true;
-              },
+          },
+          {
+            key: "Mod-b",
+            run: (v) => runMarkdownAction(v, "bold"),
+          },
+          {
+            key: "Mod-i",
+            run: (v) => runMarkdownAction(v, "italic"),
+          },
+          {
+            key: "Mod-k",
+            run: (v) => runMarkdownAction(v, "link"),
+          },
+          {
+            key: "Mod-Shift-x",
+            run: (v) => runMarkdownAction(v, "strikethrough"),
+          },
+          {
+            key: "Mod-e",
+            run: (v) => runMarkdownAction(v, "inlineCode"),
+          },
+          {
+            key: "Mod-m",
+            run: () => {
+              callbacksRef.current.onOpenMathPopup?.();
+              return true;
             },
-            {
-              key: "Mod-b",
-              run: (v) => runMarkdownAction(v, "bold"),
+          },
+          {
+            key: "Alt-Shift-f",
+            run: (v) => runTableAction(v, "format"),
+          },
+          {
+            key: "Alt-z",
+            run: () => {
+              callbacksRef.current.onToggleWordWrap?.();
+              return true;
             },
-            {
-              key: "Mod-i",
-              run: (v) => runMarkdownAction(v, "italic"),
-            },
-            {
-              key: "Mod-k",
-              run: (v) => runMarkdownAction(v, "link"),
-            },
-            {
-              key: "Mod-Shift-x",
-              run: (v) => runMarkdownAction(v, "strikethrough"),
-            },
-            {
-              key: "Mod-e",
-              run: (v) => runMarkdownAction(v, "inlineCode"),
-            },
-            {
-              key: "Mod-m",
-              run: () => {
-                callbacksRef.current.onOpenMathPopup?.();
-                return true;
-              },
-            },
-            {
-              key: "Alt-Shift-f",
-              run: (v) => runTableAction(v, "format"),
-            },
-            {
-              key: "Alt-z",
-              run: () => {
-                callbacksRef.current.onToggleWordWrap?.();
-                return true;
-              },
-            },
-            {
-              key: "Enter",
-              run: smartMarkdownEnter,
-            },
-            indentWithTab,
-            ...searchKeymap,
-            ...defaultKeymap,
-            ...historyKeymap,
-          ]),
-          EditorView.domEventHandlers({
-            mousedown: (event, view) => {
-              if ((event.ctrlKey || event.metaKey) && event.button === 0) {
-                const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
-                if (pos !== null) {
-                  const wiki = extractWikilinkAtPos(view.state.doc, pos);
-                  if (wiki) {
-                    event.preventDefault();
-                    callbacksRef.current.onOpenWikilink?.(wiki.target, wiki.heading);
-                    return true;
-                  }
-                  const href = extractMarkdownLinkAtPos(view.state.doc, pos);
-                  if (href) {
-                    event.preventDefault();
-                    callbacksRef.current.onOpenLink?.(href);
-                    return true;
-                  }
+          },
+          {
+            key: "Enter",
+            run: smartMarkdownEnter,
+          },
+          indentWithTab,
+          ...searchKeymap,
+          ...defaultKeymap,
+          ...historyKeymap,
+        ]),
+        EditorView.domEventHandlers({
+          mousedown: (event, view) => {
+            if ((event.ctrlKey || event.metaKey) && event.button === 0) {
+              const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+              if (pos !== null) {
+                const wiki = extractWikilinkAtPos(view.state.doc, pos);
+                if (wiki) {
+                  event.preventDefault();
+                  callbacksRef.current.onOpenWikilink?.(wiki.target, wiki.heading);
+                  return true;
+                }
+                const href = extractMarkdownLinkAtPos(view.state.doc, pos);
+                if (href) {
+                  event.preventDefault();
+                  callbacksRef.current.onOpenLink?.(href);
+                  return true;
                 }
               }
-              return false;
-            },
-            mousemove: (event, view) => {
-              const targetEl = event.target as HTMLElement | null;
-              const wikiEl = targetEl?.closest?.(".cm-md-wikilink") as HTMLElement | null;
-              if (!wikiEl) {
-                callbacksRef.current.onHoverWikilink?.(null);
-                return false;
-              }
-              const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
-              if (pos === null) return false;
-              const wiki = extractWikilinkAtPos(view.state.doc, pos);
-              if (wiki) {
-                callbacksRef.current.onHoverWikilink?.({
-                  target: wiki.target,
-                  heading: wiki.heading,
-                  rect: wikiEl.getBoundingClientRect(),
-                  ctrlKey: event.ctrlKey || event.metaKey,
-                });
-              }
-              return false;
-            },
-            mouseleave: () => {
+            }
+            return false;
+          },
+          mousemove: (event, view) => {
+            const targetEl = event.target as HTMLElement | null;
+            const wikiEl = targetEl?.closest?.(".cm-md-wikilink") as HTMLElement | null;
+            if (!wikiEl) {
               callbacksRef.current.onHoverWikilink?.(null);
               return false;
-            },
-            paste: (event, view) =>
-              handleSmartPaste(view, event, async (bytes, ext) => {
-                if (!isTauriRuntime()) {
-                  if (viewRef.current !== view) return null;
-                  return URL.createObjectURL(
-                    new Blob([new Uint8Array(bytes)], { type: `image/${ext}` }),
-                  );
-                }
-                const curTab = useMarkdownStore
-                  .getState()
-                  .tabs.find((t) => t.id === tab.id);
-                if (!curTab) return null;
-                try {
-                  const saved = await markdownApi.savePastedImage({
-                    sourceKind: curTab.sourceKind,
-                    docId: curTab.docId,
-                    repoId: curTab.repoId,
-                    relPath: curTab.relPath,
-                    bytes: Array.from(bytes),
-                    ext,
-                  });
-                  // Không chèn nếu người dùng đã chuyển sang tab khác trong lúc đang lưu ảnh
-                  if (viewRef.current !== view) return null;
-                  return saved;
-                } catch {
-                  return null;
-                }
-              }),
-          }),
-          EditorView.updateListener.of((update) => {
-            if (update.docChanged) {
-              callbacksRef.current.onHistoryChange?.(
-                undoDepth(update.state) > 0,
-                redoDepth(update.state) > 0,
-              );
-              const isExternalSync =
-                update.transactions.length > 0 &&
-                update.transactions.every((tr) => tr.annotation(externalSyncAnnotation));
-              if (!isExternalSync) {
-                if (!isDirtyRef.current) {
-                  isDirtyRef.current = true;
-                  callbacksRef.current.onDirtyChange?.();
-                }
-                if (contentTimerRef.current) {
-                  clearTimeout(contentTimerRef.current);
-                }
-                const view = update.view;
-                contentTimerRef.current = setTimeout(() => {
-                  contentTimerRef.current = null;
-                  const docStr = view.state.doc.toString();
-                  lastSyncedContentRef.current = docStr;
-                  const head = view.state.selection.main.head;
-                  const editLine = view.state.doc.lineAt(head).number;
-                  callbacksRef.current.onContentChange(docStr, editLine);
-                }, 140);
-              }
             }
-            if (update.selectionSet || update.docChanged) {
-              if (cursorTimerRef.current) {
-                clearTimeout(cursorTimerRef.current);
+            const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+            if (pos === null) return false;
+            const wiki = extractWikilinkAtPos(view.state.doc, pos);
+            if (wiki) {
+              callbacksRef.current.onHoverWikilink?.({
+                target: wiki.target,
+                heading: wiki.heading,
+                rect: wikiEl.getBoundingClientRect(),
+                ctrlKey: event.ctrlKey || event.metaKey,
+              });
+            }
+            return false;
+          },
+          mouseleave: () => {
+            callbacksRef.current.onHoverWikilink?.(null);
+            return false;
+          },
+          paste: (event, view) =>
+            handleSmartPaste(view, event, async (bytes, ext) => {
+              if (!isTauriRuntime()) {
+                if (viewRef.current !== view) return null;
+                return URL.createObjectURL(
+                  new Blob([new Uint8Array(bytes)], { type: `image/${ext}` }),
+                );
+              }
+              const curTab = useMarkdownStore
+                .getState()
+                .tabs.find((t) => t.id === tab.id);
+              if (!curTab) return null;
+              try {
+                const saved = await markdownApi.savePastedImage({
+                  sourceKind: curTab.sourceKind,
+                  docId: curTab.docId,
+                  repoId: curTab.repoId,
+                  relPath: curTab.relPath,
+                  bytes: Array.from(bytes),
+                  ext,
+                });
+                // Không chèn nếu người dùng đã chuyển sang tab khác trong lúc đang lưu ảnh
+                if (viewRef.current !== view) return null;
+                return saved;
+              } catch {
+                return null;
+              }
+            }),
+        }),
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged) {
+            callbacksRef.current.onHistoryChange?.(
+              undoDepth(update.state) > 0,
+              redoDepth(update.state) > 0,
+            );
+            const isExternalSync =
+              update.transactions.length > 0 &&
+              update.transactions.every((tr) => tr.annotation(externalSyncAnnotation));
+            if (!isExternalSync) {
+              if (!isDirtyRef.current) {
+                isDirtyRef.current = true;
+                callbacksRef.current.onDirtyChange?.();
+              }
+              if (contentTimerRef.current) {
+                clearTimeout(contentTimerRef.current);
               }
               const view = update.view;
-              cursorTimerRef.current = setTimeout(() => {
-                cursorTimerRef.current = null;
+              contentTimerRef.current = setTimeout(() => {
+                contentTimerRef.current = null;
+                const docStr = view.state.doc.toString();
+                lastSyncedContentRef.current = docStr;
                 const head = view.state.selection.main.head;
-                const line = view.state.doc.lineAt(head);
-                callbacksRef.current.onCursorChange(
-                  line.number,
-                  head - line.from + 1,
-                  isCursorInGfmTable(view),
-                );
-              }, 80);
+                const editLine = view.state.doc.lineAt(head).number;
+                callbacksRef.current.onContentChange(docStr, editLine);
+              }, 140);
             }
-          }),
-        ],
-      });
+          }
+          if (update.selectionSet || update.docChanged) {
+            if (cursorTimerRef.current) {
+              clearTimeout(cursorTimerRef.current);
+            }
+            const view = update.view;
+            cursorTimerRef.current = setTimeout(() => {
+              cursorTimerRef.current = null;
+              const head = view.state.selection.main.head;
+              const line = view.state.doc.lineAt(head);
+              callbacksRef.current.onCursorChange(
+                line.number,
+                head - line.from + 1,
+                isCursorInGfmTable(view),
+              );
+            }, 80);
+          }
+        }),
+      ];
 
+      const cachedSession = getTabEditorSession(tab.id);
+      const state = cachedSession
+        ? restoreEditorStateFromSession({
+            cachedState: cachedSession.state,
+            latestContent: tab.content,
+            reconfigureEffects: [
+              runtimeCompartment.reconfigure(runtimeExtensions),
+              highlightCompartment.reconfigure(highlightExt),
+              wordWrapCompartment.reconfigure(wordWrapExt),
+              lineNumbersCompartment.reconfigure(lineNumbersExt),
+              fontSizeCompartment.reconfigure(fontSizeExt),
+            ],
+            extraAnnotations: [externalSyncAnnotation.of(true)],
+          })
+        : EditorState.create({
+            doc: tab.content,
+            extensions: [
+              lineNumbersCompartment.of(lineNumbersExt),
+              createMarkdownFoldExtension(),
+              highlightActiveLine(),
+              drawSelection(),
+              history(),
+              search({ top: true }),
+              highlightSelectionMatches(),
+              wordWrapCompartment.of(wordWrapExt),
+              markdown({ base: markdownLanguage, codeLanguages: languages }),
+              highlightCompartment.of(highlightExt),
+              fontSizeCompartment.of(fontSizeExt),
+              northpadEditorTheme,
+              inlineColorPlugin,
+              wikilinkDecorationPlugin,
+              runtimeCompartment.of(runtimeExtensions),
+            ],
+          });
+
+      const currentTabId = tab.id;
       lastSyncedContentRef.current = tab.content;
-      const view = new EditorView({ state, parent: host });
+      const view = new EditorView({
+        state,
+        parent: host,
+        scrollTo: cachedSession?.scrollSnapshot ?? undefined,
+      });
       viewRef.current = view;
-      restoreTabFoldedLines(tab.id, view);
+
+      let restoringScroll = Boolean(
+        cachedSession && (cachedSession.scrollTop > 0 || cachedSession.scrollSnapshot),
+      );
+      let lastScrollTop = cachedSession?.scrollTop ?? 0;
+      let lastScrollSnapshot = cachedSession?.scrollSnapshot ?? null;
+      let restoreScrollRaf1: number | null = null;
+      let restoreScrollRaf2: number | null = null;
+
+      if (cachedSession) {
+        const targetScrollTop = cachedSession.scrollTop;
+        const targetScrollSnap = cachedSession.scrollSnapshot ?? null;
+        const shouldFocus = Boolean(cachedSession.hadFocus);
+
+        const applyScrollAndFinish = () => {
+          if (targetScrollTop > 0 && Math.abs(view.scrollDOM.scrollTop - targetScrollTop) > 40) {
+            if (targetScrollSnap) {
+              view.dispatch({ effects: targetScrollSnap });
+            }
+            view.scrollDOM.scrollTop = targetScrollTop;
+          }
+          restoringScroll = false;
+          if (shouldFocus) {
+            const beforeFocusTop = view.scrollDOM.scrollTop;
+            view.contentDOM.focus({ preventScroll: true });
+            // WebKitGTK có thể bỏ qua preventScroll: giữ nguyên vị trí cuộn vừa khôi phục
+            if (Math.abs(view.scrollDOM.scrollTop - beforeFocusTop) > 8) {
+              view.scrollDOM.scrollTop = beforeFocusTop;
+            }
+          }
+        };
+
+        if (targetScrollTop > 0 || targetScrollSnap) {
+          restoreScrollRaf1 = requestAnimationFrame(() => {
+            restoreScrollRaf1 = null;
+            if (targetScrollTop > 0 && Math.abs(view.scrollDOM.scrollTop - targetScrollTop) > 40) {
+              view.scrollDOM.scrollTop = targetScrollTop;
+            }
+            restoreScrollRaf2 = requestAnimationFrame(() => {
+              restoreScrollRaf2 = null;
+              applyScrollAndFinish();
+            });
+          });
+        } else {
+          restoringScroll = false;
+          if (shouldFocus) {
+            view.contentDOM.focus({ preventScroll: true });
+          }
+        }
+      } else {
+        restoreTabFoldedLines(currentTabId, view);
+      }
+
+      const onEditorScroll = () => {
+        if (restoringScroll || !view.scrollDOM.isConnected) return;
+        lastScrollTop = view.scrollDOM.scrollTop;
+        lastScrollSnapshot = view.scrollSnapshot();
+      };
+      view.scrollDOM.addEventListener("scroll", onEditorScroll, { passive: true });
+
+      // Đồng bộ ngay con trỏ (Ln/Col) và trạng thái Undo/Redo cho status bar & toolbar
+      const head = view.state.selection.main.head;
+      const activeLine = view.state.doc.lineAt(head);
+      callbacksRef.current.onCursorChange(
+        activeLine.number,
+        head - activeLine.from + 1,
+        isCursorInGfmTable(view),
+      );
       callbacksRef.current.onHistoryChange?.(
         undoDepth(view.state) > 0,
         redoDepth(view.state) > 0,
@@ -883,10 +992,34 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       host.addEventListener("wheel", onWheel, { passive: false });
 
       return () => {
+        if (restoreScrollRaf1 !== null) cancelAnimationFrame(restoreScrollRaf1);
+        if (restoreScrollRaf2 !== null) cancelAnimationFrame(restoreScrollRaf2);
+        view.scrollDOM.removeEventListener("scroll", onEditorScroll);
         host.removeEventListener("wheel", onWheel);
         if (saveFontTimer) clearTimeout(saveFontTimer);
-        saveTabFoldedLines(tab.id, view);
-        flushPendingContent();
+        if (contentTimerRef.current) {
+          clearTimeout(contentTimerRef.current);
+          contentTimerRef.current = null;
+        }
+        // Flush trực tiếp về đúng `currentTabId` trong store (không dùng `callbacksRef` vì khi đổi tab
+        // `callbacksRef.current` đã trỏ sang tab mới, tránh ghi nhầm nội dung tab cũ sang tab mới).
+        const docStr = view.state.doc.toString();
+        if (docStr !== lastSyncedContentRef.current) {
+          lastSyncedContentRef.current = docStr;
+          useMarkdownStore.getState().updateTabContent(currentTabId, docStr);
+        }
+        saveTabFoldedLines(currentTabId, view);
+        const liveConnected =
+          !restoringScroll && view.scrollDOM.isConnected && view.scrollDOM.clientHeight > 0;
+        const finalScrollTop = liveConnected ? view.scrollDOM.scrollTop : lastScrollTop;
+        const finalScrollSnap = liveConnected ? view.scrollSnapshot() : lastScrollSnapshot;
+        saveTabEditorSession(
+          currentTabId,
+          view.state,
+          finalScrollTop,
+          finalScrollSnap,
+          view.hasFocus,
+        );
         if (cursorTimerRef.current) {
           clearTimeout(cursorTimerRef.current);
           cursorTimerRef.current = null;
@@ -897,8 +1030,10 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [tab.id]);
 
-    // Cập nhật bảng màu highlight ngay khi đổi Light / Dark theme
+    // Cập nhật bảng màu highlight ngay khi đổi Light / Dark theme (bỏ qua lần mount đầu)
     useEffect(() => {
+      if (prevThemeRef.current === isDark) return;
+      prevThemeRef.current = isDark;
       const view = viewRef.current;
       if (!view) return;
       view.dispatch({
@@ -908,8 +1043,10 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       });
     }, [isDark]);
 
-    // Cập nhật ngắt dòng (Word Wrap) trực tiếp qua Compartment (không remount EditorView)
+    // Cập nhật ngắt dòng (Word Wrap) trực tiếp qua Compartment (bỏ qua lần mount đầu)
     useEffect(() => {
+      if (prevWordWrapRef.current === wordWrap) return;
+      prevWordWrapRef.current = wordWrap;
       const view = viewRef.current;
       if (!view) return;
       view.dispatch({
@@ -917,8 +1054,10 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       });
     }, [wordWrap]);
 
-    // Cập nhật hiển thị số dòng qua Compartment (giữ nguyên foldGutter)
+    // Cập nhật hiển thị số dòng qua Compartment (bỏ qua lần mount đầu)
     useEffect(() => {
+      if (prevLineNumbersRef.current === showLineNumbers) return;
+      prevLineNumbersRef.current = showLineNumbers;
       const view = viewRef.current;
       if (!view) return;
       view.dispatch({
@@ -926,7 +1065,8 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       });
     }, [showLineNumbers]);
 
-    // Đồng bộ nếu nội dung nạp bất đồng bộ từ đĩa sau khi tab mở
+    // Đồng bộ nếu nội dung nạp bất đồng bộ hoặc thay đổi từ ngoài đĩa (git pull / reload)
+    // Dùng Transaction.addToHistory.of(false) để KHÔNG đưa thay đổi bên ngoài vào undo history.
     useEffect(() => {
       const view = viewRef.current;
       if (!view) return;
@@ -936,7 +1076,10 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       if (currentDoc !== tab.content) {
         view.dispatch({
           changes: { from: 0, to: currentDoc.length, insert: tab.content },
-          annotations: externalSyncAnnotation.of(true),
+          annotations: [
+            externalSyncAnnotation.of(true),
+            Transaction.addToHistory.of(false),
+          ],
         });
       }
     }, [tab.content]);

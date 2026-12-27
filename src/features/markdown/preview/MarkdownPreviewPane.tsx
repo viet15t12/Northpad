@@ -1,14 +1,35 @@
 // Khung xem trước Markdown thời gian thực: GFM + highlight code + KaTeX + Frontmatter YAML gọn
 // + click trực tiếp checkbox task list + đồng bộ cuộn 2 chiều theo `data-source-line`.
 
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import { isTauriRuntime } from "@/lib/api";
 import { buildMdAssetUrl } from "@/lib/markdownApi";
 import { useAppStore } from "@/store/useAppStore";
 import { useMarkdownStore, type MdTabState } from "@/store/useMarkdownStore";
 import type { WikilinkHoverInfo } from "../editor/CodeMirrorEditor";
 import { normalizeWikilinkNeedle } from "../knowledge/wikilink";
+import {
+  getTabPreviewScrollTop,
+  saveTabPreviewScrollTop,
+} from "../editor/tabSessionCache";
 import { enhanceCodeBlocksInContainer } from "./codeBlockEnhance";
+import {
+  PREVIEW_HEADING_COLORS_DARK_KEY,
+  PREVIEW_HEADING_COLORS_LIGHT_KEY,
+  PREVIEW_THEME_MODE_KEY,
+  buildPreviewHeadingCssVars,
+  parseHeadingColors,
+  parsePreviewThemeMode,
+  resolvePreviewTheme,
+} from "./previewAppearance";
 import { renderMarkdown } from "./markdownRenderer";
 import { interpolateScrollTop, type SourceLineAnchor } from "./scrollSync";
 import "./markdownPreview.css";
@@ -36,21 +57,64 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
   const contentRef = useRef<HTMLDivElement | null>(null);
   const anchorsRef = useRef<SourceLineAnchor[]>([]);
   const lastScrolledSeqRef = useRef<number>(0);
+  const renderedTabIdRef = useRef<string | null>(null);
+  const pendingRestoreTabIdRef = useRef<string | null>(tab.id);
 
-  const [html, setHtml] = useState("");
+  const [rendered, setRendered] = useState<{ tabId: string; html: string }>({
+    tabId: "",
+    html: "",
+  });
+  const html = rendered.html;
   const [frontmatter, setFrontmatter] = useState<Record<string, string> | null>(null);
   const appTheme = useAppStore((s) => s.theme);
   const knowledgeKeysByNeedle = useMarkdownStore((s) => s.knowledgeKeysByNeedle);
   const knowledgeNotesByKey = useMarkdownStore((s) => s.knowledgeNotesByKey);
-  const isDark =
+  const previewThemeModeRaw = useMarkdownStore((s) => s.settings[PREVIEW_THEME_MODE_KEY]);
+  const headingColorsLightRaw = useMarkdownStore(
+    (s) => s.settings[PREVIEW_HEADING_COLORS_LIGHT_KEY],
+  );
+  const headingColorsDarkRaw = useMarkdownStore(
+    (s) => s.settings[PREVIEW_HEADING_COLORS_DARK_KEY],
+  );
+
+  const appResolvedTheme =
     appTheme === "dark" ||
     (appTheme === "system" &&
       typeof window !== "undefined" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches);
+      window.matchMedia("(prefers-color-scheme: dark)").matches)
+      ? "dark"
+      : "light";
+  const previewThemeMode = parsePreviewThemeMode(previewThemeModeRaw);
+  const effectivePreviewTheme = resolvePreviewTheme(previewThemeMode, appResolvedTheme);
+  const isDark = effectivePreviewTheme === "dark";
+
+  const previewStyle = useMemo<CSSProperties>(() => {
+    const activeRaw = isDark ? headingColorsDarkRaw : headingColorsLightRaw;
+    return buildPreviewHeadingCssVars(parseHeadingColors(activeRaw)) as CSSProperties;
+  }, [isDark, headingColorsLightRaw, headingColorsDarkRaw]);
+
+  // Đánh dấu cần khôi phục scrollTop khi đổi tab và lưu lại vị trí cuộn ĐỒNG BỘ trước khi DOM bị gỡ
+  useLayoutEffect(() => {
+    pendingRestoreTabIdRef.current = tab.id;
+    lastScrolledSeqRef.current = editTarget?.seq ?? 0;
+    return () => {
+      const el = containerRef.current;
+      if (
+        el &&
+        el.isConnected &&
+        el.clientHeight > 0 &&
+        renderedTabIdRef.current === tab.id
+      ) {
+        saveTabPreviewScrollTop(tab.id, el.scrollTop);
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab.id]);
 
   // Render debounce 120 ms (đạt KPI 100–150 ms, không chặn luồng gõ)
   useEffect(() => {
     let cancelled = false;
+    const targetTabId = tab.id;
     const scopeId = tab.sourceKind === "standalone" ? tab.docId : tab.repoId;
     const resolveAssetUrl =
       scopeId && isTauriRuntime()
@@ -75,7 +139,8 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
         isWikilinkResolved,
       }).then((res) => {
         if (cancelled) return;
-        setHtml(res.html);
+        renderedTabIdRef.current = targetTabId;
+        setRendered({ tabId: targetTabId, html: res.html });
         setFrontmatter(res.frontmatter);
       });
     }, 120);
@@ -84,6 +149,7 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
       clearTimeout(timer);
     };
   }, [
+    tab.id,
     tab.content,
     tab.sourceKind,
     tab.docId,
@@ -118,8 +184,26 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
     anchorsRef.current = list;
   }, [html]);
 
+  // Khôi phục đúng vị trí cuộn Preview của `tab.id` sau khi HTML của tab đó đã render xong
+  useLayoutEffect(() => {
+    if (rendered.tabId !== tab.id || pendingRestoreTabIdRef.current !== tab.id) return;
+    const elScroll = containerRef.current;
+    if (!elScroll) return;
+    const targetTop = getTabPreviewScrollTop(tab.id);
+    elScroll.scrollTop = targetTop;
+    const raf = requestAnimationFrame(() => {
+      if (pendingRestoreTabIdRef.current === tab.id) {
+        elScroll.scrollTop = targetTop;
+        pendingRestoreTabIdRef.current = null;
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [rendered, tab.id]);
+
   // Cuộn Preview tới dòng đang soạn nếu dòng đó nằm ngoài khung nhìn
+  // Không bao giờ ghi đè khi đang chờ khôi phục vị trí cuộn vừa chuyển tab.
   useEffect(() => {
+    if (rendered.tabId !== tab.id || pendingRestoreTabIdRef.current === tab.id) return;
     const list = anchorsRef.current;
     if (
       followEdit &&
@@ -141,7 +225,7 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
         });
       }
     }
-  }, [html, followEdit, editTarget]);
+  }, [rendered, tab.id, followEdit, editTarget]);
 
   // Click trực tiếp vào checkbox task list trong Preview -> cập nhật `- [ ]` <-> `- [x]` ở file gốc
   const handleContentChange = (e: React.ChangeEvent<HTMLDivElement>) => {
@@ -214,7 +298,17 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
   return (
     <div
       ref={containerRef}
-      className="h-full w-full overflow-y-auto bg-background px-6 py-5"
+      data-preview-theme={previewThemeMode === "app" ? undefined : previewThemeMode}
+      style={previewStyle}
+      onScroll={(e) => {
+        if (
+          renderedTabIdRef.current === tab.id &&
+          pendingRestoreTabIdRef.current !== tab.id
+        ) {
+          saveTabPreviewScrollTop(tab.id, e.currentTarget.scrollTop);
+        }
+      }}
+      className="md-preview-surface h-full w-full overflow-y-auto px-6 py-5"
     >
       <div className="mx-auto max-w-5xl">
         {frontmatter && (

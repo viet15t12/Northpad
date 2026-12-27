@@ -20,6 +20,15 @@ import {
 import { parseMarkdownKnowledge } from "@/features/markdown/knowledge/parser";
 import { clearTabFoldedLines } from "@/features/markdown/editor/markdownFold";
 import {
+  clearTabSession,
+  pruneTabSessions,
+} from "@/features/markdown/editor/tabSessionCache";
+import {
+  MD_LIBRARY_LAYOUT_SETTING_KEY,
+  parseLibraryLayout,
+  writeCachedLibraryLayout,
+} from "@/features/markdown/library/libraryLayout";
+import {
   buildRenameLinkPlan,
   hasInvalidWikilinkTitleChars,
   rewriteWikilinksInMarkdown,
@@ -367,6 +376,12 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
 
       const active =
         hydratedTabs.find((t) => t.isActive)?.id ?? hydratedTabs[0]?.id ?? null;
+
+      pruneTabSessions(hydratedTabs.map((t) => t.id));
+      const persistedLayout = parseLibraryLayout(settings[MD_LIBRARY_LAYOUT_SETTING_KEY]);
+      if (persistedLayout) {
+        writeCachedLibraryLayout(persistedLayout);
+      }
 
       set({
         folders: workspace.folders,
@@ -921,6 +936,11 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
         set({ error: String(err) });
         return;
       }
+    }
+    const removedRepoTabs = get().tabs.filter((t) => t.repoId === id);
+    for (const t of removedRepoTabs) {
+      clearTabFoldedLines(t.id);
+      clearTabSession(t.id);
     }
     set((s) => {
       const nextTabs = s.tabs.filter((t) => t.repoId !== id);
@@ -1579,6 +1599,7 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
       if (!ok) return;
     }
     clearTabFoldedLines(tabId);
+    clearTabSession(tabId);
     const nextTabs = state.tabs.filter((t) => t.id !== tabId);
     if (state.browserPreviewByTab[tabId]) {
       void get().stopBrowserPreview(tabId);
@@ -1596,8 +1617,12 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
     const keep = state.tabs.find((t) => t.id === tabId);
     if (!keep) return;
     for (const t of state.tabs) {
-      if (t.id !== tabId && state.browserPreviewByTab[t.id]) {
-        void get().stopBrowserPreview(t.id);
+      if (t.id !== tabId) {
+        clearTabFoldedLines(t.id);
+        clearTabSession(t.id);
+        if (state.browserPreviewByTab[t.id]) {
+          void get().stopBrowserPreview(t.id);
+        }
       }
     }
     set({ tabs: [keep], activeTabId: keep.id });
@@ -1610,6 +1635,8 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
     if (idx === -1) return;
     const removed = state.tabs.slice(idx + 1);
     for (const t of removed) {
+      clearTabFoldedLines(t.id);
+      clearTabSession(t.id);
       if (state.browserPreviewByTab[t.id]) {
         void get().stopBrowserPreview(t.id);
       }
@@ -1745,6 +1772,10 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
   },
 
   setSetting: async (key, value) => {
+    if (key === MD_LIBRARY_LAYOUT_SETTING_KEY) {
+      const parsed = parseLibraryLayout(value);
+      if (parsed) writeCachedLibraryLayout(parsed);
+    }
     set((s) => ({ settings: { ...s.settings, [key]: value } }));
     if (!isTauriRuntime()) return;
     try {

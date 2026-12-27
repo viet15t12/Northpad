@@ -49,6 +49,13 @@ import {
 import { useMarkdownStore, type MdStandaloneFilter } from "@/store/useMarkdownStore";
 import { CreateRepoModal } from "../components/CreateRepoModal";
 import { MdContextMenu, type MdContextMenuItem } from "../components/MdContextMenu";
+import {
+  MD_LIBRARY_LAYOUT_SETTING_KEY,
+  readCachedLibraryLayout,
+  resolveLibraryLayout,
+  writeCachedLibraryLayout,
+  type MarkdownLibraryLayout,
+} from "./libraryLayout";
 
 export type LibraryScope =
   | { kind: "standalone"; filter: MdStandaloneFilter; folderId: string | null }
@@ -120,6 +127,9 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
     deleteRepoEntry,
     openRepoFile,
     refreshGitInfo,
+    settings,
+    initialized,
+    setSetting,
   } = useMarkdownStore();
 
   const [scope, setScope] = useState<LibraryScope>({
@@ -127,7 +137,19 @@ export const MarkdownLibraryView = memo(function MarkdownLibraryView() {
     filter: "all",
     folderId: null,
   });
-  const [layout, setLayout] = useState<"grid" | "list">("list");
+  const initialCachedLayoutRef = useRef<MarkdownLibraryLayout | null>(
+    readCachedLibraryLayout(),
+  );
+  const layout = resolveLibraryLayout({
+    settingValue: settings[MD_LIBRARY_LAYOUT_SETTING_KEY],
+    initialized,
+    cachedLayout: initialCachedLayoutRef.current,
+  });
+  const setLayout = (next: MarkdownLibraryLayout) => {
+    initialCachedLayoutRef.current = next;
+    writeCachedLibraryLayout(next);
+    void setSetting(MD_LIBRARY_LAYOUT_SETTING_KEY, next);
+  };
   const [sortBy, setSortBy] = useState<"name-asc" | "name-desc" | "recent" | "size">("name-asc");
   const [treeWidth, setTreeWidth] = useState<number>(260);
   const [query, setQuery] = useState("");
