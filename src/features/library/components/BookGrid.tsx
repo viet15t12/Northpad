@@ -10,7 +10,12 @@ interface BookGridProps {
   totalBooksCount: number;
   categories: Category[];
   viewMode: ViewMode;
+  selectedIds?: Set<string>;
+  isSelectionMode?: boolean;
   onOpenBook: (bookId: string) => void;
+  onToggleSelect?: (bookId: string) => void;
+  onToggleFavorite: (book: Book) => void;
+  onOpenInfo: (book: Book) => void;
   onOpenMenu: (e: React.MouseEvent, book: Book) => void;
 }
 
@@ -19,12 +24,17 @@ export function BookGrid({
   totalBooksCount,
   categories,
   viewMode,
+  selectedIds,
+  isSelectionMode = false,
   onOpenBook,
+  onToggleSelect,
+  onToggleFavorite,
+  onOpenInfo,
   onOpenMenu,
 }: BookGridProps) {
   if (books.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center rounded-xl border border-dashed bg-card p-12 text-center">
+      <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed bg-card p-12 text-center">
         <BookOpen className="mb-3 h-10 w-10 text-muted-foreground" />
         <p className="font-medium">
           {totalBooksCount === 0
@@ -33,8 +43,8 @@ export function BookGrid({
         </p>
         <p className="mt-1 text-sm text-muted-foreground">
           {totalBooksCount === 0
-            ? 'Bấm "Thêm sách" hoặc kéo thả file .epub vào cửa sổ để bắt đầu đọc.'
-            : "Thử thay đổi từ khoá tìm kiếm, danh mục hoặc bộ lọc trạng thái."}
+            ? 'Bấm "Tải tệp lên" hoặc kéo thả file .epub vào cửa sổ để bắt đầu đọc.'
+            : "Thử thay đổi từ khoá tìm kiếm, kệ sách hoặc bộ lọc tiến độ."}
         </p>
       </div>
     );
@@ -54,7 +64,12 @@ export function BookGrid({
             categoryLabels={(book.categoryIds ?? []).map((cid) =>
               getCategoryPathLabel(categories, cid),
             )}
+            selected={selectedIds?.has(book.id) ?? false}
+            isSelectionMode={isSelectionMode}
             onOpen={() => onOpenBook(book.id)}
+            onToggleSelect={onToggleSelect ? () => onToggleSelect(book.id) : undefined}
+            onToggleFavorite={() => onToggleFavorite(book)}
+            onOpenInfo={() => onOpenInfo(book)}
             onOpenMenu={(e) => onOpenMenu(e, book)}
           />
         ))}
@@ -71,7 +86,12 @@ export function BookGrid({
           categoryLabels={(book.categoryIds ?? []).map((cid) =>
             getCategoryPathLabel(categories, cid),
           )}
+          selected={selectedIds?.has(book.id) ?? false}
+          isSelectionMode={isSelectionMode}
           onOpen={() => onOpenBook(book.id)}
+          onToggleSelect={onToggleSelect ? () => onToggleSelect(book.id) : undefined}
+          onToggleFavorite={() => onToggleFavorite(book)}
+          onOpenInfo={() => onOpenInfo(book)}
           onOpenMenu={(e) => onOpenMenu(e, book)}
         />
       ))}

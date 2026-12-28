@@ -8,6 +8,7 @@ import {
   type BookContextMenuState,
 } from "@/features/library/components/BookContextMenu";
 import { BookGrid } from "@/features/library/components/BookGrid";
+import { BookInfoModal } from "@/features/library/components/BookInfoModal";
 import { ContinueReadingCard } from "@/features/library/components/ContinueReadingCard";
 import { Sidebar } from "@/features/library/components/Sidebar";
 import {
@@ -17,6 +18,7 @@ import {
 import { useFileImportDrop } from "@/features/library/hooks/useFileImportDrop";
 import { useLibraryBooks } from "@/features/library/hooks/useLibraryBooks";
 import { useLibraryFilters } from "@/features/library/hooks/useLibraryFilters";
+import { getCategoryPathLabel } from "@/features/library/utils/categoryTree";
 
 export function LibraryView() {
   const {
@@ -27,10 +29,12 @@ export function LibraryView() {
     refreshBooks,
     deleteBook,
     updateBookStatus,
+    setBookFavorite,
     createCategory,
     updateCategory,
     deleteCategory,
     setBookCategories,
+    removeBooksFromAllCategories,
     openBook,
     notice,
     setNotice,
@@ -62,8 +66,11 @@ export function LibraryView() {
   });
 
   const [categorizingBook, setCategorizingBook] = useState<Book | null>(null);
+  const [infoBookId, setInfoBookId] = useState<string | null>(null);
   const [deletingBook, setDeletingBook] = useState<Book | null>(null);
   const [menuState, setMenuState] = useState<BookContextMenuState | null>(null);
+
+  const infoBook = infoBookId ? books.find((b) => b.id === infoBookId) ?? null : null;
 
   // Close context/action menu on global click or Escape
   useEffect(() => {
@@ -83,11 +90,19 @@ export function LibraryView() {
   const openBookMenu = (e: React.MouseEvent, book: Book) => {
     e.preventDefault();
     e.stopPropagation();
-    const menuWidth = 210;
-    const menuHeight = 230;
+    const menuWidth = 230;
+    const menuHeight = 320;
     const x = Math.min(e.clientX, window.innerWidth - menuWidth - 12);
     const y = Math.min(e.clientY, window.innerHeight - menuHeight - 12);
     setMenuState({ book, x: Math.max(12, x), y: Math.max(12, y) });
+  };
+
+  const handleRemoveBookFromAllShelves = (book: Book) => {
+    const title = book.title ?? "Không có tiêu đề";
+    if (!window.confirm(`Gỡ "${title}" khỏi tất cả kệ sách? (Sách vẫn nằm trong Thư viện)`)) {
+      return;
+    }
+    void removeBooksFromAllCategories([book.id]);
   };
 
   return (
@@ -167,6 +182,8 @@ export function LibraryView() {
             categories={categories}
             viewMode={viewMode}
             onOpenBook={(bookId) => void openBook(bookId)}
+            onToggleFavorite={(book) => void setBookFavorite([book.id], !book.isFavorite)}
+            onOpenInfo={(book) => setInfoBookId(book.id)}
             onOpenMenu={openBookMenu}
           />
         </div>
@@ -176,10 +193,30 @@ export function LibraryView() {
       {menuState && (
         <BookContextMenu
           menuState={menuState}
+          onOpenBook={(bookId) => void openBook(bookId)}
+          onOpenInfo={(book) => setInfoBookId(book.id)}
+          onToggleFavorite={(book) => void setBookFavorite([book.id], !book.isFavorite)}
           onUpdateStatus={(bookId, st) => void updateBookStatus(bookId, st)}
           onCategorize={setCategorizingBook}
+          onRemoveAllShelves={handleRemoveBookFromAllShelves}
           onRequestDelete={setDeletingBook}
           onClose={() => setMenuState(null)}
+        />
+      )}
+
+      {infoBook && (
+        <BookInfoModal
+          book={infoBook}
+          categoryLabels={(infoBook.categoryIds ?? []).map((cid) =>
+            getCategoryPathLabel(categories, cid),
+          )}
+          onOpenBook={() => void openBook(infoBook.id)}
+          onToggleFavorite={() => void setBookFavorite([infoBook.id], !infoBook.isFavorite)}
+          onEditShelves={() => {
+            setCategorizingBook(infoBook);
+            setInfoBookId(null);
+          }}
+          onClose={() => setInfoBookId(null)}
         />
       )}
 

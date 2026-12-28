@@ -1,43 +1,88 @@
-import { BookOpen, MoreHorizontal } from "lucide-react";
+import { BookOpen, Check, Heart, Info, MoreVertical } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Book } from "@/features/library/api";
 import { STATUS_BADGE_STYLES, STATUS_LABELS } from "@/features/library/constants";
 import { resolveCoverUrl } from "@/lib/api";
 
+export interface BookListRowProps {
+  book: Book;
+  categoryLabels: string[];
+  selected?: boolean;
+  isSelectionMode?: boolean;
+  onOpen: () => void;
+  onToggleSelect?: () => void;
+  onToggleFavorite: () => void;
+  onOpenInfo: () => void;
+  onOpenMenu: (e: React.MouseEvent) => void;
+}
+
 export function BookListRow({
   book,
   categoryLabels,
+  selected = false,
+  isSelectionMode = false,
   onOpen,
+  onToggleSelect,
+  onToggleFavorite,
+  onOpenInfo,
   onOpenMenu,
-}: {
-  book: Book;
-  categoryLabels: string[];
-  onOpen: () => void;
-  onOpenMenu: (e: React.MouseEvent) => void;
-}) {
+}: BookListRowProps) {
   const coverUrl = resolveCoverUrl(book.coverPath);
   const pct = Math.round((book.progressPercent ?? 0) * 100);
+
+  const handleRowClick = () => {
+    if (isSelectionMode && onToggleSelect) {
+      onToggleSelect();
+    } else {
+      onOpen();
+    }
+  };
 
   return (
     <div
       role="button"
       tabIndex={0}
-      onClick={onOpen}
+      aria-selected={selected}
+      onClick={handleRowClick}
       onContextMenu={onOpenMenu}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          onOpen();
+          handleRowClick();
         }
       }}
-      className="flex cursor-pointer items-center gap-4 p-3 transition-colors hover:bg-accent/50"
+      className={`group flex cursor-pointer items-center gap-3 p-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+        selected ? "bg-sky-500/12" : "hover:bg-accent/55"
+      }`}
     >
-      <div className="h-14 w-10 shrink-0 overflow-hidden rounded bg-muted">
+      {onToggleSelect && (
+        <button
+          type="button"
+          title={selected ? "Bỏ chọn" : "Chọn sách"}
+          aria-label={selected ? "Bỏ chọn" : "Chọn sách"}
+          aria-pressed={selected}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleSelect();
+          }}
+          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition-colors ${
+            selected
+              ? "border-sky-600 bg-sky-600 text-white"
+              : "border-border bg-background text-transparent hover:border-sky-500"
+          }`}
+        >
+          <Check className="h-3 w-3" />
+        </button>
+      )}
+
+      <div className="h-14 w-10 shrink-0 overflow-hidden rounded bg-muted ring-1 ring-border/60">
         {coverUrl ? (
           <img
             src={coverUrl}
             alt={book.title ?? "Bìa sách"}
             loading="lazy"
+            draggable={false}
             className="h-full w-full object-cover"
           />
         ) : (
@@ -59,7 +104,7 @@ export function BookListRow({
             {categoryLabels.map((lbl) => (
               <span
                 key={lbl}
-                className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-medium text-sky-600 dark:text-sky-400"
+                className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-secondary-foreground"
               >
                 {lbl}
               </span>
@@ -68,17 +113,17 @@ export function BookListRow({
         )}
       </div>
 
-      <div className="flex items-center gap-3 text-xs text-muted-foreground">
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <button
           type="button"
           onClick={onOpenMenu}
-          className={`hidden sm:inline rounded-md border px-2 py-0.5 text-xs font-medium ${STATUS_BADGE_STYLES[book.status]}`}
+          className={`hidden md:inline rounded-full border px-2.5 py-0.5 text-xs font-medium ${STATUS_BADGE_STYLES[book.status]}`}
         >
           {STATUS_LABELS[book.status]}
         </button>
 
-        <div className="flex items-center gap-2">
-          <div className="h-1.5 w-20 overflow-hidden rounded-full bg-secondary">
+        <div className="hidden sm:flex items-center gap-2">
+          <div className="h-1.5 w-16 overflow-hidden rounded-full bg-secondary">
             <div className="h-full rounded-full bg-sky-500" style={{ width: `${pct}%` }} />
           </div>
           <span className="w-8 text-right font-medium tabular-nums">{pct}%</span>
@@ -87,11 +132,44 @@ export function BookListRow({
         <Button
           variant="ghost"
           size="icon"
+          className="h-8 w-8 rounded-full"
+          title={book.isFavorite ? "Bỏ yêu thích" : "Thêm vào yêu thích"}
+          aria-label={book.isFavorite ? "Bỏ yêu thích" : "Thêm vào yêu thích"}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleFavorite();
+          }}
+        >
+          <Heart
+            className={`h-4 w-4 ${
+              book.isFavorite ? "fill-rose-500 text-rose-500" : ""
+            }`}
+          />
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="icon"
+          className="hidden sm:inline-flex h-8 w-8 rounded-full"
+          title="Thông tin sách"
+          aria-label="Thông tin sách"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenInfo();
+          }}
+        >
+          <Info className="h-4 w-4" />
+        </Button>
+
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-8 w-8 rounded-full"
           title="Tuỳ chọn sách"
           aria-label="Tuỳ chọn sách"
           onClick={onOpenMenu}
         >
-          <MoreHorizontal className="h-4 w-4" />
+          <MoreVertical className="h-4 w-4" />
         </Button>
       </div>
     </div>
