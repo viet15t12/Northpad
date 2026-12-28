@@ -130,6 +130,15 @@ pub fn update_book_status(
 }
 
 #[tauri::command]
+pub fn set_book_favorite(
+    db: State<'_, Database>,
+    book_ids: Vec<String>,
+    is_favorite: bool,
+) -> AppResult<()> {
+    db.set_book_favorite(&book_ids, is_favorite)
+}
+
+#[tauri::command]
 pub fn mark_book_opened(db: State<'_, Database>, book_id: String) -> AppResult<()> {
     db.mark_book_opened(&book_id)
 }

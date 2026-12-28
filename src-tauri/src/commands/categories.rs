@@ -38,3 +38,20 @@ pub fn set_book_categories(
 ) -> AppResult<Vec<String>> {
     db.set_book_categories(&book_id, &category_ids)
 }
+
+#[tauri::command]
+pub fn add_books_to_category(
+    db: State<'_, Database>,
+    book_ids: Vec<String>,
+    category_id: String,
+) -> AppResult<()> {
+    db.add_books_to_category(&book_ids, &category_id)
+}
+
+#[tauri::command]
+pub fn remove_books_from_all_categories(
+    db: State<'_, Database>,
+    book_ids: Vec<String>,
+) -> AppResult<()> {
+    db.remove_books_from_all_categories(&book_ids)
+}
