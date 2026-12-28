@@ -53,4 +53,4 @@ export function getCategoryPathLabel(categories: Category[], categoryId: string)
   return parts.join(" / ");
 }
 
-export type CategorySelection = "all" | "uncategorized" | string;
+export type CategorySelection = "all" | "favorites" | "uncategorized" | string;

@@ -8,12 +8,16 @@ export function useLibraryBooks() {
   const categories = useAppStore((s) => s.categories);
   const importing = useAppStore((s) => s.importing);
   const importPaths = useAppStore((s) => s.importPaths);
+  const refreshBooks = useAppStore((s) => s.refreshBooks);
   const deleteBook = useAppStore((s) => s.deleteBook);
   const updateBookStatus = useAppStore((s) => s.updateBookStatus);
+  const setBookFavorite = useAppStore((s) => s.setBookFavorite);
   const createCategory = useAppStore((s) => s.createCategory);
   const updateCategory = useAppStore((s) => s.updateCategory);
   const deleteCategory = useAppStore((s) => s.deleteCategory);
   const setBookCategories = useAppStore((s) => s.setBookCategories);
+  const addBooksToCategory = useAppStore((s) => s.addBooksToCategory);
+  const removeBooksFromAllCategories = useAppStore((s) => s.removeBooksFromAllCategories);
   const openBook = useAppStore((s) => s.openBook);
 
   const [notice, setNotice] = useState<string | null>(null);
@@ -54,12 +58,16 @@ export function useLibraryBooks() {
     categories,
     importing,
     importPaths,
+    refreshBooks,
     deleteBook,
     updateBookStatus,
+    setBookFavorite,
     createCategory,
     updateCategory,
     deleteCategory,
     setBookCategories,
+    addBooksToCategory,
+    removeBooksFromAllCategories,
     openBook,
     notice,
     setNotice,

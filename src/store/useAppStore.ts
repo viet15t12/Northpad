@@ -57,10 +57,13 @@ interface AppState {
   importPaths: (paths: string[]) => Promise<ImportResult | null>;
   deleteBook: (bookId: string, deleteFile?: boolean) => Promise<void>;
   updateBookStatus: (bookId: string, status: BookStatus) => Promise<void>;
+  setBookFavorite: (bookIds: string[], isFavorite: boolean) => Promise<void>;
   createCategory: (input: CreateCategoryInput) => Promise<Category | null>;
   updateCategory: (input: UpdateCategoryInput) => Promise<Category | null>;
   deleteCategory: (id: string) => Promise<void>;
   setBookCategories: (bookId: string, categoryIds: string[]) => Promise<void>;
+  addBooksToCategory: (bookIds: string[], categoryId: string) => Promise<void>;
+  removeBooksFromAllCategories: (bookIds: string[]) => Promise<void>;
   openBook: (bookId: string, jumpCfi?: string | null) => Promise<void>;
   consumePendingJumpCfi: () => string | null;
   closeBook: () => Promise<void>;
@@ -240,6 +243,25 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  setBookFavorite: async (bookIds, isFavorite) => {
+    if (bookIds.length === 0) return;
+    const idSet = new Set(bookIds);
+    if (!isTauriRuntime()) {
+      set((state) => ({
+        books: state.books.map((b) => (idSet.has(b.id) ? { ...b, isFavorite } : b)),
+      }));
+      return;
+    }
+    try {
+      await api.setBookFavorite(bookIds, isFavorite);
+      set((state) => ({
+        books: state.books.map((b) => (idSet.has(b.id) ? { ...b, isFavorite } : b)),
+      }));
+    } catch (err) {
+      set({ error: String(err) });
+    }
+  },
+
   createCategory: async (input) => {
     if (!isTauriRuntime()) return null;
     try {
@@ -288,6 +310,56 @@ export const useAppStore = create<AppState>((set, get) => ({
         books: state.books.map((b) =>
           b.id === bookId ? { ...b, categoryIds: saved } : b,
         ),
+      }));
+    } catch (err) {
+      set({ error: String(err) });
+    }
+  },
+
+  addBooksToCategory: async (bookIds, categoryId) => {
+    if (bookIds.length === 0) return;
+    const idSet = new Set(bookIds);
+    if (!isTauriRuntime()) {
+      set((state) => ({
+        books: state.books.map((b) => {
+          if (!idSet.has(b.id)) return b;
+          const prev = b.categoryIds ?? [];
+          return prev.includes(categoryId)
+            ? b
+            : { ...b, categoryIds: [...prev, categoryId] };
+        }),
+      }));
+      return;
+    }
+    try {
+      await api.addBooksToCategory(bookIds, categoryId);
+      set((state) => ({
+        books: state.books.map((b) => {
+          if (!idSet.has(b.id)) return b;
+          const prev = b.categoryIds ?? [];
+          return prev.includes(categoryId)
+            ? b
+            : { ...b, categoryIds: [...prev, categoryId] };
+        }),
+      }));
+    } catch (err) {
+      set({ error: String(err) });
+    }
+  },
+
+  removeBooksFromAllCategories: async (bookIds) => {
+    if (bookIds.length === 0) return;
+    const idSet = new Set(bookIds);
+    if (!isTauriRuntime()) {
+      set((state) => ({
+        books: state.books.map((b) => (idSet.has(b.id) ? { ...b, categoryIds: [] } : b)),
+      }));
+      return;
+    }
+    try {
+      await api.removeBooksFromAllCategories(bookIds);
+      set((state) => ({
+        books: state.books.map((b) => (idSet.has(b.id) ? { ...b, categoryIds: [] } : b)),
       }));
     } catch (err) {
       set({ error: String(err) });

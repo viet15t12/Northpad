@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
 import {
+  BookOpen,
   Check,
   ChevronDown,
   ChevronRight,
   Folder,
   FolderOpen,
-  FolderPlus,
-  Library,
+  Heart,
   Pencil,
   Plus,
   Trash2,
@@ -19,6 +19,7 @@ import {
   type CategorySelection,
   type CategoryTreeNode,
 } from "@/features/library/utils/categoryTree";
+import { resolveCoverUrl } from "@/lib/api";
 
 export interface SidebarProps {
   categories: Category[];
@@ -39,6 +40,7 @@ export function Sidebar({
   onRenameCategory,
   onDeleteCategory,
 }: SidebarProps) {
+  const [shelvesOpen, setShelvesOpen] = useState(true);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(categories.map((c) => c.id)));
   const [addingParentId, setAddingParentId] = useState<string | null | undefined>(undefined);
   const [newName, setNewName] = useState("");
@@ -47,19 +49,40 @@ export function Sidebar({
 
   const tree = useMemo(() => buildCategoryTree(categories), [categories]);
 
-  const uncategorizedCount = useMemo(
-    () => books.filter((b) => (b.categoryIds?.length ?? 0) === 0).length,
+  const favoriteCount = useMemo(
+    () => books.filter((b) => b.isFavorite).length,
     [books],
   );
 
-  const countForCategory = useMemo(() => {
-    const map = new Map<string, number>();
+  const { uncategorizedCount, uncategorizedCover } = useMemo(() => {
+    let count = 0;
+    let cover: string | null = null;
+    for (const b of books) {
+      if ((b.categoryIds?.length ?? 0) === 0) {
+        count++;
+        if (!cover && b.coverPath) {
+          cover = resolveCoverUrl(b.coverPath);
+        }
+      }
+    }
+    return { uncategorizedCount: count, uncategorizedCover: cover };
+  }, [books]);
+
+  const shelfStats = useMemo(() => {
+    const map = new Map<string, { count: number; coverUrl: string | null }>();
     for (const c of categories) {
       const ids = getDescendantIds(categories, c.id);
-      const count = books.filter((b) =>
-        (b.categoryIds ?? []).some((cid) => ids.has(cid)),
-      ).length;
-      map.set(c.id, count);
+      let count = 0;
+      let coverUrl: string | null = null;
+      for (const b of books) {
+        if ((b.categoryIds ?? []).some((cid) => ids.has(cid))) {
+          count++;
+          if (!coverUrl && b.coverPath) {
+            coverUrl = resolveCoverUrl(b.coverPath);
+          }
+        }
+      }
+      map.set(c.id, { count, coverUrl });
     }
     return map;
   }, [categories, books]);
@@ -74,6 +97,7 @@ export function Sidebar({
   };
 
   const startAdding = (parentId: string | null) => {
+    setShelvesOpen(true);
     setAddingParentId(parentId);
     setNewName("");
     if (parentId) {
@@ -100,35 +124,50 @@ export function Sidebar({
   };
 
   const handleDelete = async (cat: Category) => {
-    if (!window.confirm(`Xoá danh mục "${cat.name}" và các mục con bên trong? (Sách vẫn được giữ lại)`)) {
+    if (
+      !window.confirm(
+        `Xoá kệ sách "${cat.name}" và các kệ con bên trong? (Sách vẫn được giữ lại)`,
+      )
+    ) {
       return;
     }
     if (selected === cat.id) onSelect("all");
     await onDeleteCategory(cat.id);
   };
 
+  const pillClass = (active: boolean) =>
+    `group flex w-full items-center justify-between rounded-full px-3.5 h-10 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+      active
+        ? "bg-sky-500/15 font-medium text-sky-700 dark:text-sky-300"
+        : "text-foreground/85 hover:bg-accent hover:text-foreground"
+    }`;
+
   const renderNodes = (nodes: CategoryTreeNode[], depth: number) =>
     nodes.map(({ category, children }) => {
       const isExpanded = expanded.has(category.id);
       const isActive = selected === category.id;
       const isEditing = editingId === category.id;
-      const count = countForCategory.get(category.id) ?? 0;
+      const stats = shelfStats.get(category.id);
+      const count = stats?.count ?? 0;
+      const coverUrl = stats?.coverUrl ?? null;
 
       return (
         <div key={category.id}>
           <div
-            style={{ paddingLeft: `${8 + depth * 14}px` }}
-            className={`group flex items-center gap-1.5 rounded-md border-l-2 py-1.5 pr-2 text-[13px] transition-colors ${
+            style={{ paddingLeft: `${10 + depth * 16}px` }}
+            className={`group flex h-10 items-center gap-1.5 rounded-full pr-3 text-sm transition-colors ${
               isActive
-                ? "border-sky-500 bg-sky-500/15 font-medium text-sky-600 dark:text-sky-400"
-                : "border-transparent text-foreground/90 hover:border-sky-400/70 hover:bg-accent hover:text-foreground"
+                ? "bg-sky-500/15 font-medium text-sky-700 dark:text-sky-300"
+                : "text-foreground/85 hover:bg-accent hover:text-foreground"
             }`}
           >
             <button
               type="button"
-              aria-label={isExpanded ? "Thu gọn" : "Mở rộng"}
+              aria-label={isExpanded ? "Thu gọn kệ con" : "Mở rộng kệ con"}
               onClick={() => toggleExpand(category.id)}
-              className={`rounded p-0.5 ${children.length === 0 ? "invisible" : "opacity-70 hover:opacity-100"}`}
+              className={`rounded-full p-0.5 ${
+                children.length === 0 ? "invisible" : "opacity-65 hover:opacity-100"
+              }`}
             >
               {isExpanded ? (
                 <ChevronDown className="h-3.5 w-3.5" />
@@ -147,18 +186,18 @@ export function Sidebar({
                   value={editName}
                   onChange={(e) => setEditName(e.target.value)}
                   autoFocus
-                  className="h-6 min-w-0 flex-1 rounded border border-input bg-background px-1.5 text-xs text-foreground outline-none focus:ring-1 focus:ring-ring"
+                  className="h-7 min-w-0 flex-1 rounded-full border border-input bg-background px-2.5 text-xs text-foreground outline-none focus:ring-2 focus:ring-ring"
                 />
-                <button type="submit" aria-label="Lưu" className="p-0.5 text-emerald-600">
-                  <Check className="h-3 w-3" />
+                <button type="submit" aria-label="Lưu" className="rounded-full p-1 text-emerald-600">
+                  <Check className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
                   aria-label="Huỷ"
                   onClick={() => setEditingId(null)}
-                  className="p-0.5 text-muted-foreground"
+                  className="rounded-full p-1 text-muted-foreground"
                 >
-                  <X className="h-3 w-3" />
+                  <X className="h-3.5 w-3.5" />
                 </button>
               </form>
             ) : (
@@ -166,13 +205,22 @@ export function Sidebar({
                 <button
                   type="button"
                   onClick={() => onSelect(category.id)}
-                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                  className="flex min-w-0 flex-1 items-center gap-2.5 text-left focus-visible:outline-none"
                 >
-                  {isExpanded && children.length > 0 ? (
-                    <FolderOpen className="h-3.5 w-3.5 shrink-0 opacity-75" />
-                  ) : (
-                    <Folder className="h-3.5 w-3.5 shrink-0 opacity-75" />
-                  )}
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded bg-muted ring-1 ring-border/70">
+                    {coverUrl ? (
+                      <img
+                        src={coverUrl}
+                        alt=""
+                        draggable={false}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : isExpanded && children.length > 0 ? (
+                      <FolderOpen className="h-3.5 w-3.5 text-muted-foreground" />
+                    ) : (
+                      <Folder className="h-3.5 w-3.5 text-muted-foreground" />
+                    )}
+                  </span>
                   <span className="truncate">{category.name}</span>
                 </button>
 
@@ -183,33 +231,33 @@ export function Sidebar({
                 <div className="hidden items-center gap-0.5 group-hover:flex">
                   <button
                     type="button"
-                    title="Thêm mục con"
-                    aria-label="Thêm mục con"
+                    title="Thêm kệ con"
+                    aria-label="Thêm kệ con"
                     onClick={() => startAdding(category.id)}
-                    className="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
+                    className="rounded-full p-1 hover:bg-black/10 dark:hover:bg-white/10"
                   >
-                    <Plus className="h-3 w-3" />
+                    <Plus className="h-3.5 w-3.5" />
                   </button>
                   <button
                     type="button"
-                    title="Đổi tên"
-                    aria-label="Đổi tên danh mục"
+                    title="Đổi tên kệ"
+                    aria-label="Đổi tên kệ sách"
                     onClick={() => {
                       setEditingId(category.id);
                       setEditName(category.name);
                     }}
-                    className="rounded p-0.5 hover:bg-black/10 dark:hover:bg-white/10"
+                    className="rounded-full p-1 hover:bg-black/10 dark:hover:bg-white/10"
                   >
-                    <Pencil className="h-3 w-3" />
+                    <Pencil className="h-3.5 w-3.5" />
                   </button>
                   <button
                     type="button"
-                    title="Xoá danh mục"
-                    aria-label="Xoá danh mục"
+                    title="Xoá kệ sách"
+                    aria-label="Xoá kệ sách"
                     onClick={() => void handleDelete(category)}
-                    className="rounded p-0.5 text-destructive hover:bg-black/10 dark:hover:bg-white/10"
+                    className="rounded-full p-1 text-destructive hover:bg-black/10 dark:hover:bg-white/10"
                   >
-                    <Trash2 className="h-3 w-3" />
+                    <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </>
@@ -219,25 +267,25 @@ export function Sidebar({
           {addingParentId === category.id && (
             <form
               onSubmit={(e) => void submitAdd(e)}
-              style={{ paddingLeft: `${22 + depth * 14}px` }}
-              className="my-1 flex items-center gap-1 pr-1"
+              style={{ paddingLeft: `${26 + depth * 16}px` }}
+              className="my-1 flex items-center gap-1 pr-2"
             >
               <input
                 type="text"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="Tên mục con..."
+                placeholder="Tên kệ con..."
                 autoFocus
-                className="h-7 min-w-0 flex-1 rounded border border-input bg-background px-2 text-xs outline-none focus:ring-1 focus:ring-ring"
+                className="h-8 min-w-0 flex-1 rounded-full border border-input bg-background px-3 text-xs outline-none focus:ring-2 focus:ring-ring"
               />
-              <button type="submit" aria-label="Tạo" className="rounded p-1 text-emerald-600">
+              <button type="submit" aria-label="Tạo" className="rounded-full p-1 text-emerald-600">
                 <Check className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
                 aria-label="Huỷ"
                 onClick={() => setAddingParentId(undefined)}
-                className="rounded p-1 text-muted-foreground"
+                className="rounded-full p-1 text-muted-foreground"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -250,89 +298,122 @@ export function Sidebar({
     });
 
   return (
-    <aside className="w-60 shrink-0 rounded-lg border bg-card p-3 space-y-2.5 self-start">
-      <div className="flex items-center justify-between px-1">
-        <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          Danh mục sách
-        </span>
-        <button
-          type="button"
-          title="Thêm danh mục gốc"
-          aria-label="Thêm danh mục gốc"
-          onClick={() => startAdding(null)}
-          className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <FolderPlus className="h-4 w-4" />
-        </button>
-      </div>
-
-      <div className="space-y-1">
+    <aside className="w-full shrink-0 space-y-4 self-start lg:w-64">
+      {/* Primary Play Books-style pill navigation */}
+      <nav aria-label="Mục thư viện" className="space-y-1">
         <button
           type="button"
           onClick={() => onSelect("all")}
-          className={`flex w-full items-center justify-between rounded-md border-l-2 px-2.5 py-1.5 text-[13px] transition-colors ${
-            selected === "all"
-              ? "border-sky-500 bg-sky-500/15 font-medium text-sky-600 dark:text-sky-400"
-              : "border-transparent text-foreground/90 hover:bg-accent"
-          }`}
+          className={pillClass(selected === "all")}
         >
-          <span className="flex items-center gap-2">
-            <Library className="h-4 w-4 opacity-80" />
-            <span>Tất cả sách</span>
+          <span className="flex items-center gap-3">
+            <BookOpen className="h-4 w-4 shrink-0" />
+            <span>Sách</span>
           </span>
           <span className="text-xs tabular-nums opacity-80">{books.length}</span>
         </button>
 
-        {categories.length > 0 && (
-          <button
-            type="button"
-            onClick={() => onSelect("uncategorized")}
-            className={`flex w-full items-center justify-between rounded-md border-l-2 px-2.5 py-1.5 text-[13px] transition-colors ${
-              selected === "uncategorized"
-                ? "border-sky-500 bg-sky-500/15 font-medium text-sky-600 dark:text-sky-400"
-                : "border-transparent text-foreground/90 hover:bg-accent"
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <Folder className="h-4 w-4 opacity-70" />
-              <span>Chưa phân loại</span>
-            </span>
-            <span className="text-xs tabular-nums opacity-80">{uncategorizedCount}</span>
-          </button>
-        )}
-      </div>
-
-      <div className="border-t pt-2.5 space-y-0.5">
-        {addingParentId === null && (
-          <form onSubmit={(e) => void submitAdd(e)} className="mb-1.5 flex items-center gap-1">
-            <input
-              type="text"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="Tên danh mục mới..."
-              autoFocus
-              className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-xs outline-none focus:ring-1 focus:ring-ring"
+        <button
+          type="button"
+          onClick={() => onSelect("favorites")}
+          className={pillClass(selected === "favorites")}
+        >
+          <span className="flex items-center gap-3">
+            <Heart
+              className={`h-4 w-4 shrink-0 ${
+                selected === "favorites" ? "fill-current" : ""
+              }`}
             />
-            <button type="submit" aria-label="Tạo" className="rounded p-1 text-emerald-600">
-              <Check className="h-3.5 w-3.5" />
-            </button>
+            <span>Yêu thích</span>
+          </span>
+          <span className="text-xs tabular-nums opacity-80">{favoriteCount}</span>
+        </button>
+      </nav>
+
+      {/* Collapsible Shelves section */}
+      <div className="border-t pt-3 space-y-1">
+        <button
+          type="button"
+          onClick={() => setShelvesOpen((v) => !v)}
+          className="flex w-full items-center justify-between rounded-full px-3.5 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+        >
+          <span>Kệ sách</span>
+          {shelvesOpen ? (
+            <ChevronDown className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5" />
+          )}
+        </button>
+
+        {shelvesOpen && (
+          <div className="space-y-0.5 pt-1">
+            {renderNodes(tree, 0)}
+
+            {/* Unshelved */}
             <button
               type="button"
-              aria-label="Huỷ"
-              onClick={() => setAddingParentId(undefined)}
-              className="rounded p-1 text-muted-foreground"
+              onClick={() => onSelect("uncategorized")}
+              className={pillClass(selected === "uncategorized")}
             >
-              <X className="h-3.5 w-3.5" />
+              <span className="flex min-w-0 items-center gap-2.5">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded bg-muted ring-1 ring-border/70">
+                  {uncategorizedCover ? (
+                    <img
+                      src={uncategorizedCover}
+                      alt=""
+                      draggable={false}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <Folder className="h-3.5 w-3.5 text-muted-foreground" />
+                  )}
+                </span>
+                <span className="truncate">Chưa xếp vào kệ</span>
+              </span>
+              <span className="text-xs tabular-nums opacity-80">{uncategorizedCount}</span>
             </button>
-          </form>
-        )}
 
-        {tree.length === 0 && addingParentId === undefined ? (
-          <p className="px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">
-            Chưa có danh mục. Bấm biểu tượng thư mục phía trên để tạo phân loại nhiều cấp.
-          </p>
-        ) : (
-          renderNodes(tree, 0)
+            {/* Inline new shelf form or Create Shelf button */}
+            {addingParentId === null ? (
+              <form
+                onSubmit={(e) => void submitAdd(e)}
+                className="flex items-center gap-1 px-2 pt-1.5"
+              >
+                <input
+                  type="text"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="Tên kệ sách mới..."
+                  autoFocus
+                  className="h-8 min-w-0 flex-1 rounded-full border border-input bg-background px-3 text-xs outline-none focus:ring-2 focus:ring-ring"
+                />
+                <button
+                  type="submit"
+                  aria-label="Tạo kệ"
+                  className="rounded-full p-1 text-emerald-600"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Huỷ"
+                  onClick={() => setAddingParentId(undefined)}
+                  className="rounded-full p-1 text-muted-foreground"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => startAdding(null)}
+                className="mt-1 flex h-10 w-full items-center gap-3 rounded-full px-3.5 text-sm font-medium text-sky-600 transition-colors hover:bg-sky-500/10 dark:text-sky-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Pencil className="h-4 w-4 shrink-0" />
+                <span>Tạo kệ sách</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
     </aside>
