@@ -17,6 +17,7 @@ export interface Book {
   progressPercent: number;
   lastCfi: string | null;
   categoryIds: string[];
+  isFavorite: boolean;
 }
 
 export interface Category {
@@ -66,6 +67,10 @@ export const libraryApi = {
   deleteCategory: (id: string): Promise<void> => invoke<void>("delete_category", { id }),
   setBookCategories: (bookId: string, categoryIds: string[]): Promise<string[]> =>
     invoke<string[]>("set_book_categories", { bookId, categoryIds }),
+  addBooksToCategory: (bookIds: string[], categoryId: string): Promise<void> =>
+    invoke<void>("add_books_to_category", { bookIds, categoryId }),
+  removeBooksFromAllCategories: (bookIds: string[]): Promise<void> =>
+    invoke<void>("remove_books_from_all_categories", { bookIds }),
   getBook: (bookId: string): Promise<Book> => invoke<Book>("get_book", { bookId }),
   importBooks: (paths: string[]): Promise<ImportResult> =>
     invoke<ImportResult>("import_books", { paths }),
@@ -73,6 +78,8 @@ export const libraryApi = {
     invoke<void>("delete_book", { bookId, deleteFile }),
   updateBookStatus: (bookId: string, status: BookStatus): Promise<void> =>
     invoke<void>("update_book_status", { bookId, status }),
+  setBookFavorite: (bookIds: string[], isFavorite: boolean): Promise<void> =>
+    invoke<void>("set_book_favorite", { bookIds, isFavorite }),
   markBookOpened: (bookId: string): Promise<void> =>
     invoke<void>("mark_book_opened", { bookId }),
 
