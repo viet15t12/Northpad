@@ -10,6 +10,7 @@ import {
 import { BookGrid } from "@/features/library/components/BookGrid";
 import { BookInfoModal } from "@/features/library/components/BookInfoModal";
 import { ContinueReadingCard } from "@/features/library/components/ContinueReadingCard";
+import { SelectionBar } from "@/features/library/components/SelectionBar";
 import { Sidebar } from "@/features/library/components/Sidebar";
 import {
   LibrarySearchHeader,
@@ -18,6 +19,10 @@ import {
 import { useFileImportDrop } from "@/features/library/hooks/useFileImportDrop";
 import { useLibraryBooks } from "@/features/library/hooks/useLibraryBooks";
 import { useLibraryFilters } from "@/features/library/hooks/useLibraryFilters";
+import {
+  buildSelectionResetKey,
+  useSelection,
+} from "@/features/library/hooks/useSelection";
 import { getCategoryPathLabel } from "@/features/library/utils/categoryTree";
 
 export function LibraryView() {
@@ -34,6 +39,7 @@ export function LibraryView() {
     updateCategory,
     deleteCategory,
     setBookCategories,
+    addBooksToCategory,
     removeBooksFromAllCategories,
     openBook,
     notice,
@@ -63,6 +69,26 @@ export function LibraryView() {
   const { isDragging } = useFileImportDrop({
     importPaths,
     onImported: showImportNotice,
+  });
+
+  const selectionResetKey = buildSelectionResetKey(
+    selectedCategory,
+    statusFilter,
+    query,
+  );
+  const {
+    selectedIds,
+    selectedIdList,
+    selectedCount,
+    isSelectionMode,
+    allVisibleSelected,
+    favoriteAction,
+    toggleSelect,
+    selectAll,
+    clearSelection,
+  } = useSelection({
+    visibleBooks: filteredBooks,
+    resetKey: selectionResetKey,
   });
 
   const [categorizingBook, setCategorizingBook] = useState<Book | null>(null);
@@ -103,6 +129,31 @@ export function LibraryView() {
       return;
     }
     void removeBooksFromAllCategories([book.id]);
+  };
+
+  const handleBatchAddToCategory = async (categoryId: string) => {
+    if (selectedIdList.length === 0) return;
+    await addBooksToCategory(selectedIdList, categoryId);
+    clearSelection();
+  };
+
+  const handleBatchToggleFavorite = async () => {
+    if (selectedIdList.length === 0) return;
+    await setBookFavorite(selectedIdList, favoriteAction === "favorite");
+    clearSelection();
+  };
+
+  const handleBatchRemoveFromAllShelves = async () => {
+    if (selectedIdList.length === 0) return;
+    if (
+      !window.confirm(
+        `Gỡ ${selectedIdList.length} sách đã chọn khỏi tất cả kệ sách? (Sách vẫn nằm trong Thư viện)`,
+      )
+    ) {
+      return;
+    }
+    await removeBooksFromAllCategories(selectedIdList);
+    clearSelection();
   };
 
   return (
@@ -169,6 +220,18 @@ export function LibraryView() {
             onViewModeChange={setViewMode}
           />
 
+          <SelectionBar
+            selectedCount={selectedCount}
+            allVisibleSelected={allVisibleSelected}
+            favoriteAction={favoriteAction}
+            categories={categories}
+            onSelectAll={selectAll}
+            onClearSelection={clearSelection}
+            onAddToCategory={(cid) => void handleBatchAddToCategory(cid)}
+            onToggleFavoriteBatch={() => void handleBatchToggleFavorite()}
+            onRemoveFromAllShelves={() => void handleBatchRemoveFromAllShelves()}
+          />
+
           {continueReadingBook && (
             <ContinueReadingCard
               book={continueReadingBook}
@@ -181,7 +244,10 @@ export function LibraryView() {
             totalBooksCount={books.length}
             categories={categories}
             viewMode={viewMode}
+            selectedIds={selectedIds}
+            isSelectionMode={isSelectionMode}
             onOpenBook={(bookId) => void openBook(bookId)}
+            onToggleSelect={toggleSelect}
             onToggleFavorite={(book) => void setBookFavorite([book.id], !book.isFavorite)}
             onOpenInfo={(book) => setInfoBookId(book.id)}
             onOpenMenu={openBookMenu}
