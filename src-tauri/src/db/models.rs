@@ -26,6 +26,7 @@ pub struct Book {
     pub progress_percent: f64,
     pub last_cfi: Option<String>,
     pub category_ids: Vec<String>,
+    pub is_favorite: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

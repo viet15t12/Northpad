@@ -179,6 +179,77 @@ impl Database {
         tx.commit()?;
         Ok(unique.into_iter().collect())
     }
+
+    pub fn add_books_to_category(&self, book_ids: &[String], category_id: &str) -> AppResult<()> {
+        let cat_id = category_id.trim();
+        if cat_id.is_empty() {
+            return Err(AppError::InvalidInput("Category id cannot be empty".into()));
+        }
+        let unique: BTreeSet<String> = book_ids
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+
+        let cat_exists: i64 = tx.query_row(
+            "SELECT COUNT(1) FROM categories WHERE id = ?1 AND deleted_at IS NULL",
+            [cat_id],
+            |row| row.get(0),
+        )?;
+        if cat_exists == 0 {
+            return Err(AppError::NotFound(format!("Category {cat_id}")));
+        }
+
+        for book_id in &unique {
+            let book_exists: i64 = tx.query_row(
+                "SELECT COUNT(1) FROM books WHERE id = ?1",
+                [book_id],
+                |row| row.get(0),
+            )?;
+            if book_exists == 0 {
+                return Err(AppError::NotFound(format!("Book {book_id}")));
+            }
+            tx.execute(
+                "INSERT OR IGNORE INTO book_categories (book_id, category_id) VALUES (?1, ?2)",
+                params![book_id, cat_id],
+            )?;
+        }
+
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn remove_books_from_all_categories(&self, book_ids: &[String]) -> AppResult<()> {
+        let unique: BTreeSet<String> = book_ids
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if unique.is_empty() {
+            return Ok(());
+        }
+
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+
+        for book_id in &unique {
+            let book_exists: i64 = tx.query_row(
+                "SELECT COUNT(1) FROM books WHERE id = ?1",
+                [book_id],
+                |row| row.get(0),
+            )?;
+            if book_exists == 0 {
+                return Err(AppError::NotFound(format!("Book {book_id}")));
+            }
+            tx.execute("DELETE FROM book_categories WHERE book_id = ?1", [book_id])?;
+        }
+
+        tx.commit()?;
+        Ok(())
+    }
 }
 
 pub(super) fn load_book_categories_map(conn: &Connection) -> AppResult<HashMap<String, Vec<String>>> {

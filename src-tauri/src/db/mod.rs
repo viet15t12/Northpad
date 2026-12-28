@@ -1117,4 +1117,182 @@ mod tests {
         assert_eq!(remaining[0].id, root.id);
         assert_eq!(db.get_book(&book.id).unwrap().category_ids, vec![root.id]);
     }
+
+    #[test]
+    fn migration_v5_to_v6_preserves_existing_data_and_defaults_favorite_false() {
+        let tmp_dir = std::env::temp_dir().join(format!("esach_mig_v5_v6_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let v5_path = tmp_dir.join("v5_source.sqlite");
+        let copy_path = tmp_dir.join("v5_copy.sqlite");
+
+        // Build a real schema-v5 database with existing books, categories, progress, notes
+        {
+            let conn = Connection::open(&v5_path).unwrap();
+            conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+            conn.execute_batch(include_str!("migrations/001_init.sql")).unwrap();
+            conn.execute_batch(include_str!("migrations/002_categories.sql")).unwrap();
+            conn.execute_batch(include_str!("migrations/004_checklist.sql")).unwrap();
+            conn.execute_batch(include_str!("migrations/005_calendar.sql")).unwrap();
+            conn.execute(
+                "INSERT INTO app_meta (key, value) VALUES ('schema_version', '5')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO app_meta (key, value) VALUES ('device_id', 'dev-v5')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO books (id, hash, title, author, language, cover_path, file_path, added_at, last_opened_at, status)
+                 VALUES ('b1', 'hash_v5_1', 'Sách Cũ 1', 'Tác giả A', 'vi', NULL, '/tmp/b1.epub', 1000, 2000, 'reading')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO progress (book_id, cfi, percent, updated_at, device_id)
+                 VALUES ('b1', 'epubcfi(/6/2!/4/2:0)', 0.45, 2000, 'dev-v5')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO categories (id, name, parent_id, sort, created_at, updated_at, deleted_at, device_id)
+                 VALUES ('c1', 'Kệ Cũ', NULL, 0, 1000, 1000, NULL, 'dev-v5')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO book_categories (book_id, category_id) VALUES ('b1', 'c1')",
+                [],
+            )
+            .unwrap();
+        }
+
+        // Test migration on a COPY of the v5 database
+        std::fs::copy(&v5_path, &copy_path).unwrap();
+        let db = Database::open(&copy_path).expect("upgrade v5 copy to v6");
+        assert_eq!(db.get_schema_version().unwrap(), 6);
+
+        let books = db.list_books().unwrap();
+        assert_eq!(books.len(), 1);
+        let b1 = &books[0];
+        assert_eq!(b1.id, "b1");
+        assert_eq!(b1.title.as_deref(), Some("Sách Cũ 1"));
+        assert_eq!(b1.author.as_deref(), Some("Tác giả A"));
+        assert_eq!(b1.status, "reading");
+        assert!((b1.progress_percent - 0.45).abs() < 1e-6);
+        assert_eq!(b1.category_ids, vec!["c1"]);
+        assert!(!b1.is_favorite);
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn batch_favorite_and_category_ops_are_transactional_and_idempotent() {
+        let db = Database::open_in_memory().expect("open in-memory db");
+        let b1 = db
+            .insert_book(NewBook {
+                hash: "h1".into(),
+                title: Some("Book 1".into()),
+                author: None,
+                language: None,
+                cover_path: None,
+                file_path: "/tmp/b1.epub".into(),
+            })
+            .unwrap();
+        let b2 = db
+            .insert_book(NewBook {
+                hash: "h2".into(),
+                title: Some("Book 2".into()),
+                author: None,
+                language: None,
+                cover_path: None,
+                file_path: "/tmp/b2.epub".into(),
+            })
+            .unwrap();
+        let c1 = db
+            .create_category(CreateCategoryInput {
+                name: "Kệ 1".into(),
+                parent_id: None,
+            })
+            .unwrap();
+        let c2 = db
+            .create_category(CreateCategoryInput {
+                name: "Kệ 2".into(),
+                parent_id: None,
+            })
+            .unwrap();
+
+        // 1. set_book_favorite: multiple books + idempotent repeat + rollback on missing ID
+        db.set_book_favorite(&[b1.id.clone(), b2.id.clone()], true)
+            .unwrap();
+        assert!(db.get_book(&b1.id).unwrap().is_favorite);
+        assert!(db.get_book(&b2.id).unwrap().is_favorite);
+
+        // Idempotent repeat
+        db.set_book_favorite(&[b1.id.clone(), b2.id.clone()], true)
+            .unwrap();
+        assert!(db.get_book(&b1.id).unwrap().is_favorite);
+
+        // Rollback entire batch when one book ID does not exist
+        let err = db.set_book_favorite(&[b1.id.clone(), "missing-book".into()], false);
+        assert!(err.is_err());
+        assert!(
+            db.get_book(&b1.id).unwrap().is_favorite,
+            "b1 must remain favorite after rollback"
+        );
+
+        // 2. add_books_to_category: appends without removing existing, idempotent, rollback on error
+        db.set_book_categories(&b1.id, &[c1.id.clone()]).unwrap();
+        db.add_books_to_category(&[b1.id.clone(), b2.id.clone()], &c2.id)
+            .unwrap();
+        // Repeat call is idempotent
+        db.add_books_to_category(&[b1.id.clone(), b2.id.clone()], &c2.id)
+            .unwrap();
+
+        let mut b1_cats = db.get_book(&b1.id).unwrap().category_ids;
+        b1_cats.sort();
+        let mut expected = vec![c1.id.clone(), c2.id.clone()];
+        expected.sort();
+        assert_eq!(b1_cats, expected);
+        assert_eq!(db.get_book(&b2.id).unwrap().category_ids, vec![c2.id.clone()]);
+
+        // Non-existent category fails cleanly
+        assert!(db
+            .add_books_to_category(&[b2.id.clone()], "missing-cat")
+            .is_err());
+        // Non-existent book in batch rolls back earlier valid book
+        let c3 = db
+            .create_category(CreateCategoryInput {
+                name: "Kệ 3".into(),
+                parent_id: None,
+            })
+            .unwrap();
+        assert!(db
+            .add_books_to_category(&[b2.id.clone(), "missing-book".into()], &c3.id)
+            .is_err());
+        assert_eq!(
+            db.get_book(&b2.id).unwrap().category_ids,
+            vec![c2.id.clone()],
+            "b2 must not gain c3 after rollback"
+        );
+
+        // 3. remove_books_from_all_categories: rollback on missing ID, then remove all & repeat idempotently
+        assert!(db
+            .remove_books_from_all_categories(&[b1.id.clone(), "missing-book".into()])
+            .is_err());
+        assert_eq!(
+            db.get_book(&b1.id).unwrap().category_ids.len(),
+            2,
+            "b1 categories must remain intact after rollback"
+        );
+
+        db.remove_books_from_all_categories(&[b1.id.clone(), b2.id.clone()])
+            .unwrap();
+        // Idempotent repeat
+        db.remove_books_from_all_categories(&[b1.id.clone(), b2.id.clone()])
+            .unwrap();
+        assert!(db.get_book(&b1.id).unwrap().category_ids.is_empty());
+        assert!(db.get_book(&b2.id).unwrap().category_ids.is_empty());
+    }
 }

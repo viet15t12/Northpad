@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use rusqlite::{params, Row};
 use uuid::Uuid;
 
@@ -13,7 +15,7 @@ impl Database {
         let mut stmt = conn.prepare(
             "SELECT b.id, b.hash, b.title, b.author, b.language, b.cover_path, b.file_path,
                     b.added_at, b.last_opened_at, b.status,
-                    COALESCE(p.percent, 0.0), p.cfi
+                    COALESCE(p.percent, 0.0), p.cfi, b.is_favorite
              FROM books b
              LEFT JOIN progress p ON p.book_id = b.id
              ORDER BY COALESCE(b.last_opened_at, b.added_at) DESC",
@@ -35,7 +37,7 @@ impl Database {
         let mut stmt = conn.prepare(
             "SELECT b.id, b.hash, b.title, b.author, b.language, b.cover_path, b.file_path,
                     b.added_at, b.last_opened_at, b.status,
-                    COALESCE(p.percent, 0.0), p.cfi
+                    COALESCE(p.percent, 0.0), p.cfi, b.is_favorite
              FROM books b
              LEFT JOIN progress p ON p.book_id = b.id
              WHERE b.id = ?1",
@@ -102,6 +104,32 @@ impl Database {
         if changed == 0 {
             return Err(AppError::NotFound(format!("Book {book_id}")));
         }
+        Ok(())
+    }
+
+    pub fn set_book_favorite(&self, book_ids: &[String], is_favorite: bool) -> AppResult<()> {
+        let unique: BTreeSet<String> = book_ids
+            .iter()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if unique.is_empty() {
+            return Ok(());
+        }
+
+        let flag: i64 = if is_favorite { 1 } else { 0 };
+        let mut conn = self.lock_conn()?;
+        let tx = conn.transaction()?;
+        for book_id in &unique {
+            let changed = tx.execute(
+                "UPDATE books SET is_favorite = ?1 WHERE id = ?2",
+                params![flag, book_id],
+            )?;
+            if changed == 0 {
+                return Err(AppError::NotFound(format!("Book {book_id}")));
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -202,5 +230,6 @@ fn map_book_row(row: &Row<'_>) -> rusqlite::Result<Book> {
         progress_percent: row.get(10)?,
         last_cfi: row.get(11)?,
         category_ids: Vec::new(),
+        is_favorite: row.get::<_, i64>(12)? != 0,
     })
 }
