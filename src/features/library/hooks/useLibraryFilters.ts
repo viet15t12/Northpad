@@ -8,7 +8,7 @@ import {
 
 export type SortKey = "recent" | "title" | "author" | "added";
 export type StatusFilter = "all" | BookStatus;
-export type ViewMode = "grid" | "list";
+export type ViewMode = "grid-compact" | "grid-expanded" | "list";
 
 export function scopeBooksBySelection(
   books: Book[],
@@ -93,7 +93,7 @@ export function useLibraryFilters(books: Book[], categories: Category[]) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [selectedCategory, setSelectedCategory] = useState<CategorySelection>("all");
   const [sortBy, setSortBy] = useState<SortKey>("recent");
-  const [viewMode, setViewMode] = useState<ViewMode>("grid");
+  const [viewMode, setViewMode] = useState<ViewMode>("grid-compact");
 
   const categoryScopedBooks = useMemo(
     () => scopeBooksBySelection(books, categories, selectedCategory),

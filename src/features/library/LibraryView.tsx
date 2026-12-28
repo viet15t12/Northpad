@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
-import { BookOpen, FolderPlus, Plus } from "lucide-react";
+import { BookOpen } from "lucide-react";
 import { DeleteFileConfirmModal } from "@/components/DeleteFileConfirmModal";
-import { Button } from "@/components/ui/button";
 import type { Book } from "@/features/library/api";
 import { BookCategoryModal } from "@/features/library/components/BookCategoryModal";
 import {
@@ -11,7 +10,10 @@ import {
 import { BookGrid } from "@/features/library/components/BookGrid";
 import { ContinueReadingCard } from "@/features/library/components/ContinueReadingCard";
 import { Sidebar } from "@/features/library/components/Sidebar";
-import { Toolbar } from "@/features/library/components/Toolbar";
+import {
+  LibrarySearchHeader,
+  Toolbar,
+} from "@/features/library/components/Toolbar";
 import { useFileImportDrop } from "@/features/library/hooks/useFileImportDrop";
 import { useLibraryBooks } from "@/features/library/hooks/useLibraryBooks";
 import { useLibraryFilters } from "@/features/library/hooks/useLibraryFilters";
@@ -22,6 +24,7 @@ export function LibraryView() {
     categories,
     importing,
     importPaths,
+    refreshBooks,
     deleteBook,
     updateBookStatus,
     createCategory,
@@ -98,41 +101,19 @@ export function LibraryView() {
         </div>
       )}
 
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight">Thư viện</h1>
-            {activeCategoryTitle && (
-              <span className="rounded-md bg-sky-500/15 px-2 py-0.5 text-xs font-medium text-sky-600 dark:text-sky-400">
-                {activeCategoryTitle}
-              </span>
-            )}
-          </div>
-          <p className="text-sm text-muted-foreground">
-            {books.length} sách trong thư viện cục bộ
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void handlePickFolder()}
-            disabled={importing}
-          >
-            <FolderPlus className="h-4 w-4" />
-            <span>Thêm thư mục</span>
-          </Button>
-          <Button size="sm" onClick={() => void handlePickFiles()} disabled={importing}>
-            <Plus className="h-4 w-4" />
-            <span>{importing ? "Đang nhập..." : "Thêm sách"}</span>
-          </Button>
-        </div>
-      </div>
+      {/* Top Pill Search + Upload / Refresh Header */}
+      <LibrarySearchHeader
+        query={query}
+        onQueryChange={setQuery}
+        scopeTitle={activeCategoryTitle}
+        importing={importing}
+        onPickFiles={() => void handlePickFiles()}
+        onPickFolder={() => void handlePickFolder()}
+        onRefresh={() => void refreshBooks()}
+      />
 
       {notice && (
-        <div className="flex items-center justify-between rounded-lg border bg-card px-4 py-2 text-sm">
+        <div className="flex items-center justify-between rounded-xl border bg-card px-4 py-2 text-sm">
           <span>{notice}</span>
           <button
             type="button"
@@ -144,21 +125,8 @@ export function LibraryView() {
         </div>
       )}
 
-      {/* Unified Toolbar */}
-      <Toolbar
-        query={query}
-        onQueryChange={setQuery}
-        statusFilter={statusFilter}
-        onStatusFilterChange={setStatusFilter}
-        statusCounts={statusCounts}
-        sortBy={sortBy}
-        onSortByChange={setSortBy}
-        viewMode={viewMode}
-        onViewModeChange={setViewMode}
-      />
-
-      {/* Main Area: Multi-level Category Tree + Continue Reading & Book Grid/List */}
-      <div className="flex flex-col gap-5 lg:flex-row">
+      {/* Main Area: Play Books Sidebar + Section Toolbar & Book Grid/List */}
+      <div className="flex flex-col gap-6 lg:flex-row">
         <Sidebar
           categories={categories}
           books={books}
@@ -174,6 +142,18 @@ export function LibraryView() {
         />
 
         <div className="min-w-0 flex-1 space-y-5">
+          <Toolbar
+            sectionTitle={activeCategoryTitle}
+            shownCount={filteredBooks.length}
+            statusFilter={statusFilter}
+            onStatusFilterChange={setStatusFilter}
+            statusCounts={statusCounts}
+            sortBy={sortBy}
+            onSortByChange={setSortBy}
+            viewMode={viewMode}
+            onViewModeChange={setViewMode}
+          />
+
           {continueReadingBook && (
             <ContinueReadingCard
               book={continueReadingBook}

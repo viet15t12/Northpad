@@ -40,9 +40,13 @@ export function BookGrid({
     );
   }
 
-  if (viewMode === "grid") {
+  if (viewMode === "grid-compact" || viewMode === "grid-expanded") {
+    const gridClass =
+      viewMode === "grid-compact"
+        ? "grid grid-cols-[repeat(auto-fill,minmax(148px,1fr))] gap-2.5"
+        : "grid grid-cols-[repeat(auto-fill,minmax(196px,1fr))] gap-4";
     return (
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(172px,196px))] gap-4">
+      <div className={gridClass}>
         {books.map((book) => (
           <BookCard
             key={book.id}
