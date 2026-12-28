@@ -500,6 +500,26 @@ pub fn apply_snapshot_restore(
         let tx_res = (|| -> AppResult<()> {
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
 
+            // Option A: When restoring an older snapshot whose `books` dump lacks `is_favorite`,
+            // preserve local favorite flags by file hash within the same atomic transaction.
+            let preserve_local_favorites = payload
+                .tables
+                .get("books")
+                .map(|dump| !dump.columns.iter().any(|c| c == "is_favorite"))
+                .unwrap_or(false);
+
+            let mut preserved_fav_hashes: HashSet<String> = HashSet::new();
+            if preserve_local_favorites && table_exists(&tx, "books")? {
+                let mut stmt = tx.prepare(
+                    "SELECT hash FROM books
+                     WHERE is_favorite != 0 AND hash IS NOT NULL AND TRIM(hash) != ''",
+                )?;
+                let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+                for r in rows {
+                    preserved_fav_hashes.insert(r?);
+                }
+            }
+
             // Clear only the 4 modules' tables + derived cal_fire_queue
             for &table in FOUR_MODULE_TABLES.iter().rev() {
                 if table_exists(&tx, table)? {
@@ -543,6 +563,13 @@ pub fn apply_snapshot_restore(
                         &md_path_by_id,
                     );
                     stmt.execute(rusqlite::params_from_iter(values.iter()))?;
+                }
+            }
+
+            if !preserved_fav_hashes.is_empty() {
+                let mut upd = tx.prepare("UPDATE books SET is_favorite = 1 WHERE hash = ?1")?;
+                for hash in &preserved_fav_hashes {
+                    upd.execute([hash])?;
                 }
             }
 
@@ -1250,6 +1277,127 @@ mod tests {
         );
         let err2 = apply_snapshot_restore(&db, &dir, &payload, &HashMap::new()).unwrap_err();
         assert!(matches!(err2, AppError::InvalidInput(_)));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_old_snapshot_preserves_local_favorites_and_new_snapshot_applies_exact_values() {
+        let dir1 = std::env::temp_dir().join(format!("esach_fav_snap1_{}", uuid::Uuid::new_v4()));
+        let dir2 = std::env::temp_dir().join(format!("esach_fav_snap2_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir1).unwrap();
+        std::fs::create_dir_all(&dir2).unwrap();
+
+        let db1 = setup_full_db(&dir1);
+        let b_fav = db1
+            .insert_book(crate::db::NewBook {
+                hash: "hash_fav_keep".into(),
+                title: Some("Fav Book".into()),
+                author: None,
+                language: None,
+                cover_path: None,
+                file_path: dir1.join("books/hash_fav_keep.epub").to_string_lossy().to_string(),
+            })
+            .unwrap();
+        let b_plain = db1
+            .insert_book(crate::db::NewBook {
+                hash: "hash_plain".into(),
+                title: Some("Plain Book".into()),
+                author: None,
+                language: None,
+                cover_path: None,
+                file_path: dir1.join("books/hash_plain.epub").to_string_lossy().to_string(),
+            })
+            .unwrap();
+
+        let mut hc = HashCache::load(&dir1.join("gdrive_hash_cache.json"));
+        let (new_payload, _, _) = collect_local_snapshot(&db1, &dir1, "1.7.0", &mut hc).unwrap();
+
+        // Simulate an older v5 snapshot by stripping the `is_favorite` column from `books`
+        let mut old_payload = new_payload.clone();
+        old_payload.schema_version = 5;
+        if let Some(books_dump) = old_payload.tables.get_mut("books") {
+            if let Some(fav_idx) = books_dump.columns.iter().position(|c| c == "is_favorite") {
+                books_dump.columns.remove(fav_idx);
+                for row in &mut books_dump.rows {
+                    row.remove(fav_idx);
+                }
+            }
+        }
+
+        // Local db2 has `hash_fav_keep` marked favorite = true
+        let db2 = setup_full_db(&dir2);
+        let local_b = db2
+            .insert_book(crate::db::NewBook {
+                hash: "hash_fav_keep".into(),
+                title: Some("Fav Book".into()),
+                author: None,
+                language: None,
+                cover_path: None,
+                file_path: dir2.join("books/hash_fav_keep.epub").to_string_lossy().to_string(),
+            })
+            .unwrap();
+        db2.set_book_favorite(&[local_b.id.clone()], true).unwrap();
+
+        // 1. Restoring old snapshot (no is_favorite column) must preserve local favorite by hash
+        apply_snapshot_restore(&db2, &dir2, &old_payload, &HashMap::new()).unwrap();
+        let restored_fav = db2.get_book(&b_fav.id).unwrap();
+        let restored_plain = db2.get_book(&b_plain.id).unwrap();
+        assert!(restored_fav.is_favorite, "old snapshot must preserve local favorite");
+        assert!(!restored_plain.is_favorite);
+
+        // 2. Restoring new snapshot (has is_favorite = 0 for b_fav) must apply snapshot's exact value
+        apply_snapshot_restore(&db2, &dir2, &new_payload, &HashMap::new()).unwrap();
+        assert!(
+            !db2.get_book(&b_fav.id).unwrap().is_favorite,
+            "new snapshot must apply exact is_favorite from snapshot"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir1);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn restore_mid_transaction_error_rolls_back_database_unchanged() {
+        let dir = std::env::temp_dir().join(format!("esach_rb_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = setup_full_db(&dir);
+
+        let orig = db
+            .insert_book(crate::db::NewBook {
+                hash: "orig_hash".into(),
+                title: Some("Original Book".into()),
+                author: None,
+                language: None,
+                cover_path: None,
+                file_path: dir.join("books/orig_hash.epub").to_string_lossy().to_string(),
+            })
+            .unwrap();
+        db.set_book_favorite(&[orig.id.clone()], true).unwrap();
+
+        let mut hc = HashCache::load(&dir.join("gdrive_hash_cache.json"));
+        let (mut bad_payload, _, _) = collect_local_snapshot(&db, &dir, "1.7.0", &mut hc).unwrap();
+
+        // Inject a CHECK constraint violation (`status = 'invalid_status'`) inside `books`
+        // so the transaction fails mid-INSERT after DELETE FROM books has already executed.
+        if let Some(books_dump) = bad_payload.tables.get_mut("books") {
+            let status_idx = books_dump
+                .columns
+                .iter()
+                .position(|c| c == "status")
+                .unwrap();
+            if let Some(first_row) = books_dump.rows.first_mut() {
+                first_row[status_idx] = SqlCell::T("invalid_status".into());
+            }
+        }
+
+        let err = apply_snapshot_restore(&db, &dir, &bad_payload, &HashMap::new());
+        assert!(err.is_err(), "restore must fail on constraint violation");
+
+        // Database must be completely unchanged after rollback
+        let after = db.get_book(&orig.id).unwrap();
+        assert_eq!(after.title.as_deref(), Some("Original Book"));
+        assert!(after.is_favorite, "favorite flag must remain intact after rollback");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
