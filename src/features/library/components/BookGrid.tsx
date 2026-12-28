@@ -12,11 +12,13 @@ interface BookGridProps {
   viewMode: ViewMode;
   selectedIds?: Set<string>;
   isSelectionMode?: boolean;
+  draggedBookIds?: Set<string>;
   onOpenBook: (bookId: string) => void;
   onToggleSelect?: (bookId: string) => void;
   onToggleFavorite: (book: Book) => void;
   onOpenInfo: (book: Book) => void;
   onOpenMenu: (e: React.MouseEvent, book: Book) => void;
+  onBookPointerDown?: (e: React.PointerEvent, book: Book) => void;
 }
 
 export function BookGrid({
@@ -26,11 +28,13 @@ export function BookGrid({
   viewMode,
   selectedIds,
   isSelectionMode = false,
+  draggedBookIds,
   onOpenBook,
   onToggleSelect,
   onToggleFavorite,
   onOpenInfo,
   onOpenMenu,
+  onBookPointerDown,
 }: BookGridProps) {
   if (books.length === 0) {
     return (
@@ -66,11 +70,13 @@ export function BookGrid({
             )}
             selected={selectedIds?.has(book.id) ?? false}
             isSelectionMode={isSelectionMode}
+            isDragged={draggedBookIds?.has(book.id) ?? false}
             onOpen={() => onOpenBook(book.id)}
             onToggleSelect={onToggleSelect ? () => onToggleSelect(book.id) : undefined}
             onToggleFavorite={() => onToggleFavorite(book)}
             onOpenInfo={() => onOpenInfo(book)}
             onOpenMenu={(e) => onOpenMenu(e, book)}
+            onPointerDown={onBookPointerDown ? (e) => onBookPointerDown(e, book) : undefined}
           />
         ))}
       </div>
@@ -88,11 +94,13 @@ export function BookGrid({
           )}
           selected={selectedIds?.has(book.id) ?? false}
           isSelectionMode={isSelectionMode}
+          isDragged={draggedBookIds?.has(book.id) ?? false}
           onOpen={() => onOpenBook(book.id)}
           onToggleSelect={onToggleSelect ? () => onToggleSelect(book.id) : undefined}
           onToggleFavorite={() => onToggleFavorite(book)}
           onOpenInfo={() => onOpenInfo(book)}
           onOpenMenu={(e) => onOpenMenu(e, book)}
+          onPointerDown={onBookPointerDown ? (e) => onBookPointerDown(e, book) : undefined}
         />
       ))}
     </div>

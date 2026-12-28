@@ -7,11 +7,13 @@ export interface BookCardProps {
   categoryLabels: string[];
   selected?: boolean;
   isSelectionMode?: boolean;
+  isDragged?: boolean;
   onOpen: () => void;
   onToggleSelect?: () => void;
   onToggleFavorite: () => void;
   onOpenInfo: () => void;
   onOpenMenu: (e: React.MouseEvent) => void;
+  onPointerDown?: (e: React.PointerEvent) => void;
 }
 
 export function BookCard({
@@ -19,11 +21,13 @@ export function BookCard({
   categoryLabels,
   selected = false,
   isSelectionMode = false,
+  isDragged = false,
   onOpen,
   onToggleSelect,
   onToggleFavorite,
   onOpenInfo,
   onOpenMenu,
+  onPointerDown,
 }: BookCardProps) {
   const coverUrl = resolveCoverUrl(book.coverPath);
   const pct = Math.round((book.progressPercent ?? 0) * 100);
@@ -40,9 +44,12 @@ export function BookCard({
     <article
       role="button"
       tabIndex={0}
+      draggable={false}
       aria-label={book.title ?? "Không có tiêu đề"}
       aria-selected={selected}
       onClick={handleCardClick}
+      onPointerDown={onPointerDown}
+      onDragStart={(e) => e.preventDefault()}
       onContextMenu={onOpenMenu}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
@@ -51,10 +58,12 @@ export function BookCard({
           handleCardClick();
         }
       }}
-      className={`group flex cursor-pointer flex-col rounded-xl p-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-        selected
-          ? "bg-sky-500/12 ring-2 ring-sky-500/60"
-          : "hover:bg-accent/75 focus-within:bg-accent/60"
+      className={`group flex cursor-pointer select-none flex-col rounded-xl p-2.5 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+        isDragged
+          ? "opacity-45"
+          : selected
+            ? "bg-sky-500/12 ring-2 ring-sky-500/60"
+            : "hover:bg-accent/75 focus-within:bg-accent/60"
       }`}
     >
       {/* Cover */}

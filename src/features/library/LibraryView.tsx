@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { BookOpen } from "lucide-react";
 import { DeleteFileConfirmModal } from "@/components/DeleteFileConfirmModal";
 import type { Book } from "@/features/library/api";
@@ -7,6 +7,7 @@ import {
   BookContextMenu,
   type BookContextMenuState,
 } from "@/features/library/components/BookContextMenu";
+import { BookDragGhost } from "@/features/library/components/BookDragGhost";
 import { BookGrid } from "@/features/library/components/BookGrid";
 import { BookInfoModal } from "@/features/library/components/BookInfoModal";
 import { ContinueReadingCard } from "@/features/library/components/ContinueReadingCard";
@@ -16,6 +17,10 @@ import {
   LibrarySearchHeader,
   Toolbar,
 } from "@/features/library/components/Toolbar";
+import {
+  useBookDrag,
+  type BookDropTarget,
+} from "@/features/library/hooks/useBookDrag";
 import { useFileImportDrop } from "@/features/library/hooks/useFileImportDrop";
 import { useLibraryBooks } from "@/features/library/hooks/useLibraryBooks";
 import { useLibraryFilters } from "@/features/library/hooks/useLibraryFilters";
@@ -66,11 +71,6 @@ export function LibraryView() {
     activeCategoryTitle,
   } = useLibraryFilters(books, categories);
 
-  const { isDragging } = useFileImportDrop({
-    importPaths,
-    onImported: showImportNotice,
-  });
-
   const selectionResetKey = buildSelectionResetKey(
     selectedCategory,
     statusFilter,
@@ -89,6 +89,82 @@ export function LibraryView() {
   } = useSelection({
     visibleBooks: filteredBooks,
     resetKey: selectionResetKey,
+  });
+
+  const handleDropBooks = useCallback(
+    (bookIds: string[], target: BookDropTarget) => {
+      if (bookIds.length === 0) return;
+      if (target.kind === "favorites") {
+        void setBookFavorite(bookIds, true).then(() => {
+          setNotice(
+            bookIds.length > 1
+              ? `Đã thêm ${bookIds.length} sách vào Yêu thích`
+              : "Đã thêm sách vào Yêu thích",
+          );
+          if (selectedIds.size > 0) clearSelection();
+        });
+        return;
+      }
+      if (target.kind === "category") {
+        const shelfName =
+          categories.find((c) => c.id === target.categoryId)?.name ?? "kệ sách";
+        void addBooksToCategory(bookIds, target.categoryId).then(() => {
+          setNotice(
+            bookIds.length > 1
+              ? `Đã thêm ${bookIds.length} sách vào kệ "${shelfName}"`
+              : `Đã thêm sách vào kệ "${shelfName}"`,
+          );
+          if (selectedIds.size > 0) clearSelection();
+        });
+        return;
+      }
+      if (target.kind === "uncategorized") {
+        const msg =
+          bookIds.length > 1
+            ? `Gỡ ${bookIds.length} sách khỏi tất cả kệ sách? (Sách vẫn nằm trong Thư viện)`
+            : "Gỡ sách này khỏi tất cả kệ sách? (Sách vẫn nằm trong Thư viện)";
+        if (!window.confirm(msg)) return;
+        void removeBooksFromAllCategories(bookIds).then(() => {
+          setNotice(
+            bookIds.length > 1
+              ? `Đã gỡ ${bookIds.length} sách khỏi mọi kệ`
+              : "Đã gỡ sách khỏi mọi kệ",
+          );
+          if (selectedIds.size > 0) clearSelection();
+        });
+      }
+    },
+    [
+      addBooksToCategory,
+      categories,
+      clearSelection,
+      removeBooksFromAllCategories,
+      selectedIds.size,
+      setBookFavorite,
+      setNotice,
+    ],
+  );
+
+  const {
+    dragState,
+    isBookDragging,
+    handleBookPointerDown,
+    shouldSuppressClick,
+  } = useBookDrag({
+    selectedIds,
+    selectedIdList,
+    onDrop: handleDropBooks,
+  });
+
+  const draggedBookIds = useMemo(
+    () => (dragState ? new Set(dragState.bookIds) : undefined),
+    [dragState],
+  );
+
+  const { isDragging } = useFileImportDrop({
+    importPaths,
+    onImported: showImportNotice,
+    disabled: isBookDragging,
   });
 
   const [categorizingBook, setCategorizingBook] = useState<Book | null>(null);
@@ -197,6 +273,8 @@ export function LibraryView() {
           categories={categories}
           books={books}
           selected={selectedCategory}
+          isBookDragging={isBookDragging}
+          activeDropTarget={dragState?.activeTarget ?? null}
           onSelect={setSelectedCategory}
           onCreateCategory={async (name, parentId) => {
             await createCategory({ name, parentId });
@@ -246,14 +324,26 @@ export function LibraryView() {
             viewMode={viewMode}
             selectedIds={selectedIds}
             isSelectionMode={isSelectionMode}
-            onOpenBook={(bookId) => void openBook(bookId)}
-            onToggleSelect={toggleSelect}
+            draggedBookIds={draggedBookIds}
+            onOpenBook={(bookId) => {
+              if (shouldSuppressClick()) return;
+              void openBook(bookId);
+            }}
+            onToggleSelect={(bookId) => {
+              if (shouldSuppressClick()) return;
+              toggleSelect(bookId);
+            }}
             onToggleFavorite={(book) => void setBookFavorite([book.id], !book.isFavorite)}
             onOpenInfo={(book) => setInfoBookId(book.id)}
             onOpenMenu={openBookMenu}
+            onBookPointerDown={handleBookPointerDown}
           />
         </div>
       </div>
+
+      {dragState && (
+        <BookDragGhost dragState={dragState} categories={categories} />
+      )}
 
       {/* Book Context / Action Menu */}
       {menuState && (

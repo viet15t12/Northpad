@@ -14,6 +14,10 @@ import {
 } from "lucide-react";
 import type { Book, Category } from "@/features/library/api";
 import {
+  encodeDropTarget,
+  type BookDropTarget,
+} from "@/features/library/hooks/useBookDrag";
+import {
   buildCategoryTree,
   getDescendantIds,
   type CategorySelection,
@@ -25,6 +29,8 @@ export interface SidebarProps {
   categories: Category[];
   books: Book[];
   selected: CategorySelection;
+  isBookDragging?: boolean;
+  activeDropTarget?: BookDropTarget | null;
   onSelect: (selection: CategorySelection) => void;
   onCreateCategory: (name: string, parentId: string | null) => Promise<void>;
   onRenameCategory: (id: string, name: string) => Promise<void>;
@@ -35,6 +41,8 @@ export function Sidebar({
   categories,
   books,
   selected,
+  isBookDragging = false,
+  activeDropTarget = null,
   onSelect,
   onCreateCategory,
   onRenameCategory,
@@ -150,15 +158,26 @@ export function Sidebar({
       const stats = shelfStats.get(category.id);
       const count = stats?.count ?? 0;
       const coverUrl = stats?.coverUrl ?? null;
+      const isDropHover =
+        activeDropTarget?.kind === "category" &&
+        activeDropTarget.categoryId === category.id;
 
       return (
         <div key={category.id}>
           <div
+            data-drop-target={encodeDropTarget({
+              kind: "category",
+              categoryId: category.id,
+            })}
             style={{ paddingLeft: `${10 + depth * 16}px` }}
-            className={`group flex h-10 items-center gap-1.5 rounded-full pr-3 text-sm transition-colors ${
-              isActive
-                ? "bg-sky-500/15 font-medium text-sky-700 dark:text-sky-300"
-                : "text-foreground/85 hover:bg-accent hover:text-foreground"
+            className={`group flex h-10 items-center gap-1.5 rounded-full pr-3 text-sm transition-all ${
+              isDropHover
+                ? "bg-sky-500/20 font-medium text-sky-700 ring-2 ring-sky-500 dark:text-sky-300"
+                : isActive
+                  ? "bg-sky-500/15 font-medium text-sky-700 dark:text-sky-300"
+                  : isBookDragging
+                    ? "text-foreground/85 ring-1 ring-dashed ring-border hover:bg-accent"
+                    : "text-foreground/85 hover:bg-accent hover:text-foreground"
             }`}
           >
             <button
@@ -315,8 +334,15 @@ export function Sidebar({
 
         <button
           type="button"
+          data-drop-target={encodeDropTarget({ kind: "favorites" })}
           onClick={() => onSelect("favorites")}
-          className={pillClass(selected === "favorites")}
+          className={`${pillClass(selected === "favorites")} ${
+            activeDropTarget?.kind === "favorites"
+              ? "bg-rose-500/15 font-medium text-rose-600 ring-2 ring-rose-500 dark:text-rose-400"
+              : isBookDragging
+                ? "ring-1 ring-dashed ring-border"
+                : ""
+          }`}
         >
           <span className="flex items-center gap-3">
             <Heart
@@ -352,8 +378,15 @@ export function Sidebar({
             {/* Unshelved */}
             <button
               type="button"
+              data-drop-target={encodeDropTarget({ kind: "uncategorized" })}
               onClick={() => onSelect("uncategorized")}
-              className={pillClass(selected === "uncategorized")}
+              className={`${pillClass(selected === "uncategorized")} ${
+                activeDropTarget?.kind === "uncategorized"
+                  ? "bg-amber-500/15 font-medium text-amber-700 ring-2 ring-amber-500 dark:text-amber-300"
+                  : isBookDragging
+                    ? "ring-1 ring-dashed ring-border"
+                    : ""
+              }`}
             >
               <span className="flex min-w-0 items-center gap-2.5">
                 <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded bg-muted ring-1 ring-border/70">

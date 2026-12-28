@@ -9,11 +9,13 @@ export interface BookListRowProps {
   categoryLabels: string[];
   selected?: boolean;
   isSelectionMode?: boolean;
+  isDragged?: boolean;
   onOpen: () => void;
   onToggleSelect?: () => void;
   onToggleFavorite: () => void;
   onOpenInfo: () => void;
   onOpenMenu: (e: React.MouseEvent) => void;
+  onPointerDown?: (e: React.PointerEvent) => void;
 }
 
 export function BookListRow({
@@ -21,11 +23,13 @@ export function BookListRow({
   categoryLabels,
   selected = false,
   isSelectionMode = false,
+  isDragged = false,
   onOpen,
   onToggleSelect,
   onToggleFavorite,
   onOpenInfo,
   onOpenMenu,
+  onPointerDown,
 }: BookListRowProps) {
   const coverUrl = resolveCoverUrl(book.coverPath);
   const pct = Math.round((book.progressPercent ?? 0) * 100);
@@ -42,8 +46,11 @@ export function BookListRow({
     <div
       role="button"
       tabIndex={0}
+      draggable={false}
       aria-selected={selected}
       onClick={handleRowClick}
+      onPointerDown={onPointerDown}
+      onDragStart={(e) => e.preventDefault()}
       onContextMenu={onOpenMenu}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
@@ -52,8 +59,12 @@ export function BookListRow({
           handleRowClick();
         }
       }}
-      className={`group flex cursor-pointer items-center gap-3 p-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
-        selected ? "bg-sky-500/12" : "hover:bg-accent/55"
+      className={`group flex cursor-pointer select-none items-center gap-3 p-3 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+        isDragged
+          ? "opacity-45"
+          : selected
+            ? "bg-sky-500/12"
+            : "hover:bg-accent/55"
       }`}
     >
       {onToggleSelect && (
