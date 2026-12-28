@@ -1,51 +1,20 @@
 import { useEffect, useState } from "react";
-import {
-  BookOpen,
-  Check,
-  FolderPlus,
-  FolderTree,
-  LayoutGrid,
-  List,
-  MoreHorizontal,
-  Play,
-  Plus,
-  Search,
-  Trash2,
-} from "lucide-react";
+import { BookOpen, FolderPlus, Plus } from "lucide-react";
 import { DeleteFileConfirmModal } from "@/components/DeleteFileConfirmModal";
 import { Button } from "@/components/ui/button";
-import { BookCategoryModal } from "@/features/library/BookCategoryModal";
-import { CategoryTree } from "@/features/library/CategoryTree";
-import type { Book, BookStatus } from "@/features/library/api";
+import type { Book } from "@/features/library/api";
+import { BookCategoryModal } from "@/features/library/components/BookCategoryModal";
+import {
+  BookContextMenu,
+  type BookContextMenuState,
+} from "@/features/library/components/BookContextMenu";
+import { BookGrid } from "@/features/library/components/BookGrid";
+import { ContinueReadingCard } from "@/features/library/components/ContinueReadingCard";
+import { Sidebar } from "@/features/library/components/Sidebar";
+import { Toolbar } from "@/features/library/components/Toolbar";
 import { useFileImportDrop } from "@/features/library/hooks/useFileImportDrop";
 import { useLibraryBooks } from "@/features/library/hooks/useLibraryBooks";
-import {
-  useLibraryFilters,
-  type SortKey,
-} from "@/features/library/hooks/useLibraryFilters";
-import { getCategoryPathLabel } from "@/features/library/utils/categoryTree";
-import { resolveCoverUrl } from "@/lib/api";
-
-const STATUS_LABELS: Record<BookStatus, string> = {
-  unread: "Chưa đọc",
-  reading: "Đang đọc",
-  finished: "Đã đọc",
-};
-
-const STATUS_BADGE_STYLES: Record<BookStatus, string> = {
-  unread:
-    "bg-secondary text-secondary-foreground border-border",
-  reading:
-    "bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/30",
-  finished:
-    "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/30",
-};
-
-interface ContextMenuState {
-  book: Book;
-  x: number;
-  y: number;
-}
+import { useLibraryFilters } from "@/features/library/hooks/useLibraryFilters";
 
 export function LibraryView() {
   const {
@@ -91,7 +60,7 @@ export function LibraryView() {
 
   const [categorizingBook, setCategorizingBook] = useState<Book | null>(null);
   const [deletingBook, setDeletingBook] = useState<Book | null>(null);
-  const [menuState, setMenuState] = useState<ContextMenuState | null>(null);
+  const [menuState, setMenuState] = useState<BookContextMenuState | null>(null);
 
   // Close context/action menu on global click or Escape
   useEffect(() => {
@@ -107,10 +76,6 @@ export function LibraryView() {
       window.removeEventListener("keydown", onKey);
     };
   }, [menuState]);
-
-  const requestDelete = (book: Book) => {
-    setDeletingBook(book);
-  };
 
   const openBookMenu = (e: React.MouseEvent, book: Book) => {
     e.preventDefault();
@@ -179,90 +144,22 @@ export function LibraryView() {
         </div>
       )}
 
-      {/* Unified Toolbar: consistent h-9 & rounded-lg */}
-      <div className="flex flex-wrap items-center gap-2.5">
-        <div className="relative min-w-[220px] flex-1">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tìm theo tên sách hoặc tác giả..."
-            className="h-9 w-full rounded-lg border border-input bg-card pr-3 pl-9 text-sm outline-none focus:ring-2 focus:ring-ring"
-          />
-        </div>
-
-        <div className="flex h-9 items-center rounded-lg border border-input bg-card p-1 text-xs">
-          {(["all", "unread", "reading", "finished"] as const).map((st) => {
-            const count = statusCounts[st];
-            const active = statusFilter === st;
-            return (
-              <button
-                key={st}
-                type="button"
-                onClick={() => setStatusFilter(st)}
-                className={`flex h-full items-center gap-1.5 rounded-md px-2.5 font-medium transition-colors ${
-                  active
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <span>{st === "all" ? "Tất cả" : STATUS_LABELS[st]}</span>
-                <span
-                  className={`tabular-nums text-[11px] ${
-                    active ? "opacity-80" : "opacity-70"
-                  }`}
-                >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        <select
-          value={sortBy}
-          onChange={(e) => setSortBy(e.target.value as SortKey)}
-          aria-label="Sắp xếp sách"
-          className="h-9 rounded-lg border border-input bg-card px-3 text-xs font-medium outline-none focus:ring-2 focus:ring-ring"
-        >
-          <option value="recent">Gần đọc nhất</option>
-          <option value="title">Tên sách (A–Z)</option>
-          <option value="author">Tác giả (A–Z)</option>
-          <option value="added">Ngày thêm mới nhất</option>
-        </select>
-
-        <div className="flex h-9 items-center rounded-lg border border-input bg-card p-1">
-          <button
-            type="button"
-            aria-label="Dạng lưới"
-            onClick={() => setViewMode("grid")}
-            className={`flex h-full items-center rounded-md px-2 transition-colors ${
-              viewMode === "grid"
-                ? "bg-secondary text-foreground"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <LayoutGrid className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
-            aria-label="Dạng danh sách"
-            onClick={() => setViewMode("list")}
-            className={`flex h-full items-center rounded-md px-2 transition-colors ${
-              viewMode === "list"
-                ? "bg-secondary text-foreground"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <List className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
+      {/* Unified Toolbar */}
+      <Toolbar
+        query={query}
+        onQueryChange={setQuery}
+        statusFilter={statusFilter}
+        onStatusFilterChange={setStatusFilter}
+        statusCounts={statusCounts}
+        sortBy={sortBy}
+        onSortByChange={setSortBy}
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
+      />
 
       {/* Main Area: Multi-level Category Tree + Continue Reading & Book Grid/List */}
       <div className="flex flex-col gap-5 lg:flex-row">
-        <CategoryTree
+        <Sidebar
           categories={categories}
           books={books}
           selected={selectedCategory}
@@ -277,7 +174,6 @@ export function LibraryView() {
         />
 
         <div className="min-w-0 flex-1 space-y-5">
-          {/* Continue Reading Strip */}
           {continueReadingBook && (
             <ContinueReadingCard
               book={continueReadingBook}
@@ -285,104 +181,26 @@ export function LibraryView() {
             />
           )}
 
-          {filteredBooks.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed bg-card p-12 text-center">
-              <BookOpen className="mb-3 h-10 w-10 text-muted-foreground" />
-              <p className="font-medium">
-                {books.length === 0
-                  ? "Chưa có sách nào trong thư viện"
-                  : "Không tìm thấy sách phù hợp"}
-              </p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {books.length === 0
-                  ? 'Bấm "Thêm sách" hoặc kéo thả file .epub vào cửa sổ để bắt đầu đọc.'
-                  : "Thử thay đổi từ khoá tìm kiếm, danh mục hoặc bộ lọc trạng thái."}
-              </p>
-            </div>
-          ) : viewMode === "grid" ? (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(172px,196px))] gap-4">
-              {filteredBooks.map((book) => (
-                <BookGridCard
-                  key={book.id}
-                  book={book}
-                  categoryLabels={(book.categoryIds ?? []).map((cid) =>
-                    getCategoryPathLabel(categories, cid),
-                  )}
-                  onOpen={() => void openBook(book.id)}
-                  onOpenMenu={(e) => openBookMenu(e, book)}
-                />
-              ))}
-            </div>
-          ) : (
-            <div className="divide-y rounded-xl border bg-card">
-              {filteredBooks.map((book) => (
-                <BookListRow
-                  key={book.id}
-                  book={book}
-                  categoryLabels={(book.categoryIds ?? []).map((cid) =>
-                    getCategoryPathLabel(categories, cid),
-                  )}
-                  onOpen={() => void openBook(book.id)}
-                  onOpenMenu={(e) => openBookMenu(e, book)}
-                />
-              ))}
-            </div>
-          )}
+          <BookGrid
+            books={filteredBooks}
+            totalBooksCount={books.length}
+            categories={categories}
+            viewMode={viewMode}
+            onOpenBook={(bookId) => void openBook(bookId)}
+            onOpenMenu={openBookMenu}
+          />
         </div>
       </div>
 
-      {/* Book Context / Action Menu (status, categorize, delete) */}
+      {/* Book Context / Action Menu */}
       {menuState && (
-        <div
-          style={{ left: `${menuState.x}px`, top: `${menuState.y}px` }}
-          onClick={(e) => e.stopPropagation()}
-          className="fixed z-50 w-52 rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-xl space-y-1"
-        >
-          <p className="px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Trạng thái đọc
-          </p>
-          {(["unread", "reading", "finished"] as const).map((st) => (
-            <button
-              key={st}
-              type="button"
-              onClick={() => {
-                void updateBookStatus(menuState.book.id, st);
-                setMenuState(null);
-              }}
-              className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent"
-            >
-              <span>{STATUS_LABELS[st]}</span>
-              {menuState.book.status === st && <Check className="h-3.5 w-3.5 text-sky-500" />}
-            </button>
-          ))}
-
-          <div className="my-1 border-t" />
-
-          <button
-            type="button"
-            onClick={() => {
-              setCategorizingBook(menuState.book);
-              setMenuState(null);
-            }}
-            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent"
-          >
-            <FolderTree className="h-3.5 w-3.5 text-muted-foreground" />
-            <span>Phân loại sách</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              const target = menuState.book;
-              setMenuState(null);
-              requestDelete(target);
-            }}
-            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-destructive hover:bg-destructive/10"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span>Xoá khỏi thư viện</span>
-          </button>
-        </div>
+        <BookContextMenu
+          menuState={menuState}
+          onUpdateStatus={(bookId, st) => void updateBookStatus(bookId, st)}
+          onCategorize={setCategorizingBook}
+          onRequestDelete={setDeletingBook}
+          onClose={() => setMenuState(null)}
+        />
       )}
 
       {categorizingBook && (
@@ -407,272 +225,5 @@ export function LibraryView() {
         />
       )}
     </section>
-  );
-}
-
-function ContinueReadingCard({ book, onOpen }: { book: Book; onOpen: () => void }) {
-  const coverUrl = resolveCoverUrl(book.coverPath);
-  const pct = Math.round((book.progressPercent ?? 0) * 100);
-
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={onOpen}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onOpen();
-        }
-      }}
-      className="flex cursor-pointer items-center gap-4 rounded-xl border bg-card p-3.5 transition-shadow hover:shadow-md"
-    >
-      <div className="h-20 w-14 shrink-0 overflow-hidden rounded-md bg-muted">
-        {coverUrl ? (
-          <img
-            src={coverUrl}
-            alt={book.title ?? "Bìa sách"}
-            className="h-full w-full object-cover"
-          />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center">
-            <BookOpen className="h-5 w-5 text-muted-foreground" />
-          </div>
-        )}
-      </div>
-
-      <div className="min-w-0 flex-1 space-y-1.5">
-        <p className="text-xs font-semibold uppercase tracking-wide text-sky-600 dark:text-sky-400">
-          Tiếp tục đọc
-        </p>
-        <p className="truncate text-base font-semibold" title={book.title ?? undefined}>
-          {book.title ?? "Không có tiêu đề"}
-        </p>
-        <p className="truncate text-xs text-muted-foreground" title={book.author ?? undefined}>
-          {book.author ?? "Không rõ tác giả"}
-        </p>
-        <div className="flex items-center gap-2.5 pt-0.5">
-          <div className="h-1.5 max-w-xs flex-1 overflow-hidden rounded-full bg-secondary">
-            <div
-              className="h-full rounded-full bg-sky-500 transition-all"
-              style={{ width: `${pct}%` }}
-            />
-          </div>
-          <span className="text-xs font-medium tabular-nums text-muted-foreground">{pct}%</span>
-        </div>
-      </div>
-
-      <Button size="sm" className="shrink-0">
-        <Play className="h-3.5 w-3.5" />
-        <span>Đọc tiếp</span>
-      </Button>
-    </div>
-  );
-}
-
-function BookGridCard({
-  book,
-  categoryLabels,
-  onOpen,
-  onOpenMenu,
-}: {
-  book: Book;
-  categoryLabels: string[];
-  onOpen: () => void;
-  onOpenMenu: (e: React.MouseEvent) => void;
-}) {
-  const coverUrl = resolveCoverUrl(book.coverPath);
-  const pct = Math.round((book.progressPercent ?? 0) * 100);
-
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={onOpen}
-      onContextMenu={onOpenMenu}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onOpen();
-        }
-      }}
-      className="group flex cursor-pointer flex-col overflow-hidden rounded-xl border bg-card transition-shadow hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    >
-      <div className="relative aspect-[2/3] w-full overflow-hidden bg-muted">
-        {coverUrl ? (
-          <img
-            src={coverUrl}
-            alt={book.title ?? "Bìa sách"}
-            loading="lazy"
-            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
-          />
-        ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center p-4 text-center">
-            <BookOpen className="mb-2 h-8 w-8 text-muted-foreground" />
-            <span className="line-clamp-3 text-xs font-medium text-muted-foreground">
-              {book.title ?? "Không có tiêu đề"}
-            </span>
-          </div>
-        )}
-
-        <button
-          type="button"
-          title="Tuỳ chọn sách"
-          aria-label="Tuỳ chọn sách"
-          onClick={onOpenMenu}
-          className="absolute top-2 right-2 rounded-md bg-background/90 p-1.5 text-foreground shadow-sm opacity-0 transition-opacity hover:bg-background group-hover:opacity-100"
-        >
-          <MoreHorizontal className="h-4 w-4" />
-        </button>
-
-        {/* Visible 4px orange progress bar at bottom of cover */}
-        <div className="absolute right-0 bottom-0 left-0 h-1 bg-black/45">
-          <div
-            className="h-full bg-sky-500 transition-all"
-            style={{ width: `${pct}%` }}
-          />
-        </div>
-      </div>
-
-      <div className="flex flex-1 flex-col gap-1 p-3">
-        <p
-          className="line-clamp-2 text-[13px] font-semibold leading-snug"
-          title={book.title ?? undefined}
-        >
-          {book.title ?? "Không có tiêu đề"}
-        </p>
-        <p
-          className="line-clamp-1 text-xs text-muted-foreground"
-          title={book.author ?? undefined}
-        >
-          {book.author ?? "Không rõ tác giả"}
-        </p>
-
-        {categoryLabels.length > 0 && (
-          <div className="flex flex-wrap gap-1 pt-0.5">
-            {categoryLabels.slice(0, 2).map((lbl) => (
-              <span
-                key={lbl}
-                title={lbl}
-                className="max-w-full truncate rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-medium text-sky-600 dark:text-sky-400"
-              >
-                {lbl}
-              </span>
-            ))}
-            {categoryLabels.length > 2 && (
-              <span className="text-[11px] text-muted-foreground">
-                +{categoryLabels.length - 2}
-              </span>
-            )}
-          </div>
-        )}
-
-        <div className="mt-auto flex items-center justify-between pt-2">
-          <button
-            type="button"
-            title="Bấm để đổi trạng thái hoặc phân loại"
-            onClick={onOpenMenu}
-            className={`rounded-md border px-2 py-0.5 text-xs font-medium transition-opacity hover:opacity-85 ${STATUS_BADGE_STYLES[book.status]}`}
-          >
-            {STATUS_LABELS[book.status]}
-          </button>
-          <span className="text-xs font-medium tabular-nums text-muted-foreground">{pct}%</span>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function BookListRow({
-  book,
-  categoryLabels,
-  onOpen,
-  onOpenMenu,
-}: {
-  book: Book;
-  categoryLabels: string[];
-  onOpen: () => void;
-  onOpenMenu: (e: React.MouseEvent) => void;
-}) {
-  const coverUrl = resolveCoverUrl(book.coverPath);
-  const pct = Math.round((book.progressPercent ?? 0) * 100);
-
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={onOpen}
-      onContextMenu={onOpenMenu}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onOpen();
-        }
-      }}
-      className="flex cursor-pointer items-center gap-4 p-3 transition-colors hover:bg-accent/50"
-    >
-      <div className="h-14 w-10 shrink-0 overflow-hidden rounded bg-muted">
-        {coverUrl ? (
-          <img
-            src={coverUrl}
-            alt={book.title ?? "Bìa sách"}
-            loading="lazy"
-            className="h-full w-full object-cover"
-          />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center">
-            <BookOpen className="h-4 w-4 text-muted-foreground" />
-          </div>
-        )}
-      </div>
-
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium" title={book.title ?? undefined}>
-          {book.title ?? "Không có tiêu đề"}
-        </p>
-        <p className="truncate text-xs text-muted-foreground" title={book.author ?? undefined}>
-          {book.author ?? "Không rõ tác giả"}
-        </p>
-        {categoryLabels.length > 0 && (
-          <div className="mt-1 flex flex-wrap gap-1">
-            {categoryLabels.map((lbl) => (
-              <span
-                key={lbl}
-                className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[11px] font-medium text-sky-600 dark:text-sky-400"
-              >
-                {lbl}
-              </span>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="flex items-center gap-3 text-xs text-muted-foreground">
-        <button
-          type="button"
-          onClick={onOpenMenu}
-          className={`hidden sm:inline rounded-md border px-2 py-0.5 text-xs font-medium ${STATUS_BADGE_STYLES[book.status]}`}
-        >
-          {STATUS_LABELS[book.status]}
-        </button>
-
-        <div className="flex items-center gap-2">
-          <div className="h-1.5 w-20 overflow-hidden rounded-full bg-secondary">
-            <div className="h-full rounded-full bg-sky-500" style={{ width: `${pct}%` }} />
-          </div>
-          <span className="w-8 text-right font-medium tabular-nums">{pct}%</span>
-        </div>
-
-        <Button
-          variant="ghost"
-          size="icon"
-          title="Tuỳ chọn sách"
-          aria-label="Tuỳ chọn sách"
-          onClick={onOpenMenu}
-        >
-          <MoreHorizontal className="h-4 w-4" />
-        </Button>
-      </div>
-    </div>
   );
 }

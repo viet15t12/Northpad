@@ -1,11 +1,11 @@
 import { useMemo, useState } from "react";
 import { Folder, FolderPlus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import type { Book, Category } from "@/features/library/api";
 import {
   buildCategoryTree,
   type CategoryTreeNode,
-} from "@/features/library/CategoryTree";
-import type { Book, Category } from "@/lib/api";
+} from "@/features/library/utils/categoryTree";
 
 interface BookCategoryModalProps {
   book: Book;
@@ -157,4 +157,3 @@ export function BookCategoryModal({
     </div>
   );
 }
-

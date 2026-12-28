@@ -20,15 +20,7 @@ import {
   type CategoryTreeNode,
 } from "@/features/library/utils/categoryTree";
 
-export {
-  buildCategoryTree,
-  getCategoryPathLabel,
-  getDescendantIds,
-  type CategorySelection,
-  type CategoryTreeNode,
-} from "@/features/library/utils/categoryTree";
-
-interface CategoryTreeProps {
+export interface SidebarProps {
   categories: Category[];
   books: Book[];
   selected: CategorySelection;
@@ -38,7 +30,7 @@ interface CategoryTreeProps {
   onDeleteCategory: (id: string) => Promise<void>;
 }
 
-export function CategoryTree({
+export function Sidebar({
   categories,
   books,
   selected,
@@ -46,7 +38,7 @@ export function CategoryTree({
   onCreateCategory,
   onRenameCategory,
   onDeleteCategory,
-}: CategoryTreeProps) {
+}: SidebarProps) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(categories.map((c) => c.id)));
   const [addingParentId, setAddingParentId] = useState<string | null | undefined>(undefined);
   const [newName, setNewName] = useState("");
@@ -346,4 +338,3 @@ export function CategoryTree({
     </aside>
   );
 }
-
