@@ -1,5 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { useEffect, useState } from "react";
 import {
   BookOpen,
   Check,
@@ -16,25 +15,16 @@ import {
 import { DeleteFileConfirmModal } from "@/components/DeleteFileConfirmModal";
 import { Button } from "@/components/ui/button";
 import { BookCategoryModal } from "@/features/library/BookCategoryModal";
+import { CategoryTree } from "@/features/library/CategoryTree";
+import type { Book, BookStatus } from "@/features/library/api";
+import { useFileImportDrop } from "@/features/library/hooks/useFileImportDrop";
+import { useLibraryBooks } from "@/features/library/hooks/useLibraryBooks";
 import {
-  CategoryTree,
-  getCategoryPathLabel,
-  getDescendantIds,
-  type CategorySelection,
-} from "@/features/library/CategoryTree";
-import {
-  api,
-  isTauriRuntime,
-  resolveCoverUrl,
-  type Book,
-  type BookStatus,
-  type ImportResult,
-} from "@/lib/api";
-import { useAppStore } from "@/store/useAppStore";
-
-type SortKey = "recent" | "title" | "author" | "added";
-type StatusFilter = "all" | BookStatus;
-type ViewMode = "grid" | "list";
+  useLibraryFilters,
+  type SortKey,
+} from "@/features/library/hooks/useLibraryFilters";
+import { getCategoryPathLabel } from "@/features/library/utils/categoryTree";
+import { resolveCoverUrl } from "@/lib/api";
 
 const STATUS_LABELS: Record<BookStatus, string> = {
   unread: "Chưa đọc",
@@ -58,25 +48,47 @@ interface ContextMenuState {
 }
 
 export function LibraryView() {
-  const books = useAppStore((s) => s.books);
-  const categories = useAppStore((s) => s.categories);
-  const importing = useAppStore((s) => s.importing);
-  const importPaths = useAppStore((s) => s.importPaths);
-  const deleteBook = useAppStore((s) => s.deleteBook);
-  const updateBookStatus = useAppStore((s) => s.updateBookStatus);
-  const createCategory = useAppStore((s) => s.createCategory);
-  const updateCategory = useAppStore((s) => s.updateCategory);
-  const deleteCategory = useAppStore((s) => s.deleteCategory);
-  const setBookCategories = useAppStore((s) => s.setBookCategories);
-  const openBook = useAppStore((s) => s.openBook);
+  const {
+    books,
+    categories,
+    importing,
+    importPaths,
+    deleteBook,
+    updateBookStatus,
+    createCategory,
+    updateCategory,
+    deleteCategory,
+    setBookCategories,
+    openBook,
+    notice,
+    setNotice,
+    showImportNotice,
+    handlePickFiles,
+    handlePickFolder,
+  } = useLibraryBooks();
 
-  const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-  const [selectedCategory, setSelectedCategory] = useState<CategorySelection>("all");
-  const [sortBy, setSortBy] = useState<SortKey>("recent");
-  const [viewMode, setViewMode] = useState<ViewMode>("grid");
-  const [isDragging, setIsDragging] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const {
+    query,
+    setQuery,
+    statusFilter,
+    setStatusFilter,
+    selectedCategory,
+    setSelectedCategory,
+    sortBy,
+    setSortBy,
+    viewMode,
+    setViewMode,
+    statusCounts,
+    filteredBooks,
+    continueReadingBook,
+    activeCategoryTitle,
+  } = useLibraryFilters(books, categories);
+
+  const { isDragging } = useFileImportDrop({
+    importPaths,
+    onImported: showImportNotice,
+  });
+
   const [categorizingBook, setCategorizingBook] = useState<Book | null>(null);
   const [deletingBook, setDeletingBook] = useState<Book | null>(null);
   const [menuState, setMenuState] = useState<ContextMenuState | null>(null);
@@ -96,66 +108,6 @@ export function LibraryView() {
     };
   }, [menuState]);
 
-  // Listen for native Tauri drag-and-drop of .epub files or folders
-  useEffect(() => {
-    if (!isTauriRuntime()) return;
-    let unlisten: (() => void) | undefined;
-
-    void getCurrentWebview()
-      .onDragDropEvent(async (event) => {
-        if (event.payload.type === "over") {
-          setIsDragging(true);
-        } else if (event.payload.type === "drop") {
-          setIsDragging(false);
-          const paths = event.payload.paths;
-          if (paths.length > 0) {
-            const res = await importPaths(paths);
-            if (res) showImportNotice(res);
-          }
-        } else {
-          setIsDragging(false);
-        }
-      })
-      .then((fn) => {
-        unlisten = fn;
-      });
-
-    return () => {
-      unlisten?.();
-    };
-  }, [importPaths]);
-
-  const showImportNotice = (res: ImportResult) => {
-    const parts: string[] = [];
-    if (res.added.length > 0) parts.push(`Đã thêm ${res.added.length} sách`);
-    if (res.skipped > 0) parts.push(`bỏ qua ${res.skipped} sách đã có`);
-    if (res.errors.length > 0) parts.push(`${res.errors.length} lỗi`);
-    if (parts.length === 0) parts.push("Không tìm thấy file .epub hợp lệ");
-    setNotice(parts.join(" · "));
-  };
-
-  const handlePickFiles = async () => {
-    if (!isTauriRuntime()) {
-      setNotice("Chức năng thêm sách cần chạy trong ứng dụng Tauri desktop.");
-      return;
-    }
-    const paths = await api.pickEpubFiles();
-    if (paths.length === 0) return;
-    const res = await importPaths(paths);
-    if (res) showImportNotice(res);
-  };
-
-  const handlePickFolder = async () => {
-    if (!isTauriRuntime()) {
-      setNotice("Chức năng thêm thư mục cần chạy trong ứng dụng Tauri desktop.");
-      return;
-    }
-    const paths = await api.pickFolder();
-    if (paths.length === 0) return;
-    const res = await importPaths(paths);
-    if (res) showImportNotice(res);
-  };
-
   const requestDelete = (book: Book) => {
     setDeletingBook(book);
   };
@@ -169,81 +121,6 @@ export function LibraryView() {
     const y = Math.min(e.clientY, window.innerHeight - menuHeight - 12);
     setMenuState({ book, x: Math.max(12, x), y: Math.max(12, y) });
   };
-
-  // Books scoped to current category selection (used for accurate status tab counts)
-  const categoryScopedBooks = useMemo(() => {
-    const activeCatIds =
-      selectedCategory !== "all" && selectedCategory !== "uncategorized"
-        ? getDescendantIds(categories, selectedCategory)
-        : null;
-
-    return books.filter((b) => {
-      if (selectedCategory === "uncategorized" && (b.categoryIds?.length ?? 0) > 0) {
-        return false;
-      }
-      if (activeCatIds && !(b.categoryIds ?? []).some((cid) => activeCatIds.has(cid))) {
-        return false;
-      }
-      return true;
-    });
-  }, [books, categories, selectedCategory]);
-
-  const statusCounts = useMemo(() => {
-    let unread = 0;
-    let reading = 0;
-    let finished = 0;
-    for (const b of categoryScopedBooks) {
-      if (b.status === "unread") unread++;
-      else if (b.status === "reading") reading++;
-      else if (b.status === "finished") finished++;
-    }
-    return {
-      all: categoryScopedBooks.length,
-      unread,
-      reading,
-      finished,
-    };
-  }, [categoryScopedBooks]);
-
-  const filteredBooks = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const list = categoryScopedBooks.filter((b) => {
-      if (statusFilter !== "all" && b.status !== statusFilter) return false;
-      if (!q) return true;
-      const title = (b.title ?? "").toLowerCase();
-      const author = (b.author ?? "").toLowerCase();
-      return title.includes(q) || author.includes(q);
-    });
-
-    return [...list].sort((a, b) => {
-      switch (sortBy) {
-        case "title":
-          return (a.title ?? "").localeCompare(b.title ?? "", "vi");
-        case "author":
-          return (a.author ?? "").localeCompare(b.author ?? "", "vi");
-        case "added":
-          return b.addedAt - a.addedAt;
-        case "recent":
-        default:
-          return (b.lastOpenedAt ?? b.addedAt) - (a.lastOpenedAt ?? a.addedAt);
-      }
-    });
-  }, [categoryScopedBooks, query, statusFilter, sortBy]);
-
-  // Most recently opened book in "reading" state for "Continue Reading" strip
-  const continueReadingBook = useMemo(() => {
-    if (query.trim() || statusFilter !== "all" || selectedCategory !== "all") return null;
-    const readingBooks = books
-      .filter((b) => b.status === "reading" && b.lastOpenedAt)
-      .sort((a, b) => (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0));
-    return readingBooks[0] ?? null;
-  }, [books, query, statusFilter, selectedCategory]);
-
-  const activeCategoryTitle = useMemo(() => {
-    if (selectedCategory === "all") return null;
-    if (selectedCategory === "uncategorized") return "Chưa phân loại";
-    return getCategoryPathLabel(categories, selectedCategory);
-  }, [selectedCategory, categories]);
 
   return (
     <section className="relative space-y-5">

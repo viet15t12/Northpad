@@ -1,0 +1,47 @@
+import { useEffect, useState } from "react";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type { ImportResult } from "@/features/library/api";
+import { isTauriRuntime } from "@/lib/api";
+
+interface UseFileImportDropOptions {
+  importPaths: (paths: string[]) => Promise<ImportResult | null>;
+  onImported: (result: ImportResult) => void;
+}
+
+export function useFileImportDrop({
+  importPaths,
+  onImported,
+}: UseFileImportDropOptions) {
+  const [isDragging, setIsDragging] = useState(false);
+
+  // Listen for native Tauri drag-and-drop of .epub files or folders
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | undefined;
+
+    void getCurrentWebview()
+      .onDragDropEvent(async (event) => {
+        if (event.payload.type === "over") {
+          setIsDragging(true);
+        } else if (event.payload.type === "drop") {
+          setIsDragging(false);
+          const paths = event.payload.paths;
+          if (paths.length > 0) {
+            const res = await importPaths(paths);
+            if (res) onImported(res);
+          }
+        } else {
+          setIsDragging(false);
+        }
+      })
+      .then((fn) => {
+        unlisten = fn;
+      });
+
+    return () => {
+      unlisten?.();
+    };
+  }, [importPaths, onImported]);
+
+  return { isDragging };
+}
