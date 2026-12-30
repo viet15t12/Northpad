@@ -182,13 +182,25 @@ export function PdfReaderView({ docId, onClose }: PdfReaderViewProps) {
       .catch(() => {});
   }, [docId]);
 
+  const openReqIdRef = useRef(0);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      openReqIdRef.current += 1;
+    };
+  }, []);
+
   // Mở tài liệu PDF (metadata + tiến độ + PdfEngineAdapter)
   const openWithPassword = useCallback(
     async (password?: string) => {
+      const reqId = ++openReqIdRef.current;
       setLoading(true);
       setError(null);
       try {
         const detail = await pdfApi.getDocument(docId);
+        if (!mountedRef.current || reqId !== openReqIdRef.current) return;
         setDocMeta(detail.doc);
         const snap = usePdfStore.getState().tabSnapshots[docId];
         const savedPage = Math.max(1, snap?.page ?? detail.progress.page ?? 1);
@@ -221,19 +233,27 @@ export function PdfReaderView({ docId, onClose }: PdfReaderViewProps) {
         setHistoryIdx(0);
 
         const adapter = await PdfEngineAdapter.open(pdfDocUrl(docId), password);
+        if (!mountedRef.current || reqId !== openReqIdRef.current) {
+          void adapter.destroy();
+          return;
+        }
         setPasswordNeeded(null);
         setEngine(adapter);
         setLoading(false);
 
         // Nạp mục lục, chú thích & bookmark ở nền không chặn hiển thị trang đầu
-        void adapter.getOutline().then(setOutline).catch(() => {});
+        void adapter.getOutline().then((out) => {
+          if (mountedRef.current && reqId === openReqIdRef.current) setOutline(out);
+        }).catch(() => {});
         void Promise.all([pdfApi.listAnnotations(docId), pdfApi.listBookmarks(docId)])
           .then(([anns, bms]) => {
+            if (!mountedRef.current || reqId !== openReqIdRef.current) return;
             setAnnotations(anns);
             setBookmarks(bms);
           })
           .catch(() => {});
       } catch (err: unknown) {
+        if (!mountedRef.current || reqId !== openReqIdRef.current) return;
         setLoading(false);
         if (err instanceof PdfPasswordError) {
           setPasswordNeeded(err.code);
@@ -608,6 +628,9 @@ export function PdfReaderView({ docId, onClose }: PdfReaderViewProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [engine, viewMode, currentPage, searchOpen, goBackHistory, goForwardHistory, navigateToPage]);
 
+  const navigateToPageRef = useRef(navigateToPage);
+  navigateToPageRef.current = navigateToPage;
+
   // Tìm kiếm toàn văn chạy nền có thể huỷ
   useEffect(() => {
     if (!engine || !searchOpen) return;
@@ -637,7 +660,7 @@ export function PdfReaderView({ docId, onClose }: PdfReaderViewProps) {
             setSearchScanning(false);
             setActiveMatchIdx(0);
             if (finalMatches.length > 0) {
-              navigateToPage(finalMatches[0].page);
+              navigateToPageRef.current(finalMatches[0].page);
             }
           }
         });
@@ -647,7 +670,7 @@ export function PdfReaderView({ docId, onClose }: PdfReaderViewProps) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [engine, searchOpen, searchQuery, navigateToPage]);
+  }, [engine, searchOpen, searchQuery]);
 
   const jumpSearchMatch = useCallback(
     (delta: number) => {

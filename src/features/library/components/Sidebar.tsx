@@ -139,7 +139,7 @@ export function Sidebar({
     ) {
       return;
     }
-    if (selected === cat.id) onSelect("all");
+    if (getDescendantIds(categories, cat.id).has(selected)) onSelect("all");
     await onDeleteCategory(cat.id);
   };
 

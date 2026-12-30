@@ -25,11 +25,12 @@ export function useFileImportDrop({
   // Listen for native Tauri drag-and-drop of .epub files or folders
   useEffect(() => {
     if (!isTauriRuntime()) return;
+    let disposed = false;
     let unlisten: (() => void) | undefined;
 
     void getCurrentWebview()
       .onDragDropEvent(async (event) => {
-        if (disabledRef.current) {
+        if (disposed || disabledRef.current) {
           setIsDragging(false);
           return;
         }
@@ -40,17 +41,22 @@ export function useFileImportDrop({
           const paths = event.payload.paths;
           if (paths.length > 0) {
             const res = await importPaths(paths);
-            if (res) onImported(res);
+            if (!disposed && res) onImported(res);
           }
         } else {
           setIsDragging(false);
         }
       })
       .then((fn) => {
-        unlisten = fn;
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
       });
 
     return () => {
+      disposed = true;
       unlisten?.();
     };
   }, [importPaths, onImported]);

@@ -121,14 +121,57 @@ function wrapLines(text: string, font: PDFFont, fontSize: number, maxWidth: numb
   return lines;
 }
 
+/**
+ * Tải trọn vẹn byte của 1 PDF từ protocol `esach-pdf:`.
+ * Với file > 8 MiB, `serve.rs` trả HTTP 206 từng đoạn 8 MiB nên phải lặp Range cho đủ `total` bytes.
+ */
+async function fetchFullPdfBytes(docId: string, label?: string): Promise<Uint8Array> {
+  const url = pdfDocUrl(docId);
+  const first = await fetch(url);
+  if (!first.ok) {
+    throw new Error(
+      label
+        ? `Không đọc được PDF "${label}" (${first.status})`
+        : `Không tải được file PDF (${first.status})`,
+    );
+  }
+  const firstBuf = new Uint8Array(await first.arrayBuffer());
+  if (first.status !== 206) {
+    return firstBuf;
+  }
+
+  const rangeHeader = first.headers.get("content-range") ?? "";
+  const match = /bytes\s+\d+-\d+\/(\d+)/i.exec(rangeHeader);
+  const total = match ? Number(match[1]) : firstBuf.byteLength;
+  if (!Number.isFinite(total) || total <= firstBuf.byteLength) {
+    return firstBuf;
+  }
+
+  const full = new Uint8Array(total);
+  full.set(firstBuf, 0);
+  let offset = firstBuf.byteLength;
+  while (offset < total) {
+    const res = await fetch(url, {
+      headers: { Range: `bytes=${offset}-${total - 1}` },
+    });
+    if (!res.ok) {
+      throw new Error(`Không tải tiếp được file PDF (${res.status})`);
+    }
+    const chunk = new Uint8Array(await res.arrayBuffer());
+    if (chunk.byteLength === 0) break;
+    const copyLen = Math.min(chunk.byteLength, total - offset);
+    full.set(chunk.subarray(0, copyLen), offset);
+    offset += copyLen;
+  }
+  return full;
+}
+
 /** Xuất bản sao PDF mới đã nhúng vĩnh viễn toàn bộ chú thích (Flatten Export). */
 export async function exportFlattenedPdf(
   docId: string,
   annotations: PdfAnnotation[],
 ): Promise<Uint8Array> {
-  const res = await fetch(pdfDocUrl(docId));
-  if (!res.ok) throw new Error(`Không tải được file PDF (${res.status})`);
-  const srcBytes = new Uint8Array(await res.arrayBuffer());
+  const srcBytes = await fetchFullPdfBytes(docId);
 
   const pdfDoc = await PDFDocument.load(srcBytes, { ignoreEncryption: true });
   const viFont = await embedUnicodeFont(pdfDoc);
@@ -343,9 +386,7 @@ export function detectMergeKind(filePath: string): MergeSourceKind | null {
 
 async function loadSourceBytes(src: MergeSourceItem): Promise<Uint8Array> {
   if (src.docId) {
-    const res = await fetch(pdfDocUrl(src.docId));
-    if (!res.ok) throw new Error(`Không đọc được PDF "${src.label}"`);
-    return new Uint8Array(await res.arrayBuffer());
+    return fetchFullPdfBytes(src.docId, src.label);
   }
   if (src.filePath) {
     return pdfApi.readRawFile(src.filePath);

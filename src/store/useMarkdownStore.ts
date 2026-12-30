@@ -755,12 +755,28 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
         return;
       }
     }
-    set((s) => ({
-      folders: s.folders.filter((f) => f.id !== id && f.parentId !== id),
-      documents: s.documents.map((d) => (d.folderId === id ? { ...d, folderId: null } : d)),
-      activeFolderId: s.activeFolderId === id ? null : s.activeFolderId,
-      standaloneFilter: s.activeFolderId === id ? "all" : s.standaloneFilter,
-    }));
+    set((s) => {
+      const removedIds = new Set<string>([id]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const f of s.folders) {
+          if (f.parentId && removedIds.has(f.parentId) && !removedIds.has(f.id)) {
+            removedIds.add(f.id);
+            grew = true;
+          }
+        }
+      }
+      const activeRemoved = Boolean(s.activeFolderId && removedIds.has(s.activeFolderId));
+      return {
+        folders: s.folders.filter((f) => !removedIds.has(f.id)),
+        documents: s.documents.map((d) =>
+          d.folderId && removedIds.has(d.folderId) ? { ...d, folderId: null } : d,
+        ),
+        activeFolderId: activeRemoved ? null : s.activeFolderId,
+        standaloneFilter: activeRemoved ? "all" : s.standaloneFilter,
+      };
+    });
   },
 
   importStandaloneDocs: async (paths, folderId, mode) => {
@@ -1616,13 +1632,22 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
     const state = get();
     const keep = state.tabs.find((t) => t.id === tabId);
     if (!keep) return;
-    for (const t of state.tabs) {
-      if (t.id !== tabId) {
-        clearTabFoldedLines(t.id);
-        clearTabSession(t.id);
-        if (state.browserPreviewByTab[t.id]) {
-          void get().stopBrowserPreview(t.id);
-        }
+    const toClose = state.tabs.filter((t) => t.id !== tabId);
+    const dirtyCount = toClose.filter((t) => t.isDirty).length;
+    if (
+      dirtyCount > 0 &&
+      typeof window !== "undefined" &&
+      !window.confirm(
+        `Có ${dirtyCount} tab chưa lưu thay đổi. Đóng các tab khác và bỏ các thay đổi chưa lưu?`,
+      )
+    ) {
+      return;
+    }
+    for (const t of toClose) {
+      clearTabFoldedLines(t.id);
+      clearTabSession(t.id);
+      if (state.browserPreviewByTab[t.id]) {
+        void get().stopBrowserPreview(t.id);
       }
     }
     set({ tabs: [keep], activeTabId: keep.id });
@@ -1634,6 +1659,16 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
     const idx = state.tabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
     const removed = state.tabs.slice(idx + 1);
+    const dirtyCount = removed.filter((t) => t.isDirty).length;
+    if (
+      dirtyCount > 0 &&
+      typeof window !== "undefined" &&
+      !window.confirm(
+        `Có ${dirtyCount} tab bên phải chưa lưu thay đổi. Đóng và bỏ các thay đổi chưa lưu?`,
+      )
+    ) {
+      return;
+    }
     for (const t of removed) {
       clearTabFoldedLines(t.id);
       clearTabSession(t.id);
@@ -1691,19 +1726,25 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
       }));
       return true;
     }
+    const savedContent = tab.content;
     try {
       const res = await markdownApi.writeFile({
         sourceKind: tab.sourceKind,
         docId: tab.docId,
         repoId: tab.repoId,
         relPath: tab.relPath,
-        content: tab.content,
+        content: savedContent,
         expectedMtimeMs: force ? null : tab.mtimeMs || null,
       });
       set((s) => ({
         tabs: s.tabs.map((t) =>
           t.id === tabId
-            ? { ...t, isDirty: false, hasConflict: false, mtimeMs: res.mtimeMs }
+            ? {
+                ...t,
+                isDirty: t.content !== savedContent,
+                hasConflict: false,
+                mtimeMs: res.mtimeMs,
+              }
             : t,
         ),
         documents:

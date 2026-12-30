@@ -209,9 +209,11 @@ export default function MarkdownWorkspace() {
   // Lắng nghe kéo thả file/thư mục .md từ hệ điều hành vào Kho tài liệu
   useEffect(() => {
     if (!isTauriRuntime()) return;
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     void getCurrentWebview()
       .onDragDropEvent((event) => {
+        if (disposed) return;
         if (event.payload.type === "over") {
           setOsDragging(true);
         } else if (event.payload.type === "drop") {
@@ -225,9 +227,14 @@ export default function MarkdownWorkspace() {
         }
       })
       .then((fn) => {
-        unlisten = fn;
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
       });
     return () => {
+      disposed = true;
       if (unlisten) unlisten();
     };
   }, []);
@@ -235,29 +242,41 @@ export default function MarkdownWorkspace() {
   // Lắng nghe File Watcher (`notify`) từ Rust để cập nhật cây Repo & phát hiện xung đột sửa ngoài
   useEffect(() => {
     if (!isTauriRuntime()) return;
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     void listen<MdRepoFsEvent>("md-repo-fs-change", (ev) => {
+      if (disposed) return;
       void useMarkdownStore
         .getState()
         .handleRepoFsChange(ev.payload.repoId, ev.payload.relPaths);
     }).then((fn) => {
-      unlisten = fn;
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
     });
     return () => {
+      disposed = true;
       if (unlisten) unlisten();
     };
   }, []);
 
-  // Nhảy tới dòng cụ thể khi bấm kết quả trong RepoSearchPanel
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+
+  // Nhảy tới dòng cụ thể khi bấm kết quả trong RepoSearchPanel / Backlinks / Wikilink
   useEffect(() => {
-    if (pendingJumpLine === null || !activeTabId) return;
+    if (pendingJumpLine === null || !activeTab || !activeTab.loaded) return;
     const ln = consumePendingJumpLine();
     if (ln !== null) {
-      setTimeout(() => editorRef.current?.jumpToLine(ln), 40);
+      if (activeTab.viewMode === "preview") {
+        setEditTarget({ line: ln, seq: Date.now() });
+      } else {
+        setTimeout(() => editorRef.current?.jumpToLine(ln), 40);
+      }
     }
-  }, [pendingJumpLine, activeTabId, consumePendingJumpLine]);
+  }, [pendingJumpLine, activeTab, consumePendingJumpLine]);
 
-  const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
   const activeBrowserSession = activeTab ? browserPreviewByTab[activeTab.id] ?? null : null;
   const activeSidePanel: "git" | "search" | "tags" =
     sidebarTab === "search" ? "search" : sidebarTab === "tags" ? "tags" : "git";
@@ -1626,9 +1645,23 @@ export default function MarkdownWorkspace() {
                         tab={activeTab}
                         followEdit={syncScroll}
                         editTarget={editTarget}
-                        onToggleTaskLine={(line, checked) =>
-                          editorRef.current?.toggleTaskAtLine(line, checked)
-                        }
+                        onToggleTaskLine={(line, checked) => {
+                          if (editorRef.current) {
+                            editorRef.current.toggleTaskAtLine(line, checked);
+                            return;
+                          }
+                          const lines = activeTab.content.split("\n");
+                          const idx = line - 1;
+                          if (idx < 0 || idx >= lines.length) return;
+                          const updated = lines[idx].replace(
+                            /^(\s*[-*+]\s+\[)([ xX])(\])/,
+                            `$1${checked ? "x" : " "}$3`,
+                          );
+                          if (updated !== lines[idx]) {
+                            lines[idx] = updated;
+                            updateTabContent(activeTab.id, lines.join("\n"));
+                          }
+                        }}
                         onOpenLink={handleOpenMarkdownLink}
                         onOpenWikilink={handleOpenWikilink}
                         onHoverWikilink={handleHoverWikilink}
@@ -1686,7 +1719,13 @@ export default function MarkdownWorkspace() {
                     {rightPanelTab === "outline" ? (
                       <OutlinePanel
                         content={activeTab.content}
-                        onJumpToLine={(line) => editorRef.current?.jumpToLine(line)}
+                        onJumpToLine={(line) => {
+                          if (activeTab.viewMode === "preview") {
+                            setEditTarget({ line, seq: Date.now() });
+                          } else {
+                            editorRef.current?.jumpToLine(line);
+                          }
+                        }}
                       />
                     ) : (
                       <BacklinksPanel

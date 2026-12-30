@@ -917,10 +917,12 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         }
       };
 
-      doc.addEventListener("mouseup", () => {
+      doc.addEventListener("mouseup", (ev: MouseEvent) => {
+        if (ev.button !== 0) return;
         window.setTimeout(handleSelection, 10);
       });
-      doc.addEventListener("mousedown", () => {
+      doc.addEventListener("mousedown", (ev: MouseEvent) => {
+        if (ev.button === 2) return;
         setPopover(null);
         setReaderCtxMenu(null);
         closeActivePopoverRef.current();

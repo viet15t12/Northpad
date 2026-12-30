@@ -51,10 +51,12 @@ export default function PdfWorkspace() {
   // Lắng nghe kéo thả file/thư mục PDF từ hệ điều hành vào thẳng thư mục ảo hiện tại
   useEffect(() => {
     if (!isTauriRuntime()) return;
+    let disposed = false;
     let unlisten: (() => void) | undefined;
 
     void getCurrentWebview()
       .onDragDropEvent((event) => {
+        if (disposed) return;
         if (event.payload.type === "over") {
           setOsDragging(true);
         } else if (event.payload.type === "drop") {
@@ -68,10 +70,15 @@ export default function PdfWorkspace() {
         }
       })
       .then((fn) => {
-        unlisten = fn;
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
       });
 
     return () => {
+      disposed = true;
       if (unlisten) unlisten();
     };
   }, []);

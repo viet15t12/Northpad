@@ -747,6 +747,18 @@ fn move_folder_inner(
         if target_parent == id {
             return Err("không thể di chuyển thư mục vào chính nó".into());
         }
+        let target_exists: bool = db
+            .query_row(
+                "SELECT 1 FROM pdf_folders WHERE id = ?1 AND deleted_at IS NULL",
+                [target_parent],
+                |_| Ok(true),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or(false);
+        if !target_exists {
+            return Err("thư mục đích không tồn tại hoặc đã bị xoá".into());
+        }
         // Chống vòng lặp: kiểm tra target_parent không phải hậu duệ của id.
         let mut cursor = Some(target_parent.to_string());
         let mut visited = HashSet::new();

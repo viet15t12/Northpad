@@ -275,7 +275,11 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
 
     if (rawHref.startsWith("#")) {
       const id = decodeURIComponent(rawHref.slice(1));
-      const el = contentRef.current?.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
+      const el =
+        contentRef.current?.querySelector<HTMLElement>(`#${CSS.escape(id)}`) ??
+        contentRef.current?.querySelector<HTMLElement>(
+          `#${CSS.escape(`user-content-${id}`)}`,
+        );
       if (el && containerRef.current) {
         containerRef.current.scrollTo({
           top: Math.max(0, el.offsetTop - 24),

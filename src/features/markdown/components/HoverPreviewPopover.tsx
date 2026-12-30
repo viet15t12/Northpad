@@ -162,7 +162,11 @@ export function HoverPreviewPopover({
     if (!preview?.heading || !html || !scrollRef.current) return;
     const slug = slugifyForScroll(preview.heading);
     if (!slug) return;
-    const targetEl = scrollRef.current.querySelector<HTMLElement>(`#${CSS.escape(slug)}`);
+    const targetEl =
+      scrollRef.current.querySelector<HTMLElement>(`#${CSS.escape(slug)}`) ??
+      scrollRef.current.querySelector<HTMLElement>(
+        `#${CSS.escape(`user-content-${slug}`)}`,
+      );
     if (targetEl) {
       scrollRef.current.scrollTo({ top: Math.max(0, targetEl.offsetTop - 12) });
     }
