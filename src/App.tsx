@@ -15,6 +15,7 @@ import {
   Settings,
   Sun,
 } from "lucide-react";
+import pkg from "../package.json";
 import { Button } from "@/components/ui/button";
 import { ChecklistPage } from "@/features/checklist/ChecklistPage";
 import { checklistApi } from "@/features/checklist/api";
@@ -64,6 +65,7 @@ export default function App() {
   const theme = useAppStore((s) => s.theme);
   const setTheme = useAppStore((s) => s.setTheme);
   const bootstrap = useAppStore((s) => s.bootstrap);
+  const appVersion = useAppStore((s) => s.appInfo?.version) ?? pkg.version;
   const error = useAppStore((s) => s.error);
   const clearError = useAppStore((s) => s.clearError);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
@@ -319,7 +321,7 @@ export default function App() {
               </Button>
             </>
           ) : (
-            "Northpad · v1.5.0"
+            `Northpad · v${appVersion}`
           )}
         </div>
       </aside>

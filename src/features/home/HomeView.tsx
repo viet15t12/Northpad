@@ -84,11 +84,11 @@ export function HomeView() {
     if (!mdInitialized) {
       void bootstrapMd();
     }
-    void checklistApi.getSummary().then(setClSummary).catch(() => {});
+    void checklistApi.getSummary().then(setClSummary).catch(() => { });
     void checklistApi
       .getTab("today", { limit: 8 })
       .then((res) => setTodayTasks([...res.overdue, ...res.tasks].slice(0, 8)))
-      .catch(() => {});
+      .catch(() => { });
   }, [pdfDocs.length, refreshPdf, mdInitialized, bootstrapMd]);
 
   // Phím tắt `Ctrl+K` để focus nhanh ô tìm kiếm trên Trang chủ
@@ -426,7 +426,7 @@ export function HomeView() {
     try {
       const updated = await checklistApi.setDone(task.id, nextDone);
       setTodayTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
-      void checklistApi.getSummary().then(setClSummary).catch(() => {});
+      void checklistApi.getSummary().then(setClSummary).catch(() => { });
     } catch {
       // ignore
     }
@@ -500,11 +500,10 @@ export function HomeView() {
                 type="button"
                 onClick={() => setScope(t.id)}
                 aria-pressed={scope === t.id}
-                className={`rounded-full px-3.5 py-1.5 text-sm transition-colors ${
-                  scope === t.id
-                    ? "bg-sky-600 font-medium text-white shadow-xs dark:bg-sky-500"
-                    : "bg-card/80 text-muted-foreground ring-1 ring-border/70 hover:bg-card hover:text-foreground"
-                }`}
+                className={`rounded-full px-3.5 py-1.5 text-sm transition-colors ${scope === t.id
+                  ? "bg-sky-600 font-medium text-white shadow-xs dark:bg-sky-500"
+                  : "bg-card/80 text-muted-foreground ring-1 ring-border/70 hover:bg-card hover:text-foreground"
+                  }`}
               >
                 {t.label}
               </button>
@@ -720,9 +719,8 @@ export function HomeView() {
                         <Circle className="h-[18px] w-[18px] shrink-0 text-muted-foreground" />
                       )}
                       <span
-                        className={`truncate ${
-                          done ? "text-muted-foreground line-through" : "font-medium"
-                        }`}
+                        className={`truncate ${done ? "text-muted-foreground line-through" : "font-medium"
+                          }`}
                       >
                         {task.title}
                       </span>
