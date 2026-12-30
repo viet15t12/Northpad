@@ -12,6 +12,7 @@ import {
   toDateStr,
   toLocalIso,
 } from "../utils/dateUtils";
+import { getReadableTextColor } from "../utils/colorContrast";
 import {
   computeOverlapColumns,
   getOccurrenceLocalTimes,
@@ -265,10 +266,10 @@ export function TimeGridView({
     >
       {/* Day Header Row */}
       <div className="flex shrink-0 border-b border-border bg-card">
-        <div className="flex w-16 shrink-0 flex-col items-end justify-end pr-2 pb-1 text-[10px] text-muted-foreground">
+        <div className="flex w-20 shrink-0 flex-col items-end justify-end pr-2 pb-1 text-xs font-medium text-muted-foreground">
           <span>{formatGmtOffset(settings.primaryTz)}</span>
           {settings.secondaryTz && (
-            <span className="opacity-70">
+            <span>
               {formatGmtOffset(settings.secondaryTz)}
             </span>
           )}
@@ -285,16 +286,16 @@ export function TimeGridView({
                 className="flex flex-col items-center border-l border-border py-2"
               >
                 <span
-                  className={`text-[11px] font-medium uppercase ${
+                  className={`text-xs font-semibold uppercase ${
                     today ? "text-blue-600 dark:text-blue-400" : "text-muted-foreground"
                   }`}
                 >
                   {WEEKDAY_SHORT_VI[d.getDay()]}
                 </span>
                 <div
-                  className={`mt-1 flex h-9 w-9 items-center justify-center rounded-full text-xl font-normal ${
+                  className={`mt-1 flex h-10 w-10 items-center justify-center rounded-full text-xl font-medium ${
                     today
-                      ? "bg-[#1a73e8] font-medium text-white"
+                      ? "bg-[#1a73e8] font-semibold text-white"
                       : "text-foreground"
                   }`}
                 >
@@ -308,12 +309,12 @@ export function TimeGridView({
 
       {/* All-day Strip */}
       <div className="flex shrink-0 border-b border-border bg-card/60">
-        <div className="flex w-16 shrink-0 items-center justify-end pr-2 text-[10px] text-muted-foreground">
+        <div className="flex w-20 shrink-0 items-center justify-end pr-2 text-xs font-medium text-muted-foreground">
           Cả ngày
         </div>
         <div
           className="relative flex-1 border-l border-border"
-          style={{ minHeight: `${Math.max(28, allDayLaneCount * 24 + 6)}px` }}
+          style={{ minHeight: `${Math.max(32, allDayLaneCount * 26 + 6)}px` }}
         >
           <div
             className="grid h-full"
@@ -376,10 +377,11 @@ export function TimeGridView({
                 style={{
                   left: `calc(${leftPct}% + 2px)`,
                   width: `calc(${widthPct}% - 4px)`,
-                  top: `${bar.lane * 24 + 3}px`,
+                  top: `${bar.lane * 26 + 3}px`,
                   backgroundColor: color,
+                  color: getReadableTextColor(color),
                 }}
-                className="absolute z-10 flex h-5 items-center truncate rounded px-1.5 text-left text-[11px] font-medium text-white shadow-sm hover:brightness-95"
+                className="absolute z-10 flex h-6 items-center truncate rounded px-2 text-left text-xs font-semibold shadow-sm hover:brightness-95"
               >
                 <span className="truncate">{bar.occ.title}</span>
               </button>
@@ -392,7 +394,7 @@ export function TimeGridView({
       <div ref={scrollRef} className="relative flex flex-1 overflow-y-auto">
         {/* Hours Axis */}
         <div
-          className="w-16 shrink-0 border-r border-border bg-card/30"
+          className="w-20 shrink-0 border-r border-border bg-card/30"
           style={{ height: `${24 * hourHeight}px` }}
         >
           {HOURS.map((h) => (
@@ -402,7 +404,7 @@ export function TimeGridView({
               className="relative pr-2 text-right"
             >
               {h > 0 && (
-                <span className="absolute -top-2 right-2 text-[10px] text-muted-foreground">
+                <span className="absolute -top-2.5 right-2 text-xs font-medium text-muted-foreground">
                   {formatHourLabel(h, settings.timeFormat)}
                 </span>
               )}
@@ -562,10 +564,11 @@ export function TimeGridView({
                       data-cal-event="true"
                       style={{
                         top: `${displayStart * pxPerMin + 1}px`,
-                        height: `${Math.max(20, (displayEnd - displayStart) * pxPerMin - 2)}px`,
+                        height: `${Math.max(24, (displayEnd - displayStart) * pxPerMin - 2)}px`,
                         left: `calc(${leftPct}% + 2px)`,
                         width: `calc(${widthPct}% - 4px)`,
                         backgroundColor: bg,
+                        color: getReadableTextColor(bg),
                         backgroundImage:
                           item.occ.kind === "ooo"
                             ? "repeating-linear-gradient(45deg, rgba(255,255,255,0.18) 0, rgba(255,255,255,0.18) 6px, transparent 6px, transparent 12px)"
@@ -604,8 +607,8 @@ export function TimeGridView({
                         e.stopPropagation();
                         onContextMenuEvent(item.occ, e.clientX, e.clientY);
                       }}
-                      className={`group absolute z-20 cursor-pointer overflow-hidden rounded-md px-1.5 py-0.5 text-xs text-white shadow-sm transition-shadow ${
-                        isPast ? "opacity-60" : ""
+                      className={`group absolute z-20 cursor-pointer overflow-hidden rounded-md px-2 py-1 text-[13px] shadow-sm transition-shadow ${
+                        isPast ? "opacity-85" : ""
                       } ${isSelected ? "ring-2 ring-foreground" : "hover:brightness-95"}`}
                     >
                       {/* Top Resize Handle */}
@@ -630,7 +633,7 @@ export function TimeGridView({
                         className="absolute inset-x-0 top-0 h-1.5 cursor-ns-resize"
                       />
 
-                      <div className="truncate font-medium leading-tight">
+                      <div className="truncate font-semibold leading-snug">
                         {item.occ.kind === "focus"
                           ? "🎯 "
                           : item.occ.kind === "ooo"
@@ -642,7 +645,7 @@ export function TimeGridView({
                                 : ""}
                         {item.occ.title}
                       </div>
-                      <div className="truncate text-[10px] opacity-90">
+                      <div className="truncate text-xs opacity-90">
                         {formatTimeShort(
                           Math.floor(displayStart / 60),
                           Math.round(displayStart % 60),
@@ -690,13 +693,14 @@ export function TimeGridView({
                     <div
                       style={{
                         top: `${drag.curStartMin * pxPerMin + 1}px`,
-                        height: `${Math.max(20, (drag.curEndMin - drag.curStartMin) * pxPerMin - 2)}px`,
+                        height: `${Math.max(24, (drag.curEndMin - drag.curStartMin) * pxPerMin - 2)}px`,
                         backgroundColor: drag.occ.color || drag.occ.calendarColor,
+                        color: getReadableTextColor(drag.occ.color || drag.occ.calendarColor),
                       }}
-                      className="pointer-events-none absolute left-1 right-1 z-30 rounded-md px-1.5 py-0.5 text-xs text-white opacity-85 shadow-lg"
+                      className="pointer-events-none absolute left-1 right-1 z-30 rounded-md px-2 py-1 text-[13px] opacity-90 shadow-lg"
                     >
-                      <div className="truncate font-medium">{drag.occ.title}</div>
-                      <div className="text-[10px]">
+                      <div className="truncate font-semibold">{drag.occ.title}</div>
+                      <div className="text-xs">
                         {toLocalIso(
                           new Date(
                             d.getFullYear(),

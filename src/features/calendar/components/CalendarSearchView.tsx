@@ -128,7 +128,7 @@ export function CalendarSearchView({ onJumpToEvent }: CalendarSearchViewProps) {
                     </div>
                   </div>
                   {cal && (
-                    <span className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-[11px] text-secondary-foreground">
+                    <span className="shrink-0 rounded-full bg-secondary px-2.5 py-0.5 text-xs font-medium text-secondary-foreground">
                       {cal.name}
                     </span>
                   )}

@@ -508,7 +508,7 @@ export function EventDetailModal({
               <button
                 type="button"
                 onClick={() => setColor("")}
-                className={`rounded-full border px-2 py-0.5 text-[11px] ${
+                className={`rounded-full border px-2.5 py-1 text-xs font-medium ${
                   !color
                     ? "border-foreground font-semibold"
                     : "border-border text-muted-foreground"

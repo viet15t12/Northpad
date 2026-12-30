@@ -45,12 +45,12 @@ export function YearView() {
               key={month}
               className="rounded-xl border border-border bg-card p-3"
             >
-              <div className="mb-2 text-sm font-semibold text-foreground">
+              <div className="mb-2.5 text-base font-semibold text-foreground">
                 Tháng {month + 1}
               </div>
-              <div className="grid grid-cols-7 gap-y-0.5 text-center text-[10px] text-muted-foreground">
+              <div className="grid grid-cols-7 gap-y-1 text-center text-xs text-muted-foreground">
                 {weekdayHeaders.map((w) => (
-                  <div key={w} className="font-medium">
+                  <div key={w} className="font-semibold">
                     {w}
                   </div>
                 ))}
@@ -64,13 +64,13 @@ export function YearView() {
                   if (today) {
                     heatCls = "bg-[#1a73e8] font-semibold text-white";
                   } else if (count >= 4) {
-                    heatCls = "bg-blue-600/80 font-semibold text-white";
+                    heatCls = "bg-blue-600 font-semibold text-white";
                   } else if (count >= 2) {
-                    heatCls = "bg-blue-500/40 font-medium text-foreground";
+                    heatCls = "bg-blue-500/35 font-semibold text-foreground";
                   } else if (count === 1) {
-                    heatCls = "bg-blue-500/20 text-foreground";
+                    heatCls = "bg-blue-500/20 font-medium text-foreground";
                   } else if (!inMonth) {
-                    heatCls = "text-muted-foreground/35";
+                    heatCls = "text-muted-foreground/65";
                   } else {
                     heatCls = "text-foreground hover:bg-accent";
                   }
@@ -84,7 +84,7 @@ export function YearView() {
                         setAnchorDate(d);
                         setViewMode("day");
                       }}
-                      className={`mx-auto flex h-6 w-6 items-center justify-center rounded-full text-[11px] transition ${heatCls}`}
+                      className={`mx-auto flex h-7 w-7 items-center justify-center rounded-full text-xs font-medium transition ${heatCls}`}
                     >
                       {d.getDate()}
                     </button>

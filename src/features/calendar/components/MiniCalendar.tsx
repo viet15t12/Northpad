@@ -84,9 +84,9 @@ export function MiniCalendar({
         </div>
       </div>
 
-      <div className="grid grid-cols-7 gap-y-0.5 text-center text-[11px] text-muted-foreground">
+      <div className="grid grid-cols-7 gap-y-1 text-center text-xs text-muted-foreground">
         {weekdayHeaders.map((d) => (
-          <div key={d} className="py-0.5 font-medium">
+          <div key={d} className="py-0.5 font-semibold">
             {d}
           </div>
         ))}
@@ -105,16 +105,16 @@ export function MiniCalendar({
               key={toDateStr(day)}
               type="button"
               onClick={() => onSelectDate(day)}
-              className={`relative mx-auto flex h-7 w-7 flex-col items-center justify-center rounded-full text-[11px] transition ${
+              className={`relative mx-auto flex h-8 w-8 flex-col items-center justify-center rounded-full text-xs font-medium transition ${
                 today
                   ? "bg-blue-600 font-semibold text-white"
                   : selected
-                    ? "bg-blue-500/20 font-semibold text-blue-600 dark:text-blue-300"
+                    ? "bg-blue-500/20 font-semibold text-blue-700 dark:text-blue-300"
                     : inActiveWeek
                       ? "bg-accent/70 text-foreground hover:bg-accent"
                       : inCurrentMonth
                         ? "text-foreground hover:bg-accent"
-                        : "text-muted-foreground/50 hover:bg-accent"
+                        : "text-muted-foreground/70 hover:bg-accent"
               }`}
             >
               <span>{day.getDate()}</span>

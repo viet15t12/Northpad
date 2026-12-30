@@ -53,10 +53,10 @@ export function AgendaView({
           const d = parseDateStr(dateStr);
           const today = isToday(d);
           return (
-            <div key={dateStr} className="flex gap-4 px-4 py-3">
-              <div className="flex w-36 shrink-0 items-start gap-2.5">
+            <div key={dateStr} className="flex gap-4 px-5 py-3.5">
+              <div className="flex w-40 shrink-0 items-start gap-3">
                 <div
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-base font-medium ${
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-lg font-semibold ${
                     today
                       ? "bg-[#1a73e8] text-white"
                       : "text-foreground"
@@ -64,15 +64,15 @@ export function AgendaView({
                 >
                   {d.getDate()}
                 </div>
-                <div className="pt-0.5 text-xs">
+                <div className="pt-0.5 text-sm">
                   <div
-                    className={`font-medium ${
+                    className={`font-semibold ${
                       today ? "text-blue-600 dark:text-blue-400" : "text-foreground"
                     }`}
                   >
                     {WEEKDAY_FULL_VI[d.getDay()]}
                   </div>
-                  <div className="text-muted-foreground">
+                  <div className="text-xs text-muted-foreground">
                     Thg {d.getMonth() + 1}, {d.getFullYear()}
                   </div>
                 </div>
@@ -94,27 +94,27 @@ export function AgendaView({
                         e.preventDefault();
                         onContextMenuEvent(occ, e.clientX, e.clientY);
                       }}
-                      className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-accent transition"
+                      className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-accent transition"
                     >
                       <span
                         className="h-3 w-3 shrink-0 rounded-full"
                         style={{ backgroundColor: color }}
                       />
-                      <span className="w-28 shrink-0 text-xs text-muted-foreground">
+                      <span className="w-32 shrink-0 text-sm font-medium text-muted-foreground">
                         {occ.allDay
                           ? "Cả ngày"
                           : `${formatTimeShort(start.getHours(), start.getMinutes(), settings.timeFormat)} – ${formatTimeShort(end.getHours(), end.getMinutes(), settings.timeFormat)}`}
                       </span>
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+                      <span className="min-w-0 flex-1 truncate text-[15px] font-medium text-foreground">
                         {occ.title}
                       </span>
                       {occ.isRecurring && (
-                        <Repeat className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                        <Repeat className="h-4 w-4 shrink-0 text-muted-foreground" />
                       )}
                       {occ.location && (
-                        <span className="hidden items-center gap-1 text-xs text-muted-foreground sm:flex">
-                          <MapPin className="h-3 w-3" />
-                          <span className="max-w-[160px] truncate">
+                        <span className="hidden items-center gap-1 text-sm text-muted-foreground sm:flex">
+                          <MapPin className="h-3.5 w-3.5" />
+                          <span className="max-w-[180px] truncate">
                             {occ.location}
                           </span>
                         </span>

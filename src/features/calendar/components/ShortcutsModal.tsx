@@ -53,7 +53,7 @@ export function ShortcutsModal({ onClose }: ShortcutsModalProps) {
               className="flex items-center justify-between py-2"
             >
               <span className="text-foreground">{s.desc}</span>
-              <kbd className="rounded border border-border bg-muted px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+              <kbd className="rounded border border-border bg-muted px-2 py-0.5 font-mono text-xs font-medium text-foreground">
                 {s.key}
               </kbd>
             </div>

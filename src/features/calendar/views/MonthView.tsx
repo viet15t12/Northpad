@@ -9,6 +9,7 @@ import {
   isToday,
   toDateStr,
 } from "../utils/dateUtils";
+import { getReadableTextColor } from "../utils/colorContrast";
 import { formatLunarShort } from "../utils/lunarUtils";
 import {
   getOccurrenceLocalTimes,
@@ -85,7 +86,7 @@ export function MonthView({
         {weekdayHeaders.map((label) => (
           <div
             key={label}
-            className="border-r border-border py-2 text-center text-xs font-medium text-muted-foreground last:border-r-0"
+            className="border-r border-border py-2 text-center text-sm font-semibold text-foreground/85 last:border-r-0"
           >
             {label}
           </div>
@@ -154,12 +155,12 @@ export function MonthView({
                   >
                     <div className="mb-0.5 flex items-center justify-between px-1">
                       <span
-                        className={`flex h-6 w-6 items-center justify-center rounded-full text-xs ${
+                        className={`flex h-7 w-7 items-center justify-center rounded-full text-sm font-medium ${
                           today
                             ? "bg-[#1a73e8] font-semibold text-white"
                             : inMonth
                               ? "text-foreground"
-                              : "text-muted-foreground/50"
+                              : "text-muted-foreground"
                         }`}
                       >
                         {day.getDate()}
@@ -168,10 +169,10 @@ export function MonthView({
                         const lunar = formatLunarShort(day);
                         return (
                           <span
-                            className={`text-[10px] ${
+                            className={`text-xs ${
                               lunar.isSpecial
-                                ? "font-semibold text-red-500"
-                                : "text-muted-foreground/75"
+                                ? "font-semibold text-red-600 dark:text-red-400"
+                                : "text-muted-foreground"
                             }`}
                           >
                             {lunar.label}
@@ -182,7 +183,7 @@ export function MonthView({
 
                     {/* Spacer for spanning all-day bars */}
                     {usedLanes > 0 && (
-                      <div style={{ height: `${usedLanes * 22}px` }} />
+                      <div style={{ height: `${usedLanes * 25}px` }} />
                     )}
 
                     {/* Timed items */}
@@ -210,13 +211,13 @@ export function MonthView({
                               e.stopPropagation();
                               onContextMenuEvent(occ, e.clientX, e.clientY);
                             }}
-                            className="flex w-full items-center gap-1 rounded px-1 py-0.5 text-left text-[11px] hover:bg-accent"
+                            className="flex w-full items-center gap-1.5 rounded px-1.5 py-0.5 text-left text-[13px] hover:bg-accent"
                           >
                             <span
-                              className="h-2 w-2 shrink-0 rounded-full"
+                              className="h-2.5 w-2.5 shrink-0 rounded-full"
                               style={{ backgroundColor: color }}
                             />
-                            <span className="shrink-0 text-[10px] text-muted-foreground">
+                            <span className="shrink-0 text-xs font-medium text-muted-foreground">
                               {formatTimeShort(
                                 start.getHours(),
                                 start.getMinutes(),
@@ -249,7 +250,7 @@ export function MonthView({
                               events: [...dayAllDay, ...timed],
                             });
                           }}
-                          className="w-full rounded px-1 text-left text-[11px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+                          className="w-full rounded px-1.5 py-0.5 text-left text-xs font-semibold text-foreground/80 hover:bg-accent hover:text-foreground"
                         >
                           +{hiddenCount} nữa
                         </button>
@@ -287,10 +288,11 @@ export function MonthView({
                     style={{
                       left: `calc(${leftPct}% + 3px)`,
                       width: `calc(${widthPct}% - 6px)`,
-                      top: `${30 + bar.lane * 22}px`,
+                      top: `${34 + bar.lane * 25}px`,
                       backgroundColor: color,
+                      color: getReadableTextColor(color),
                     }}
-                    className="absolute z-10 flex h-5 items-center truncate rounded px-1.5 text-left text-[11px] font-medium text-white shadow-sm hover:brightness-95"
+                    className="absolute z-10 flex h-6 items-center truncate rounded px-2 text-left text-xs font-semibold shadow-sm hover:brightness-95"
                   >
                     <span className="truncate">{bar.occ.title}</span>
                   </button>
@@ -335,8 +337,11 @@ export function MonthView({
                       setOverflowDay(null);
                       onSelectEvent(occ, e.currentTarget.getBoundingClientRect());
                     }}
-                    style={{ backgroundColor: color }}
-                    className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-white hover:brightness-95"
+                    style={{
+                      backgroundColor: color,
+                      color: getReadableTextColor(color),
+                    }}
+                    className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm font-medium hover:brightness-95"
                   >
                     <span className="truncate">{occ.title}</span>
                     {!occ.allDay && occ.startLocal && (

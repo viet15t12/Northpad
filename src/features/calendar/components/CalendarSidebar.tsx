@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useCalendarStore } from "../store/useCalendarStore";
 import type { CalCalendar } from "../types";
+import { getReadableTextColor } from "../utils/colorContrast";
 import { MiniCalendar } from "./MiniCalendar";
 
 interface CalendarSidebarProps {
@@ -92,7 +93,8 @@ export function CalendarSidebar({
         >
           {cal.visible && (
             <svg
-              className="h-3 w-3 text-white"
+              className="h-3 w-3"
+              style={{ color: getReadableTextColor(cal.color) }}
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
@@ -128,9 +130,9 @@ export function CalendarSidebar({
               setMenuCalId(null);
               void showOnlyCalendar(cal.id);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-xs text-popover-foreground hover:bg-accent"
+            className="flex w-full items-center gap-2 px-3 py-2 text-sm text-popover-foreground hover:bg-accent"
           >
-            <Eye className="h-3.5 w-3.5" />
+            <Eye className="h-4 w-4" />
             Chỉ hiển thị lịch này
           </button>
           <button
@@ -139,9 +141,9 @@ export function CalendarSidebar({
               setMenuCalId(null);
               onEditCalendar(cal);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-xs text-popover-foreground hover:bg-accent"
+            className="flex w-full items-center gap-2 px-3 py-2 text-sm text-popover-foreground hover:bg-accent"
           >
-            <Pencil className="h-3.5 w-3.5" />
+            <Pencil className="h-4 w-4" />
             Sửa / Đổi màu
           </button>
           <button
@@ -150,9 +152,9 @@ export function CalendarSidebar({
               setMenuCalId(null);
               onExportCalendar(cal);
             }}
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-xs text-popover-foreground hover:bg-accent"
+            className="flex w-full items-center gap-2 px-3 py-2 text-sm text-popover-foreground hover:bg-accent"
           >
-            <Download className="h-3.5 w-3.5" />
+            <Download className="h-4 w-4" />
             Xuất ra .ics
           </button>
           {calendars.length > 1 && (
@@ -168,9 +170,9 @@ export function CalendarSidebar({
                   void deleteCalendar(cal.id);
                 }
               }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-xs text-destructive hover:bg-destructive/10"
+              className="flex w-full items-center gap-2 px-3 py-2 text-sm text-destructive hover:bg-destructive/10"
             >
-              <Trash2 className="h-3.5 w-3.5" />
+              <Trash2 className="h-4 w-4" />
               Xoá lịch
             </button>
           )}

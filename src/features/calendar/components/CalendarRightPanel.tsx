@@ -55,7 +55,7 @@ export function CalendarRightPanel({
       {drawer === "tasks" && (
         <div className="flex w-72 flex-col border-r border-border bg-background">
           <div className="flex items-center justify-between border-b border-border px-3 py-2.5">
-            <span className="text-xs font-semibold text-foreground">
+            <span className="text-sm font-semibold text-foreground">
               Việc cần làm (Checklist)
             </span>
             <button
@@ -66,7 +66,7 @@ export function CalendarRightPanel({
               <X className="h-4 w-4" />
             </button>
           </div>
-          <div className="flex-1 space-y-1 overflow-y-auto p-2 text-xs">
+          <div className="flex-1 space-y-1.5 overflow-y-auto p-2.5 text-sm">
             {tasks.length === 0 ? (
               <div className="p-4 text-center text-muted-foreground">
                 Không có việc nào trong Checklist.
@@ -103,7 +103,7 @@ export function CalendarRightPanel({
                       >
                         {t.title}
                       </div>
-                      <div className="mt-0.5 text-[11px] text-muted-foreground">
+                      <div className="mt-0.5 text-xs text-muted-foreground">
                         {t.planDate ? `Ngày: ${t.planDate}` : "Kho chứa (Backlog)"}
                       </div>
                     </div>
@@ -133,7 +133,7 @@ export function CalendarRightPanel({
             <button
               type="button"
               onClick={() => setActiveSection("checklist")}
-              className="w-full rounded-md border border-border py-1.5 text-center text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="w-full rounded-md border border-border py-2 text-center text-sm font-medium text-foreground/85 hover:bg-accent hover:text-foreground"
             >
               Mở toàn trang Checklist
             </button>

@@ -195,7 +195,7 @@ export function ShiftManagerModal({ onClose }: ShiftManagerModalProps) {
                   <Plus className="h-3.5 w-3.5" />
                   Thêm
                 </button>
-                <div className="col-span-full flex items-center gap-2 text-[11px] text-muted-foreground">
+                <div className="col-span-full flex items-center gap-2 text-xs text-muted-foreground">
                   <span>Nhắc trước (phút):</span>
                   <input
                     type="number"
@@ -302,7 +302,7 @@ export function ShiftManagerModal({ onClose }: ShiftManagerModalProps) {
                           setCycle((prev) => prev.filter((_, i) => i !== idx))
                         }
                         title="Bấm để gỡ khỏi chu kỳ"
-                        className="rounded border border-border bg-background px-2 py-1 text-[11px]"
+                        className="rounded border border-border bg-background px-2.5 py-1 text-xs"
                       >
                         N{idx + 1}: {tpl ? tpl.name : "Nghỉ"} ×
                       </button>
