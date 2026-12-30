@@ -39,6 +39,8 @@ pub struct BackupBook {
     pub last_opened_at: Option<i64>,
     pub status: String,
     pub category_ids: Vec<String>,
+    #[serde(default)]
+    pub is_favorite: bool,
     pub has_epub: bool,
 }
 
@@ -347,6 +349,7 @@ pub fn export_backup_zip(
                 last_opened_at: b.last_opened_at,
                 status: b.status.clone(),
                 category_ids: b.category_ids.clone(),
+                is_favorite: b.is_favorite,
                 has_epub,
             }
         })
@@ -505,6 +508,9 @@ pub fn import_backup_zip(
     for b in &payload.books {
         if let Some(existing_id) = book_id_by_hash.get(&b.hash).cloned() {
             result.books_matched += 1;
+            if b.is_favorite {
+                let _ = db.set_book_favorite(&[existing_id.clone()], true);
+            }
             if !b.category_ids.is_empty() {
                 let mut current = db.get_book(&existing_id)?.category_ids;
                 for cid in &b.category_ids {
@@ -544,6 +550,9 @@ pub fn import_backup_zip(
                         file_path: dest_book.to_string_lossy().to_string(),
                     }) {
                         let _ = db.update_book_status(&inserted.id, &b.status);
+                        if b.is_favorite {
+                            let _ = db.set_book_favorite(&[inserted.id.clone()], true);
+                        }
                         if !b.category_ids.is_empty() {
                             let _ = db.set_book_categories(&inserted.id, &b.category_ids);
                         }
@@ -841,6 +850,161 @@ mod tests {
         let db2_notes = db2.list_notes(Some(&book2.id)).unwrap();
         assert_eq!(db2_notes.len(), 1);
         assert_eq!(db2_notes[0].tags, vec!["sql"]);
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn backup_old_zip_without_is_favorite_and_new_zip_favorite_merge_rules() {
+        let tmp = std::env::temp_dir().join(format!("esach_bak_fav_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // 1. Old ZIP (backup.json without `isFavorite`) imports cleanly and preserves local favorite
+        let old_zip_path = tmp.join("old_backup.zip");
+        {
+            let old_json = serde_json::json!({
+                "schemaVersion": 5,
+                "exportedAt": 1000,
+                "deviceId": "old-dev",
+                "books": [{
+                    "hash": "hash_old_fav",
+                    "title": "Old Book",
+                    "author": "Author",
+                    "language": "vi",
+                    "addedAt": 1000,
+                    "lastOpenedAt": null,
+                    "status": "unread",
+                    "categoryIds": [],
+                    "hasEpub": false
+                }],
+                "progress": [],
+                "highlights": [],
+                "notes": [],
+                "categories": [],
+                "colorLabels": [],
+                "settings": []
+            });
+            let file = File::create(&old_zip_path).unwrap();
+            let mut zip = ZipWriter::new(file);
+            let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+            zip.start_file("backup.json", opts).unwrap();
+            zip.write_all(serde_json::to_string(&old_json).unwrap().as_bytes())
+                .unwrap();
+            zip.finish().unwrap();
+        }
+
+        let db_old_target = Database::open_in_memory().unwrap();
+        let local_fav = db_old_target
+            .insert_book(NewBook {
+                hash: "hash_old_fav".into(),
+                title: Some("Old Book".into()),
+                author: None,
+                language: None,
+                cover_path: None,
+                file_path: "/tmp/old.epub".into(),
+            })
+            .unwrap();
+        db_old_target
+            .set_book_favorite(&[local_fav.id.clone()], true)
+            .unwrap();
+
+        let imp_old = import_backup_zip(&db_old_target, &old_zip_path, &tmp).unwrap();
+        assert_eq!(imp_old.books_matched, 1);
+        assert!(
+            db_old_target.get_book(&local_fav.id).unwrap().is_favorite,
+            "old ZIP without isFavorite must not turn off local favorite"
+        );
+
+        // 2. New ZIP: existing book only turns ON (never OFF); new book follows backup
+        let new_zip_path = tmp.join("new_backup.zip");
+        let epub_file = tmp.join("new_fav.epub");
+        std::fs::write(&epub_file, b"dummy epub bytes").unwrap();
+
+        let db_src = Database::open_in_memory().unwrap();
+        let src_a = db_src
+            .insert_book(NewBook {
+                hash: "hash_a".into(),
+                title: Some("Book A".into()),
+                author: None,
+                language: None,
+                cover_path: None,
+                file_path: "/nonexistent/a.epub".into(),
+            })
+            .unwrap();
+        let _src_b = db_src
+            .insert_book(NewBook {
+                hash: "hash_b".into(),
+                title: Some("Book B".into()),
+                author: None,
+                language: None,
+                cover_path: None,
+                file_path: "/nonexistent/b.epub".into(),
+            })
+            .unwrap();
+        let src_c = db_src
+            .insert_book(NewBook {
+                hash: "hash_c".into(),
+                title: Some("Book C (new)".into()),
+                author: None,
+                language: None,
+                cover_path: None,
+                file_path: epub_file.to_string_lossy().to_string(),
+            })
+            .unwrap();
+        db_src
+            .set_book_favorite(&[src_a.id.clone(), src_c.id.clone()], true)
+            .unwrap();
+        // src_b remains is_favorite = false
+
+        let exp = export_backup_zip(&db_src, &new_zip_path, true).unwrap();
+        assert_eq!(exp.epubs_included, 1);
+
+        let db_dst = Database::open_in_memory().unwrap();
+        let dst_a = db_dst
+            .insert_book(NewBook {
+                hash: "hash_a".into(),
+                title: Some("Book A".into()),
+                author: None,
+                language: None,
+                cover_path: None,
+                file_path: "/dst/a.epub".into(),
+            })
+            .unwrap();
+        let dst_b = db_dst
+            .insert_book(NewBook {
+                hash: "hash_b".into(),
+                title: Some("Book B".into()),
+                author: None,
+                language: None,
+                cover_path: None,
+                file_path: "/dst/b.epub".into(),
+            })
+            .unwrap();
+        // dst_a starts false, dst_b starts true
+        db_dst.set_book_favorite(&[dst_b.id.clone()], true).unwrap();
+
+        let imp_new = import_backup_zip(&db_dst, &new_zip_path, &tmp).unwrap();
+        assert_eq!(imp_new.books_matched, 2);
+        assert_eq!(imp_new.books_imported, 1);
+
+        assert!(
+            db_dst.get_book(&dst_a.id).unwrap().is_favorite,
+            "existing book must be turned ON when backup has is_favorite=true"
+        );
+        assert!(
+            db_dst.get_book(&dst_b.id).unwrap().is_favorite,
+            "existing favorite book must NOT be turned OFF when backup has is_favorite=false"
+        );
+        let imported_c = db_dst
+            .list_books()
+            .unwrap()
+            .into_iter()
+            .find(|b| b.hash == "hash_c")
+            .expect("Book C must be imported");
+        assert!(
+            imported_c.is_favorite,
+            "newly imported book must follow backup is_favorite=true"
+        );
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

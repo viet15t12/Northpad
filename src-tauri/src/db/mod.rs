@@ -1,3 +1,5 @@
+pub mod book_repo;
+pub mod category_repo;
 pub mod migrations;
 pub mod models;
 
@@ -10,9 +12,8 @@ use rusqlite::{params, Connection, Row};
 use uuid::Uuid;
 
 use crate::db::models::{
-    Book, Category, ColorLabel, CreateCategoryInput, CreateHighlightInput, CreateNoteInput,
-    Highlight, Note, ReadingProgress, SettingEntry, Tag, UpdateCategoryInput, UpdateHighlightInput,
-    UpdateNoteInput,
+    Book, ColorLabel, CreateHighlightInput, CreateNoteInput, Highlight, Note, SettingEntry, Tag,
+    UpdateHighlightInput, UpdateNoteInput,
 };
 use crate::error::{AppError, AppResult};
 
@@ -551,357 +552,6 @@ impl Database {
             ))),
         }
     }
-
-    pub fn list_categories(&self) -> AppResult<Vec<Category>> {
-        let conn = self.lock_conn()?;
-        let mut stmt = conn.prepare(
-            "SELECT id, name, parent_id, sort, created_at, updated_at, deleted_at, device_id
-             FROM categories
-             WHERE deleted_at IS NULL
-             ORDER BY sort ASC, LOWER(name) ASC",
-        )?;
-        let rows = stmt.query_map([], map_category_row)?;
-        let mut out = Vec::new();
-        for item in rows {
-            out.push(item?);
-        }
-        Ok(out)
-    }
-
-    pub fn get_category(&self, id: &str) -> AppResult<Category> {
-        let conn = self.lock_conn()?;
-        let mut stmt = conn.prepare(
-            "SELECT id, name, parent_id, sort, created_at, updated_at, deleted_at, device_id
-             FROM categories
-             WHERE id = ?1 AND deleted_at IS NULL",
-        )?;
-        let mut rows = stmt.query([id])?;
-        if let Some(row) = rows.next()? {
-            Ok(map_category_row(row)?)
-        } else {
-            Err(AppError::NotFound(format!("Category {id}")))
-        }
-    }
-
-    pub fn create_category(&self, input: CreateCategoryInput) -> AppResult<Category> {
-        let name = input.name.trim().to_string();
-        if name.is_empty() {
-            return Err(AppError::InvalidInput("Category name cannot be empty".into()));
-        }
-        if let Some(ref pid) = input.parent_id {
-            self.get_category(pid)?;
-        }
-        let id = Uuid::new_v4().to_string();
-        let now = now_millis();
-        let device_id = self.get_device_id()?;
-        {
-            let conn = self.lock_conn()?;
-            conn.execute(
-                "INSERT INTO categories
-                    (id, name, parent_id, sort, created_at, updated_at, deleted_at, device_id)
-                 VALUES (?1, ?2, ?3, 0, ?4, ?5, NULL, ?6)",
-                params![id, name, input.parent_id, now, now, device_id],
-            )?;
-        }
-        self.get_category(&id)
-    }
-
-    pub fn update_category(&self, input: UpdateCategoryInput) -> AppResult<Category> {
-        let existing = self.get_category(&input.id)?;
-        let next_name = match input.name {
-            Some(ref n) => {
-                let trimmed = n.trim();
-                if trimmed.is_empty() {
-                    return Err(AppError::InvalidInput("Category name cannot be empty".into()));
-                }
-                trimmed.to_string()
-            }
-            None => existing.name,
-        };
-
-        let next_parent = match input.parent_id {
-            Some(pid) => {
-                if let Some(ref p) = pid {
-                    if p == &input.id {
-                        return Err(AppError::InvalidInput(
-                            "Category cannot be its own parent".into(),
-                        ));
-                    }
-                    // Verify parent exists and prevent cycles
-                    let all = self.list_categories()?;
-                    let parent_map: HashMap<String, Option<String>> =
-                        all.into_iter().map(|c| (c.id, c.parent_id)).collect();
-                    if !parent_map.contains_key(p) {
-                        return Err(AppError::NotFound(format!("Category {p}")));
-                    }
-                    let mut cursor = Some(p.clone());
-                    while let Some(curr) = cursor {
-                        if curr == input.id {
-                            return Err(AppError::InvalidInput(
-                                "Cannot move category under its own descendant".into(),
-                            ));
-                        }
-                        cursor = parent_map.get(&curr).cloned().flatten();
-                    }
-                }
-                pid
-            }
-            None => existing.parent_id,
-        };
-
-        let now = now_millis();
-        let device_id = self.get_device_id()?;
-        {
-            let conn = self.lock_conn()?;
-            conn.execute(
-                "UPDATE categories
-                 SET name = ?1, parent_id = ?2, updated_at = ?3, device_id = ?4
-                 WHERE id = ?5 AND deleted_at IS NULL",
-                params![next_name, next_parent, now, device_id, input.id],
-            )?;
-        }
-        self.get_category(&input.id)
-    }
-
-    pub fn delete_category(&self, id: &str) -> AppResult<()> {
-        let all = self.list_categories()?;
-        if !all.iter().any(|c| c.id == id) {
-            return Err(AppError::NotFound(format!("Category {id}")));
-        }
-
-        // Collect the category and all its descendants
-        let mut to_delete = vec![id.to_string()];
-        let mut i = 0;
-        while i < to_delete.len() {
-            let parent = to_delete[i].clone();
-            for c in &all {
-                if c.parent_id.as_deref() == Some(parent.as_str()) {
-                    to_delete.push(c.id.clone());
-                }
-            }
-            i += 1;
-        }
-
-        let now = now_millis();
-        let device_id = self.get_device_id()?;
-        let mut conn = self.lock_conn()?;
-        let tx = conn.transaction()?;
-        for cid in &to_delete {
-            tx.execute("DELETE FROM book_categories WHERE category_id = ?1", [cid])?;
-            tx.execute(
-                "UPDATE categories SET deleted_at = ?1, updated_at = ?1, device_id = ?2
-                 WHERE id = ?3 AND deleted_at IS NULL",
-                params![now, device_id, cid],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    pub fn set_book_categories(
-        &self,
-        book_id: &str,
-        category_ids: &[String],
-    ) -> AppResult<Vec<String>> {
-        // Ensure book exists
-        let _ = self.get_book(book_id)?;
-        let unique: BTreeSet<String> = category_ids
-            .iter()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-
-        let mut conn = self.lock_conn()?;
-        let tx = conn.transaction()?;
-        tx.execute("DELETE FROM book_categories WHERE book_id = ?1", [book_id])?;
-        for cid in &unique {
-            tx.execute(
-                "INSERT OR IGNORE INTO book_categories (book_id, category_id) VALUES (?1, ?2)",
-                params![book_id, cid],
-            )?;
-        }
-        tx.commit()?;
-        Ok(unique.into_iter().collect())
-    }
-
-    pub fn list_books(&self) -> AppResult<Vec<Book>> {
-        let conn = self.lock_conn()?;
-        let cat_map = load_book_categories_map(&conn)?;
-        let mut stmt = conn.prepare(
-            "SELECT b.id, b.hash, b.title, b.author, b.language, b.cover_path, b.file_path,
-                    b.added_at, b.last_opened_at, b.status,
-                    COALESCE(p.percent, 0.0), p.cfi
-             FROM books b
-             LEFT JOIN progress p ON p.book_id = b.id
-             ORDER BY COALESCE(b.last_opened_at, b.added_at) DESC",
-        )?;
-        let rows = stmt.query_map([], map_book_row)?;
-        let mut out = Vec::new();
-        for item in rows {
-            let mut b = item?;
-            if let Some(cids) = cat_map.get(&b.id) {
-                b.category_ids = cids.clone();
-            }
-            out.push(b);
-        }
-        Ok(out)
-    }
-
-    pub fn get_book(&self, book_id: &str) -> AppResult<Book> {
-        let conn = self.lock_conn()?;
-        let mut stmt = conn.prepare(
-            "SELECT b.id, b.hash, b.title, b.author, b.language, b.cover_path, b.file_path,
-                    b.added_at, b.last_opened_at, b.status,
-                    COALESCE(p.percent, 0.0), p.cfi
-             FROM books b
-             LEFT JOIN progress p ON p.book_id = b.id
-             WHERE b.id = ?1",
-        )?;
-        let mut rows = stmt.query([book_id])?;
-        if let Some(row) = rows.next()? {
-            let mut b = map_book_row(row)?;
-            b.category_ids = load_categories_for_book(&conn, &b.id)?;
-            Ok(b)
-        } else {
-            Err(AppError::NotFound(format!("Book {book_id}")))
-        }
-    }
-
-    pub fn book_exists_by_hash(&self, hash: &str) -> AppResult<bool> {
-        let conn = self.lock_conn()?;
-        let exists: i64 = conn.query_row(
-            "SELECT COUNT(1) FROM books WHERE hash = ?1",
-            [hash],
-            |row| row.get(0),
-        )?;
-        Ok(exists > 0)
-    }
-
-    pub fn insert_book(&self, new_book: NewBook) -> AppResult<Book> {
-        let id = Uuid::new_v4().to_string();
-        let now = now_millis();
-        {
-            let conn = self.lock_conn()?;
-            conn.execute(
-                "INSERT INTO books (id, hash, title, author, language, cover_path, file_path, added_at, status)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'unread')",
-                params![
-                    id,
-                    new_book.hash,
-                    new_book.title,
-                    new_book.author,
-                    new_book.language,
-                    new_book.cover_path,
-                    new_book.file_path,
-                    now,
-                ],
-            )?;
-        }
-        self.get_book(&id)
-    }
-
-    pub fn delete_book(&self, book_id: &str) -> AppResult<Book> {
-        let book = self.get_book(book_id)?;
-        let conn = self.lock_conn()?;
-        conn.execute("DELETE FROM books WHERE id = ?1", [book_id])?;
-        Ok(book)
-    }
-
-    pub fn update_book_status(&self, book_id: &str, status: &str) -> AppResult<()> {
-        if !matches!(status, "unread" | "reading" | "finished") {
-            return Err(AppError::InvalidInput(format!("Invalid status: {status}")));
-        }
-        let conn = self.lock_conn()?;
-        let changed = conn.execute(
-            "UPDATE books SET status = ?1 WHERE id = ?2",
-            params![status, book_id],
-        )?;
-        if changed == 0 {
-            return Err(AppError::NotFound(format!("Book {book_id}")));
-        }
-        Ok(())
-    }
-
-    pub fn mark_book_opened(&self, book_id: &str) -> AppResult<()> {
-        let now = now_millis();
-        let conn = self.lock_conn()?;
-        conn.execute(
-            "UPDATE books
-             SET last_opened_at = ?1,
-                 status = CASE WHEN status = 'unread' THEN 'reading' ELSE status END
-             WHERE id = ?2",
-            params![now, book_id],
-        )?;
-        Ok(())
-    }
-
-    pub fn get_progress(&self, book_id: &str) -> AppResult<Option<ReadingProgress>> {
-        let conn = self.lock_conn()?;
-        let mut stmt = conn.prepare(
-            "SELECT book_id, cfi, percent, updated_at, device_id
-             FROM progress WHERE book_id = ?1",
-        )?;
-        let mut rows = stmt.query([book_id])?;
-        if let Some(row) = rows.next()? {
-            Ok(Some(ReadingProgress {
-                book_id: row.get(0)?,
-                cfi: row.get(1)?,
-                percent: row.get(2)?,
-                updated_at: row.get(3)?,
-                device_id: row.get(4)?,
-            }))
-        } else {
-            Ok(None)
-        }
-    }
-
-    pub fn save_progress(
-        &self,
-        book_id: &str,
-        cfi: Option<&str>,
-        percent: f64,
-    ) -> AppResult<ReadingProgress> {
-        let clamped = percent.clamp(0.0, 1.0);
-        let now = now_millis();
-        let device_id = self.get_device_id()?;
-        let conn = self.lock_conn()?;
-
-        conn.execute(
-            "INSERT INTO progress (book_id, cfi, percent, updated_at, device_id)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(book_id) DO UPDATE SET
-               cfi = excluded.cfi,
-               percent = excluded.percent,
-               updated_at = excluded.updated_at,
-               device_id = excluded.device_id",
-            params![book_id, cfi, clamped, now, device_id],
-        )?;
-
-        let new_status = if clamped >= 0.99 {
-            "finished"
-        } else {
-            "reading"
-        };
-        conn.execute(
-            "UPDATE books
-             SET last_opened_at = ?1,
-                 status = CASE
-                   WHEN ?2 = 'finished' THEN 'finished'
-                   WHEN status = 'unread' THEN 'reading'
-                   ELSE status
-                 END
-             WHERE id = ?3",
-            params![now, new_status, book_id],
-        )?;
-
-        Ok(ReadingProgress {
-            book_id: book_id.to_string(),
-            cfi: cfi.map(|s| s.to_string()),
-            percent: clamped,
-            updated_at: now,
-            device_id: Some(device_id),
-        })
-    }
 }
 
 fn validate_highlight_style(style: &str) -> AppResult<()> {
@@ -1173,70 +823,6 @@ fn render_export_html(
     )
 }
 
-fn load_book_categories_map(conn: &Connection) -> AppResult<HashMap<String, Vec<String>>> {
-    let mut stmt = conn.prepare(
-        "SELECT bc.book_id, bc.category_id
-         FROM book_categories bc
-         JOIN categories c ON c.id = bc.category_id
-         WHERE c.deleted_at IS NULL",
-    )?;
-    let rows = stmt.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-    })?;
-    let mut map: HashMap<String, Vec<String>> = HashMap::new();
-    for row in rows {
-        let (book_id, category_id) = row?;
-        map.entry(book_id).or_default().push(category_id);
-    }
-    Ok(map)
-}
-
-fn load_categories_for_book(conn: &Connection, book_id: &str) -> AppResult<Vec<String>> {
-    let mut stmt = conn.prepare(
-        "SELECT bc.category_id
-         FROM book_categories bc
-         JOIN categories c ON c.id = bc.category_id
-         WHERE bc.book_id = ?1 AND c.deleted_at IS NULL",
-    )?;
-    let rows = stmt.query_map([book_id], |row| row.get::<_, String>(0))?;
-    let mut out = Vec::new();
-    for item in rows {
-        out.push(item?);
-    }
-    Ok(out)
-}
-
-fn map_category_row(row: &Row<'_>) -> rusqlite::Result<Category> {
-    Ok(Category {
-        id: row.get(0)?,
-        name: row.get(1)?,
-        parent_id: row.get(2)?,
-        sort: row.get(3)?,
-        created_at: row.get(4)?,
-        updated_at: row.get(5)?,
-        deleted_at: row.get(6)?,
-        device_id: row.get(7)?,
-    })
-}
-
-fn map_book_row(row: &Row<'_>) -> rusqlite::Result<Book> {
-    Ok(Book {
-        id: row.get(0)?,
-        hash: row.get(1)?,
-        title: row.get(2)?,
-        author: row.get(3)?,
-        language: row.get(4)?,
-        cover_path: row.get(5)?,
-        file_path: row.get(6)?,
-        added_at: row.get(7)?,
-        last_opened_at: row.get(8)?,
-        status: row.get(9)?,
-        progress_percent: row.get(10)?,
-        last_cfi: row.get(11)?,
-        category_ids: Vec::new(),
-    })
-}
-
 fn ensure_device_id(conn: &Connection) -> AppResult<()> {
     let existing: Option<String> = conn
         .query_row(
@@ -1265,6 +851,7 @@ pub fn now_millis() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::models::{CreateCategoryInput, UpdateCategoryInput};
 
     #[test]
     fn migrations_and_seed_data_work() {
@@ -1529,5 +1116,183 @@ mod tests {
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].id, root.id);
         assert_eq!(db.get_book(&book.id).unwrap().category_ids, vec![root.id]);
+    }
+
+    #[test]
+    fn migration_v5_to_v6_preserves_existing_data_and_defaults_favorite_false() {
+        let tmp_dir = std::env::temp_dir().join(format!("esach_mig_v5_v6_{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let v5_path = tmp_dir.join("v5_source.sqlite");
+        let copy_path = tmp_dir.join("v5_copy.sqlite");
+
+        // Build a real schema-v5 database with existing books, categories, progress, notes
+        {
+            let conn = Connection::open(&v5_path).unwrap();
+            conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+            conn.execute_batch(include_str!("migrations/001_init.sql")).unwrap();
+            conn.execute_batch(include_str!("migrations/002_categories.sql")).unwrap();
+            conn.execute_batch(include_str!("migrations/004_checklist.sql")).unwrap();
+            conn.execute_batch(include_str!("migrations/005_calendar.sql")).unwrap();
+            conn.execute(
+                "INSERT INTO app_meta (key, value) VALUES ('schema_version', '5')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO app_meta (key, value) VALUES ('device_id', 'dev-v5')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO books (id, hash, title, author, language, cover_path, file_path, added_at, last_opened_at, status)
+                 VALUES ('b1', 'hash_v5_1', 'Sách Cũ 1', 'Tác giả A', 'vi', NULL, '/tmp/b1.epub', 1000, 2000, 'reading')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO progress (book_id, cfi, percent, updated_at, device_id)
+                 VALUES ('b1', 'epubcfi(/6/2!/4/2:0)', 0.45, 2000, 'dev-v5')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO categories (id, name, parent_id, sort, created_at, updated_at, deleted_at, device_id)
+                 VALUES ('c1', 'Kệ Cũ', NULL, 0, 1000, 1000, NULL, 'dev-v5')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO book_categories (book_id, category_id) VALUES ('b1', 'c1')",
+                [],
+            )
+            .unwrap();
+        }
+
+        // Test migration on a COPY of the v5 database
+        std::fs::copy(&v5_path, &copy_path).unwrap();
+        let db = Database::open(&copy_path).expect("upgrade v5 copy to v6");
+        assert_eq!(db.get_schema_version().unwrap(), 6);
+
+        let books = db.list_books().unwrap();
+        assert_eq!(books.len(), 1);
+        let b1 = &books[0];
+        assert_eq!(b1.id, "b1");
+        assert_eq!(b1.title.as_deref(), Some("Sách Cũ 1"));
+        assert_eq!(b1.author.as_deref(), Some("Tác giả A"));
+        assert_eq!(b1.status, "reading");
+        assert!((b1.progress_percent - 0.45).abs() < 1e-6);
+        assert_eq!(b1.category_ids, vec!["c1"]);
+        assert!(!b1.is_favorite);
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn batch_favorite_and_category_ops_are_transactional_and_idempotent() {
+        let db = Database::open_in_memory().expect("open in-memory db");
+        let b1 = db
+            .insert_book(NewBook {
+                hash: "h1".into(),
+                title: Some("Book 1".into()),
+                author: None,
+                language: None,
+                cover_path: None,
+                file_path: "/tmp/b1.epub".into(),
+            })
+            .unwrap();
+        let b2 = db
+            .insert_book(NewBook {
+                hash: "h2".into(),
+                title: Some("Book 2".into()),
+                author: None,
+                language: None,
+                cover_path: None,
+                file_path: "/tmp/b2.epub".into(),
+            })
+            .unwrap();
+        let c1 = db
+            .create_category(CreateCategoryInput {
+                name: "Kệ 1".into(),
+                parent_id: None,
+            })
+            .unwrap();
+        let c2 = db
+            .create_category(CreateCategoryInput {
+                name: "Kệ 2".into(),
+                parent_id: None,
+            })
+            .unwrap();
+
+        // 1. set_book_favorite: multiple books + idempotent repeat + rollback on missing ID
+        db.set_book_favorite(&[b1.id.clone(), b2.id.clone()], true)
+            .unwrap();
+        assert!(db.get_book(&b1.id).unwrap().is_favorite);
+        assert!(db.get_book(&b2.id).unwrap().is_favorite);
+
+        // Idempotent repeat
+        db.set_book_favorite(&[b1.id.clone(), b2.id.clone()], true)
+            .unwrap();
+        assert!(db.get_book(&b1.id).unwrap().is_favorite);
+
+        // Rollback entire batch when one book ID does not exist
+        let err = db.set_book_favorite(&[b1.id.clone(), "missing-book".into()], false);
+        assert!(err.is_err());
+        assert!(
+            db.get_book(&b1.id).unwrap().is_favorite,
+            "b1 must remain favorite after rollback"
+        );
+
+        // 2. add_books_to_category: appends without removing existing, idempotent, rollback on error
+        db.set_book_categories(&b1.id, &[c1.id.clone()]).unwrap();
+        db.add_books_to_category(&[b1.id.clone(), b2.id.clone()], &c2.id)
+            .unwrap();
+        // Repeat call is idempotent
+        db.add_books_to_category(&[b1.id.clone(), b2.id.clone()], &c2.id)
+            .unwrap();
+
+        let mut b1_cats = db.get_book(&b1.id).unwrap().category_ids;
+        b1_cats.sort();
+        let mut expected = vec![c1.id.clone(), c2.id.clone()];
+        expected.sort();
+        assert_eq!(b1_cats, expected);
+        assert_eq!(db.get_book(&b2.id).unwrap().category_ids, vec![c2.id.clone()]);
+
+        // Non-existent category fails cleanly
+        assert!(db
+            .add_books_to_category(&[b2.id.clone()], "missing-cat")
+            .is_err());
+        // Non-existent book in batch rolls back earlier valid book
+        let c3 = db
+            .create_category(CreateCategoryInput {
+                name: "Kệ 3".into(),
+                parent_id: None,
+            })
+            .unwrap();
+        assert!(db
+            .add_books_to_category(&[b2.id.clone(), "missing-book".into()], &c3.id)
+            .is_err());
+        assert_eq!(
+            db.get_book(&b2.id).unwrap().category_ids,
+            vec![c2.id.clone()],
+            "b2 must not gain c3 after rollback"
+        );
+
+        // 3. remove_books_from_all_categories: rollback on missing ID, then remove all & repeat idempotently
+        assert!(db
+            .remove_books_from_all_categories(&[b1.id.clone(), "missing-book".into()])
+            .is_err());
+        assert_eq!(
+            db.get_book(&b1.id).unwrap().category_ids.len(),
+            2,
+            "b1 categories must remain intact after rollback"
+        );
+
+        db.remove_books_from_all_categories(&[b1.id.clone(), b2.id.clone()])
+            .unwrap();
+        // Idempotent repeat
+        db.remove_books_from_all_categories(&[b1.id.clone(), b2.id.clone()])
+            .unwrap();
+        assert!(db.get_book(&b1.id).unwrap().category_ids.is_empty());
+        assert!(db.get_book(&b2.id).unwrap().category_ids.is_empty());
     }
 }
