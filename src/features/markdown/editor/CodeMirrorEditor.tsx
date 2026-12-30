@@ -28,10 +28,12 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import {
+  SearchQuery,
   highlightSelectionMatches,
   openSearchPanel,
   search,
   searchKeymap,
+  setSearchQuery,
 } from "@codemirror/search";
 import {
   Annotation,
@@ -59,6 +61,7 @@ import { useAppStore } from "@/store/useAppStore";
 import { useMarkdownStore, type MdTabState } from "@/store/useMarkdownStore";
 import { MdContextMenu, type MdContextMenuItem } from "../components/MdContextMenu";
 import { sanitizeInlineColorStyle } from "../preview/markdownRenderer";
+import { resolveJumpOffsetInDoc } from "../preview/previewContextActions";
 import { parseBooleanSetting } from "./editorLayoutConfig";
 import {
   applyColorToSelection,
@@ -114,9 +117,9 @@ export interface MarkdownEditorHandle {
     displayMode: boolean,
     replaceRange?: { from: number; to: number } | null,
   ) => void;
-  jumpToLine: (lineNumber: number) => void;
+  jumpToLine: (lineNumber: number, highlightText?: string) => void;
   scrollToLine: (lineNumber: number) => void;
-  openSearch: () => void;
+  openSearch: (initialQuery?: string) => void;
   toggleTaskAtLine: (lineNumber: number, checked: boolean) => void;
   replaceRange: (from: number, to: number, insert: string) => boolean;
   foldAll: () => void;
@@ -577,14 +580,20 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
       insertMath: (latex, displayMode, replaceRange) => {
         if (viewRef.current) insertOrUpdateMath(viewRef.current, latex, displayMode, replaceRange);
       },
-      jumpToLine: (lineNumber) => {
+      jumpToLine: (lineNumber, highlightText) => {
         const view = viewRef.current;
         if (!view) return;
-        const clamped = Math.max(1, Math.min(view.state.doc.lines, lineNumber));
-        const line = view.state.doc.line(clamped);
+        const target = resolveJumpOffsetInDoc(
+          view.state.doc.toString(),
+          lineNumber,
+          highlightText,
+        );
         view.dispatch({
-          selection: { anchor: line.from },
-          effects: EditorView.scrollIntoView(line.from, { y: "start", yMargin: 24 }),
+          selection:
+            target.to > target.from
+              ? { anchor: target.from, head: target.to }
+              : { anchor: target.from },
+          effects: EditorView.scrollIntoView(target.from, { y: "center", yMargin: 32 }),
         });
         view.focus();
       },
@@ -596,10 +605,16 @@ export const CodeMirrorEditor = forwardRef<MarkdownEditorHandle, CodeMirrorEdito
         const block = view.lineBlockAt(line.from);
         view.scrollDOM.scrollTop = Math.max(0, block.top - 16);
       },
-      openSearch: () => {
+      openSearch: (initialQuery) => {
         const view = viewRef.current;
         if (!view) return;
         openSearchPanel(view);
+        const trimmed = initialQuery?.trim();
+        if (trimmed) {
+          view.dispatch({
+            effects: setSearchQuery.of(new SearchQuery({ search: trimmed })),
+          });
+        }
       },
       toggleTaskAtLine: (lineNumber, checked) => {
         const view = viewRef.current;

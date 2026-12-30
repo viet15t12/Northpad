@@ -14,6 +14,10 @@ import { isTauriRuntime } from "@/lib/api";
 import { buildMdAssetUrl } from "@/lib/markdownApi";
 import { useAppStore } from "@/store/useAppStore";
 import { useMarkdownStore, type MdTabState } from "@/store/useMarkdownStore";
+import {
+  MdContextMenu,
+  type MdContextMenuItem,
+} from "../components/MdContextMenu";
 import type { WikilinkHoverInfo } from "../editor/CodeMirrorEditor";
 import { normalizeWikilinkNeedle } from "../knowledge/wikilink";
 import {
@@ -31,6 +35,10 @@ import {
   resolvePreviewTheme,
 } from "./previewAppearance";
 import { renderMarkdown } from "./markdownRenderer";
+import {
+  findNearestSourceLine,
+  resolvePreviewSelectionText,
+} from "./previewContextActions";
 import { interpolateScrollTop, type SourceLineAnchor } from "./scrollSync";
 import "./markdownPreview.css";
 
@@ -42,6 +50,8 @@ export interface MarkdownPreviewPaneProps {
   onOpenLink?: (href: string) => void;
   onOpenWikilink?: (target: string, heading: string | null) => void;
   onHoverWikilink?: (info: WikilinkHoverInfo | null) => void;
+  onEditAtLine?: (lineNumber: number, selectedText?: string) => void;
+  onSearchInEditor?: (query?: string) => void;
 }
 
 export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
@@ -52,6 +62,8 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
   onOpenLink,
   onOpenWikilink,
   onHoverWikilink,
+  onEditAtLine,
+  onSearchInEditor,
 }: MarkdownPreviewPaneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -66,6 +78,11 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
   });
   const html = rendered.html;
   const [frontmatter, setFrontmatter] = useState<Record<string, string> | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{
+    x: number;
+    y: number;
+    items: MdContextMenuItem[];
+  } | null>(null);
   const appTheme = useAppStore((s) => s.theme);
   const knowledgeKeysByNeedle = useMarkdownStore((s) => s.knowledgeKeysByNeedle);
   const knowledgeNotesByKey = useMarkdownStore((s) => s.knowledgeNotesByKey);
@@ -295,11 +312,57 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
     }
   };
 
+  const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const selectedText = resolvePreviewSelectionText(contentRef.current);
+    const sourceLine = findNearestSourceLine(
+      e.target as HTMLElement | null,
+      contentRef.current,
+      e.clientY,
+    );
+
+    const items: MdContextMenuItem[] = [
+      {
+        label: "Sao chép",
+        shortcut: "Ctrl+C",
+        disabled: !selectedText,
+        onClick: () => {
+          if (selectedText) {
+            void navigator.clipboard.writeText(selectedText);
+          }
+        },
+      },
+      {
+        label: selectedText ? "Tìm kiếm văn bản đã chọn" : "Tìm kiếm",
+        shortcut: "Ctrl+F",
+        onClick: () => {
+          onSearchInEditor?.(selectedText || undefined);
+        },
+      },
+      { type: "separator" },
+      {
+        label: "Sửa ở dòng này",
+        shortcut: sourceLine ? `Dòng ${sourceLine}` : undefined,
+        disabled: !sourceLine,
+        onClick: () => {
+          if (sourceLine) {
+            onEditAtLine?.(sourceLine, selectedText || undefined);
+          }
+        },
+      },
+    ];
+
+    setCtxMenu({ x: e.clientX, y: e.clientY, items });
+  };
+
   return (
     <div
       ref={containerRef}
       data-preview-theme={previewThemeMode === "app" ? undefined : previewThemeMode}
       style={previewStyle}
+      onContextMenu={handleContextMenu}
       onScroll={(e) => {
         if (
           renderedTabIdRef.current === tab.id &&
@@ -337,6 +400,15 @@ export const MarkdownPreviewPane = memo(function MarkdownPreviewPane({
           dangerouslySetInnerHTML={htmlMarkup}
         />
       </div>
+
+      {ctxMenu && (
+        <MdContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          items={ctxMenu.items}
+          onClose={() => setCtxMenu(null)}
+        />
+      )}
     </div>
   );
 });

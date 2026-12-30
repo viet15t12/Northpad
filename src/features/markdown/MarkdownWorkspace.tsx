@@ -1632,6 +1632,28 @@ export default function MarkdownWorkspace() {
                         onOpenLink={handleOpenMarkdownLink}
                         onOpenWikilink={handleOpenWikilink}
                         onHoverWikilink={handleHoverWikilink}
+                        onEditAtLine={(line, selectedText) => {
+                          if (activeTab.viewMode === "preview") {
+                            setTabViewMode(activeTab.id, "split");
+                            setTimeout(
+                              () => editorRef.current?.jumpToLine(line, selectedText),
+                              40,
+                            );
+                          } else {
+                            editorRef.current?.jumpToLine(line, selectedText);
+                          }
+                        }}
+                        onSearchInEditor={(query) => {
+                          if (activeTab.viewMode === "preview") {
+                            setTabViewMode(activeTab.id, "split");
+                            setTimeout(
+                              () => editorRef.current?.openSearch(query),
+                              40,
+                            );
+                          } else {
+                            editorRef.current?.openSearch(query);
+                          }
+                        }}
                       />
                     </div>
                   )}
