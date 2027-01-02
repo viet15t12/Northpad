@@ -7,15 +7,18 @@ pub mod epub;
 pub mod error;
 pub mod markdown;
 pub mod pdf;
+pub mod startup_profile;
 pub mod sync;
 pub mod translate;
 
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use tauri::{Manager, WindowEvent};
 
 use crate::checklist_sidecar::ChecklistSidecar;
 use crate::db::Database;
+use crate::startup_profile::StartupProfileState;
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct ChecklistLaunchIntent {
@@ -46,6 +49,7 @@ fn parse_launch_intent() -> Option<ChecklistLaunchIntent> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let profile = StartupProfileState::from_env();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol(pdf::protocol::SCHEME, pdf::protocol::handler)
@@ -53,27 +57,44 @@ pub fn run() {
             markdown::protocol::SCHEME,
             markdown::protocol::handler,
         )
-        .setup(|app| {
+        .setup(move |app| {
+            let setup_start = Instant::now();
+            profile.log_step("setup_enter", setup_start);
+
             let app_data_dir = app
                 .path()
                 .app_data_dir()
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
             std::fs::create_dir_all(&app_data_dir)?;
             let db_path = app_data_dir.join("esach.sqlite");
+
+            let t = Instant::now();
             let database = Database::open(&db_path)?;
+            profile.log_step("db_open", t);
+
             if let Ok(mut conn) = database.lock_conn_pub() {
+                let t = Instant::now();
                 let _ = calendar::db::ensure_default_calendar(&conn);
                 let _ = calendar::lunar::ensure_vn_holidays_calendar(&conn);
+                profile.log_step("calendar_seed", t);
+
+                let t = Instant::now();
                 let _ = calendar::reminders::rebuild_fire_queue(&mut conn, calendar::db::now_unix());
+                profile.log_step("calendar_rebuild_fire_queue", t);
             }
+
+            let t = Instant::now();
             let has_bg_work = database
                 .lock_conn_pub()
                 .ok()
                 .and_then(|c| checklist_core::db::has_pending_background_work(&c).ok())
                 .unwrap_or(false);
+            profile.log_step("checklist_check_bg_work", t);
+
             app.manage(database);
             app.manage(calendar::ics::IcsSessionStore::default());
 
+            let t = Instant::now();
             let sidecar = Arc::new(ChecklistSidecar::new(db_path.clone(), &app_data_dir));
             if has_bg_work {
                 sidecar.wake_or_spawn(true);
@@ -81,24 +102,40 @@ pub fn run() {
             sidecar.clone().start_event_bridge(app.handle().clone());
             app.manage(sidecar);
             app.manage(LaunchIntentState(Mutex::new(parse_launch_intent())));
+            profile.log_step("checklist_sidecar_init", t);
 
+            let t = Instant::now();
             let pdf_state = pdf::PdfState::init(&db_path, &app_data_dir)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            profile.log_step("pdf_state_init", t);
+
+            let t = Instant::now();
             pdf::vault::cleanup_tmp(&pdf_state.vault_dir);
             pdf::vault::cleanup_tmp(&pdf_state.thumbs_dir);
+            profile.log_step("pdf_cleanup_tmp", t);
             app.manage(pdf_state);
 
+            let t = Instant::now();
             let md_state = markdown::MarkdownState::init(&db_path, &app_data_dir)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            profile.log_step("md_state_init", t);
+
+            let t = Instant::now();
             markdown::vault::cleanup_tmp(&md_state.vault_dir);
             markdown::vault::cleanup_tmp(&md_state.assets_dir);
+            profile.log_step("md_cleanup_tmp", t);
             app.manage(md_state);
 
+            let t = Instant::now();
             let gdrive_state = Arc::new(commands::gdrive::GoogleSyncState::new(app_data_dir.clone()));
             app.manage(gdrive_state);
 
             let translate_registry = Arc::new(translate::TranslationRegistry::with_default_providers());
             app.manage(translate_registry);
+            profile.log_step("other_states_init", t);
+
+            profile.log_step("setup_total", setup_start);
+            app.manage(profile);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -137,6 +174,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            startup_profile::startup_profile_ping,
+            startup_profile::startup_profile_report,
             commands::get_app_info,
             commands::get_settings,
             commands::set_setting,

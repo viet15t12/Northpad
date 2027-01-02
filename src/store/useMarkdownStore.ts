@@ -298,6 +298,8 @@ function toPersistedTabs(tabs: MdTabState[], activeTabId: string | null): MdOpen
   }));
 }
 
+let mdBootstrapInFlight: Promise<void> | null = null;
+
 export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
   folders: [],
   documents: [],
@@ -330,12 +332,14 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
   error: null,
 
   bootstrap: async () => {
+    if (mdBootstrapInFlight) return mdBootstrapInFlight;
     if (!isTauriRuntime()) {
       set({ initialized: true, loading: false });
       return;
     }
-    set({ loading: true, error: null });
-    try {
+    mdBootstrapInFlight = (async () => {
+      set({ loading: true, error: null });
+      try {
       const [workspace, openTabs, settingRows, snippets] = await Promise.all([
         markdownApi.listWorkspace(),
         markdownApi.loadOpenTabs(),
@@ -429,7 +433,11 @@ export const useMarkdownStore = create<MarkdownStoreState>((set, get) => ({
       }
     } catch (err) {
       set({ loading: false, initialized: true, error: String(err) });
+    } finally {
+      mdBootstrapInFlight = null;
     }
+    })();
+    return mdBootstrapInFlight;
   },
 
   setSidebarTab: (sidebarTab) => set({ sidebarTab, sidebarOpen: true }),

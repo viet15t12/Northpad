@@ -32,6 +32,7 @@ import {
   getGreeting,
 } from "@/features/home/utils/homeFormat";
 import { isTauriRuntime, resolveCoverUrl } from "@/lib/api";
+import { markFirstHomeFrame, markHomeDataDone, measureStartupIpc } from "@/lib/startupProfile";
 import { markdownApi, type MdRepoSearchHit } from "@/lib/markdownApi";
 import { pdfThumbUrl } from "@/lib/pdfApi";
 import { useAppStore } from "@/store/useAppStore";
@@ -58,7 +59,6 @@ export function HomeView() {
 
   const mdDocs = useMarkdownStore((s) => s.documents);
   const mdRepos = useMarkdownStore((s) => s.repos);
-  const mdInitialized = useMarkdownStore((s) => s.initialized);
   const bootstrapMd = useMarkdownStore((s) => s.bootstrap);
   const openMdDoc = useMarkdownStore((s) => s.openStandaloneDoc);
   const createMdDoc = useMarkdownStore((s) => s.createStandaloneDoc);
@@ -76,20 +76,38 @@ export function HomeView() {
   const greeting = useMemo(() => getGreeting(), []);
   const todayLabel = useMemo(() => formatTodayVi(), []);
 
-  // Nạp dữ liệu tổng quan từ các phân hệ độc lập khi vào Trang chủ
+  // Nạp dữ liệu tổng quan từ các phân hệ độc lập mỗi khi vào/quay lại Trang chủ
   useEffect(() => {
-    if (pdfDocs.length === 0) {
-      void refreshPdf();
+    let cancelled = false;
+    markFirstHomeFrame();
+    const tasks: Promise<unknown>[] = [];
+    if (usePdfStore.getState().documents.length === 0) {
+      tasks.push(measureStartupIpc("pdf_refresh", () => refreshPdf()));
     }
-    if (!mdInitialized) {
-      void bootstrapMd();
+    if (!useMarkdownStore.getState().initialized) {
+      tasks.push(measureStartupIpc("md_bootstrap", () => bootstrapMd()));
     }
-    void checklistApi.getSummary().then(setClSummary).catch(() => { });
-    void checklistApi
-      .getTab("today", { limit: 8 })
-      .then((res) => setTodayTasks([...res.overdue, ...res.tasks].slice(0, 8)))
-      .catch(() => { });
-  }, [pdfDocs.length, refreshPdf, mdInitialized, bootstrapMd]);
+    tasks.push(
+      measureStartupIpc("checklist_get_summary", () => checklistApi.getSummary())
+        .then((summary) => {
+          if (!cancelled) setClSummary(summary);
+        })
+        .catch(() => {}),
+    );
+    tasks.push(
+      measureStartupIpc("checklist_get_tab_today", () => checklistApi.getTab("today", { limit: 8 }))
+        .then((res) => {
+          if (!cancelled) setTodayTasks([...res.overdue, ...res.tasks].slice(0, 8));
+        })
+        .catch(() => {}),
+    );
+    void Promise.allSettled(tasks).then(() => {
+      if (!cancelled) markHomeDataDone();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshPdf, bootstrapMd]);
 
   // Phím tắt `Ctrl+K` để focus nhanh ô tìm kiếm trên Trang chủ
   useEffect(() => {
