@@ -1,6 +1,6 @@
 [package]
 name = "e-sach"
-version = "1.7.2"
+version = "1.7.3"
 description = "Northpad - Offline-first Desktop EPUB, PDF Reader & Daily Checklist"
 authors = ["Northpad"]
 edition = "2021"
