@@ -17,14 +17,8 @@ import {
 } from "lucide-react";
 import pkg from "../package.json";
 import { Button } from "@/components/ui/button";
-import { ChecklistPage } from "@/features/checklist/ChecklistPage";
 import { checklistApi } from "@/features/checklist/api";
 import { HomeView } from "@/features/home/HomeView";
-import { LibraryView } from "@/features/library/LibraryView";
-import { NotesView } from "@/features/notes/NotesView";
-import PdfWorkspace from "@/features/pdf/PdfWorkspace";
-import { ReaderView } from "@/features/reader/ReaderView";
-import { SettingsView } from "@/features/settings/SettingsView";
 import {
   createAppCloseHandler,
   flushActiveMarkdownEditor,
@@ -39,12 +33,36 @@ import {
 } from "@/store/useAppStore";
 import { useMarkdownStore } from "@/store/useMarkdownStore";
 
+const LibraryView = lazy(() =>
+  import("@/features/library/LibraryView").then((m) => ({ default: m.LibraryView })),
+);
+const PdfWorkspace = lazy(() => import("@/features/pdf/PdfWorkspace"));
+const ReaderView = lazy(() =>
+  import("@/features/reader/ReaderView").then((m) => ({ default: m.ReaderView })),
+);
+const NotesView = lazy(() =>
+  import("@/features/notes/NotesView").then((m) => ({ default: m.NotesView })),
+);
+const ChecklistPage = lazy(() =>
+  import("@/features/checklist/ChecklistPage").then((m) => ({ default: m.ChecklistPage })),
+);
+const SettingsView = lazy(() =>
+  import("@/features/settings/SettingsView").then((m) => ({ default: m.SettingsView })),
+);
 const MarkdownWorkspace = lazy(
   () => import("@/features/markdown/MarkdownWorkspace"),
 );
 const CalendarWorkspace = lazy(
   () => import("@/features/calendar/CalendarWorkspace"),
 );
+
+function SectionLoading({ label }: { label: string }) {
+  return (
+    <div className="flex h-full w-full items-center justify-center text-sm text-muted-foreground">
+      {label}
+    </div>
+  );
+}
 
 const NAV_ITEMS: { id: NavSection; label: string; icon: typeof Library }[] = [
   { id: "home", label: "Trang chủ", icon: Home },
@@ -213,7 +231,13 @@ export default function App() {
   };
 
   if (activeBookId) {
-    return <ReaderView bookId={activeBookId} />;
+    return (
+      <div className="h-screen w-screen bg-background text-foreground">
+        <Suspense fallback={<SectionLoading label="Đang mở trình đọc sách…" />}>
+          <ReaderView bookId={activeBookId} />
+        </Suspense>
+      </div>
+    );
   }
 
   return (
@@ -337,33 +361,41 @@ export default function App() {
           </div>
         )}
         {activeSection === "home" && <HomeView />}
-        {activeSection === "library" && <LibraryView />}
-        {activeSection === "pdf" && <PdfWorkspace />}
+        {activeSection === "library" && (
+          <Suspense fallback={<SectionLoading label="Đang mở Thư viện…" />}>
+            <LibraryView />
+          </Suspense>
+        )}
+        {activeSection === "pdf" && (
+          <Suspense fallback={<SectionLoading label="Đang mở Tài liệu PDF…" />}>
+            <PdfWorkspace />
+          </Suspense>
+        )}
         {activeSection === "markdown" && (
-          <Suspense
-            fallback={
-              <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-                Đang mở không gian Markdown…
-              </div>
-            }
-          >
+          <Suspense fallback={<SectionLoading label="Đang mở không gian Markdown…" />}>
             <MarkdownWorkspace />
           </Suspense>
         )}
-        {activeSection === "notes" && <NotesView />}
-        {activeSection === "checklist" && <ChecklistPage />}
+        {activeSection === "notes" && (
+          <Suspense fallback={<SectionLoading label="Đang mở Ghi chú…" />}>
+            <NotesView />
+          </Suspense>
+        )}
+        {activeSection === "checklist" && (
+          <Suspense fallback={<SectionLoading label="Đang mở Checklist…" />}>
+            <ChecklistPage />
+          </Suspense>
+        )}
         {activeSection === "calendar" && (
-          <Suspense
-            fallback={
-              <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-                Đang mở Lịch…
-              </div>
-            }
-          >
+          <Suspense fallback={<SectionLoading label="Đang mở Lịch…" />}>
             <CalendarWorkspace />
           </Suspense>
         )}
-        {activeSection === "settings" && <SettingsView />}
+        {activeSection === "settings" && (
+          <Suspense fallback={<SectionLoading label="Đang mở Cài đặt…" />}>
+            <SettingsView />
+          </Suspense>
+        )}
       </main>
 
       {wheelHudSection && (() => {

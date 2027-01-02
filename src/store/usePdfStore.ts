@@ -7,7 +7,6 @@ import {
   type PdfStorageMode,
   type RangeProbe,
 } from "@/lib/pdfApi";
-import { enqueuePdfThumbnail, resetThumbnailFailure } from "@/features/pdf/engine/pdfThumbnail";
 
 export type PdfNavView = "all" | "recent" | "favorites" | "uncategorized" | "folder";
 export type PdfSortKey = "recent" | "title" | "added" | "size";
@@ -376,7 +375,7 @@ export const usePdfStore = create<PdfStoreState>((set, get) => ({
   async relinkDocument(id, newPath) {
     try {
       const updated = await pdfApi.relinkDocument(id, newPath);
-      resetThumbnailFailure(id);
+      void import("@/features/pdf/engine/pdfThumbnail").then((m) => m.resetThumbnailFailure(id));
       set((s) => ({
         documents: s.documents.map((d) => (d.id === id ? updated : d)),
         error: null,
@@ -388,8 +387,10 @@ export const usePdfStore = create<PdfStoreState>((set, get) => ({
 
   scheduleMissingThumbnails() {
     const docs = get().documents;
-    for (const d of docs) {
-      if (!d.thumbPath && d.fileExists) {
+    const missing = docs.filter((d) => !d.thumbPath && d.fileExists);
+    if (missing.length === 0) return;
+    void import("@/features/pdf/engine/pdfThumbnail").then(({ enqueuePdfThumbnail }) => {
+      for (const d of missing) {
         enqueuePdfThumbnail(d.id, (thumbPath) => {
           set((s) => ({
             documents: s.documents.map((item) =>
@@ -398,7 +399,7 @@ export const usePdfStore = create<PdfStoreState>((set, get) => ({
           }));
         });
       }
-    }
+    });
   },
 
   async runProbe(docId) {

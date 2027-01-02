@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "foliate-js/view.js";
+import "./readerFonts.css";
 import { Overlayer } from "foliate-js/overlayer.js";
 import {
   ArrowLeft,
