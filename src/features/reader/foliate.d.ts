@@ -30,14 +30,25 @@ export interface FoliateTocItem {
   subitems?: FoliateTocItem[] | null;
 }
 
+export interface FoliateBookSection {
+  cfi?: string;
+  linear?: string;
+  resolveHref?: (href: string) => string;
+}
+
 export interface FoliateBook {
   toc?: FoliateTocItem[] | null;
+  dir?: string;
   metadata?: {
     title?: string | Record<string, string>;
     author?: unknown;
     language?: string | string[];
   };
-  sections?: unknown[];
+  sections?: FoliateBookSection[];
+  resolveCFI?: (cfi: string) => {
+    index: number;
+    anchor: (doc: Document) => Range | Element;
+  };
 }
 
 export interface FoliateRenderer extends HTMLElement {

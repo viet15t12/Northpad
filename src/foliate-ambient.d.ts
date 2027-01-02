@@ -40,3 +40,15 @@ declare module "foliate-js/overlayer.js" {
   }
 }
 
+declare module "foliate-js/epubcfi.js" {
+  export const isCFI: RegExp;
+  export function joinIndir(...parts: string[]): string;
+  export function parse(cfi: string): unknown;
+  export function fromRange(range: Range, filter?: (node: Node) => number): string;
+  export function toRange(doc: Document, parts: unknown, filter?: (node: Node) => number): Range;
+  export const fake: {
+    fromIndex(index: number): string;
+    toIndex(parts: unknown): number;
+  };
+}
+

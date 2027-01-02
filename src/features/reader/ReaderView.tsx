@@ -35,10 +35,12 @@ import type {
 import { HighlightsPanel, type ReaderPanelTab } from "@/features/reader/HighlightsPanel";
 import { HighlightToolbar } from "@/features/reader/HighlightToolbar";
 import { TranslatePopover } from "@/features/reader/TranslatePopover";
+import { createPaginatedEngine } from "@/features/reader/engine/PaginatedEngine";
 import {
   attachSectionInteractions,
   getScreenCoordsForRange,
 } from "@/features/reader/engine/sectionInteractions";
+import type { ReaderEngineHandle } from "@/features/reader/engine/types";
 import {
   ImageLightbox,
   type LightboxImageItem,
@@ -51,13 +53,13 @@ import {
 } from "@/features/reader/readerLayout";
 import { type ReaderPopoverId } from "@/features/reader/ReaderPopover";
 import { ReaderScrubber } from "@/features/reader/ReaderScrubber";
-import { buildReaderCss, READER_THEMES } from "@/features/reader/readerStyles";
+import { READER_THEMES } from "@/features/reader/readerStyles";
 import { buildChapterMarks, type ChapterMark } from "@/features/reader/scrubberModel";
 import { SearchPopover, type SearchGroup } from "@/features/reader/SearchPopover";
 import { ShortcutsModal } from "@/features/reader/ShortcutsModal";
 import { TocPopover } from "@/features/reader/TocPopover";
 import { api, isTauriRuntime, type Highlight, type HighlightStyle, type Note } from "@/lib/api";
-import { useAppStore, type ReaderSettings } from "@/store/useAppStore";
+import { useAppStore } from "@/store/useAppStore";
 
 interface ReaderViewProps {
   bookId: string;
@@ -69,51 +71,6 @@ interface ActiveSelectionPopover {
   cfiRange: string;
   quote: string;
   existingHighlight: Highlight | null;
-}
-
-function applyRendererSettings(
-  view: FoliateViewElement,
-  settings: ReaderSettings,
-  effective: EffectiveLayout,
-  fontFaceCss: string,
-) {
-  const renderer = view.renderer;
-  if (!renderer) return;
-  const isFullWidth = settings.maxWidth === 0;
-  const viewWidth = view.getBoundingClientRect().width || window.innerWidth || 1200;
-
-  renderer.setAttribute("flow", effective.flow);
-  renderer.setAttribute("max-column-count", String(effective.columns));
-  renderer.setAttribute("margin", `${settings.margin}px`);
-
-  if (effective.flow === "paginated" && effective.columns === 2) {
-    // In foliate-js, max-inline-size is the max width of ONE column and
-    // column count = min(maxColumnCount, ceil(containerWidth / maxInlineSize)).
-    // Use ~96% of the available pane width (split in 2) for full-width 2-page spread.
-    const targetTotal = isFullWidth
-      ? viewWidth * 0.96
-      : Math.min(Math.max(settings.maxWidth, 1100), viewWidth * 0.96);
-    const perColumn = Math.max(320, Math.floor(targetTotal / 2));
-    renderer.setAttribute("gap", "3%");
-    renderer.setAttribute("max-inline-size", `${perColumn}px`);
-  } else {
-    renderer.setAttribute("gap", isFullWidth ? "3%" : "4%");
-    renderer.setAttribute("max-inline-size", isFullWidth ? "10000px" : `${settings.maxWidth}px`);
-  }
-
-  renderer.setStyles?.(buildReaderCss(settings, fontFaceCss));
-}
-
-function restorePositionSilent(view: FoliateViewElement, cfi: string | null) {
-  if (!cfi || !view.renderer?.goTo) return;
-  try {
-    const target = view.resolveCFI(cfi);
-    if (target != null) {
-      void Promise.resolve(view.renderer.goTo(target)).catch(() => {});
-    }
-  } catch {
-    // Ignore invalid/stale CFI during reflow
-  }
 }
 
 function formatRemainingTime(currentLoc: number, totalLoc: number): string | null {
@@ -162,13 +119,13 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const allTagNames = useMemo(() => allTags.map((t) => t.name), [allTags]);
 
   const viewRef = useRef<FoliateViewElement | null>(null);
+  const engineRef = useRef<ReaderEngineHandle | null>(null);
   const readingAreaRef = useRef<HTMLDivElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const latestLocationRef = useRef<{ cfi: string | null; fraction: number } | null>(null);
   const searchRunIdRef = useRef(0);
   const settingsRef = useRef(readerSettings);
   settingsRef.current = readerSettings;
-  const prevSettingsRef = useRef(readerSettings);
   const bookHighlightsRef = useRef(bookHighlights);
   bookHighlightsRef.current = bookHighlights;
   const colorLabelsRef = useRef(colorLabels);
@@ -223,8 +180,6 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   } | null>(null);
   const [fontSizeToast, setFontSizeToast] = useState<number | null>(null);
   const fontSizeToastTimerRef = useRef<number | null>(null);
-  const lastWheelTurnRef = useRef<number>(0);
-  const wheelTurningRef = useRef<boolean>(false);
   const [lightbox, setLightbox] = useState<{
     images: LightboxImageItem[];
     initialIndex: number;
@@ -268,12 +223,12 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
   const bookPalette = READER_THEMES[readerSettings.theme];
 
-  const syncAllAnnotations = useCallback((view: FoliateViewElement) => {
+  const syncAllAnnotations = useCallback((engine: ReaderEngineHandle) => {
     for (const ann of userAnnotations(
       bookHighlightsRef.current,
       settingsRef.current.showHighlights,
     )) {
-      void view.addAnnotation(ann);
+      void engine.addOverlay(ann);
     }
   }, []);
 
@@ -325,27 +280,28 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   }, [readerCtxMenu]);
 
   const selectSearchMatch = useCallback((cfi: string) => {
-    const view = viewRef.current;
+    const engine = engineRef.current;
     const prevCfi = activeSearchCfiRef.current;
     activeSearchCfiRef.current = cfi;
     setActiveSearchCfi(cfi);
-    if (!view) return;
+    if (!engine) return;
     if (prevCfi && prevCfi !== cfi) {
-      void view.deleteAnnotation({ value: prevCfi });
+      void engine.removeOverlay({ value: prevCfi });
     }
-    void view.addAnnotation({
+    void engine.addOverlay({
       value: cfi,
       color: SEARCH_ACTIVE_COLOR,
       style: "highlight",
     });
-    void view.goTo(cfi);
+    void engine.goTo(cfi);
   }, []);
 
   // Full-text search runner
   const runSearch = useCallback(async () => {
     const view = viewRef.current;
+    const engine = engineRef.current;
     const q = searchQuery.trim();
-    if (!view || !q) return;
+    if (!view || !engine || !q) return;
 
     const runId = ++searchRunIdRef.current;
     const prevActiveCfi = activeSearchCfiRef.current;
@@ -356,14 +312,14 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     try {
       view.clearSearch();
       if (prevActiveCfi) {
-        void view.deleteAnnotation({ value: prevActiveCfi });
+        void engine.removeOverlay({ value: prevActiveCfi });
       }
       for (const ann of annotationsToRestoreAfterSearch(
         bookHighlightsRef.current,
         settingsRef.current.showHighlights,
         prevMatchCfis,
       )) {
-        void view.addAnnotation(ann);
+        void engine.addOverlay(ann);
       }
     } catch {
       // ignore if book not ready
@@ -427,18 +383,19 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     setSearchProgress(0);
     setSearchAutoRunToken(0);
     const view = viewRef.current;
-    if (!view) return;
+    const engine = engineRef.current;
+    if (!view || !engine) return;
     try {
       view.clearSearch();
       if (prevActiveCfi) {
-        void view.deleteAnnotation({ value: prevActiveCfi });
+        void engine.removeOverlay({ value: prevActiveCfi });
       }
       for (const ann of annotationsToRestoreAfterSearch(
         bookHighlightsRef.current,
         settingsRef.current.showHighlights,
         prevMatchCfis,
       )) {
-        void view.addAnnotation(ann);
+        void engine.addOverlay(ann);
       }
     } catch {
       // ignore if book already closed
@@ -515,39 +472,22 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       void updateReaderSettings({ fontSize: nextSize });
     };
 
-    const handleWheel = (e: WheelEvent, fromBookDoc = false) => {
-      if (lightboxOpenRef.current) return;
-      if (e.ctrlKey || e.metaKey) {
-        if (!fromBookDoc) {
-          handleZoomWheel(e);
-        }
-        return;
-      }
-
-      // Plain mouse wheel turns pages in paginated mode (ignore sidebars/modals)
-      if (effectiveLayoutRef.current.flow !== "paginated") return;
-      if (!fromBookDoc) {
-        const target = e.target as Node | null;
-        if (!target || !view.contains(target)) return;
-      }
-
-      const primaryDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
-      if (Math.abs(primaryDelta) < 4) return;
-
-      e.preventDefault();
-      const now = Date.now();
-      if (wheelTurningRef.current || now - lastWheelTurnRef.current < 180) return;
-      lastWheelTurnRef.current = now;
-      wheelTurningRef.current = true;
-      setPopover(null);
-      const navPromise = primaryDelta > 0 ? view.next() : view.prev();
-      void navPromise.finally(() => {
-        wheelTurningRef.current = false;
-      });
+    const handleWindowZoomWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      handleZoomWheel(e);
     };
 
-    const handleWindowWheel = (e: WheelEvent) => handleWheel(e, false);
-    const handleDocWheel = (e: WheelEvent) => handleWheel(e, true);
+    const goLeft = () => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      void (view.book?.dir === "rtl" ? engine.next() : engine.prev());
+    };
+
+    const goRight = () => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      void (view.book?.dir === "rtl" ? engine.prev() : engine.next());
+    };
 
     const handleSideMouseDown = (e: MouseEvent) => {
       if (lightboxOpenRef.current) return;
@@ -564,9 +504,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       e.stopPropagation();
       setPopover(null);
       if (e.button === 3) {
-        void view.prev();
+        void engineRef.current?.prev();
       } else {
-        void view.next();
+        void engineRef.current?.next();
       }
     };
 
@@ -624,19 +564,19 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         case "PageDown":
           e.preventDefault();
           setPopover(null);
-          void view.goRight();
+          goRight();
           break;
         case "ArrowLeft":
         case "PageUp":
           e.preventDefault();
           setPopover(null);
-          void view.goLeft();
+          goLeft();
           break;
         case " ":
           e.preventDefault();
           setPopover(null);
-          if (e.shiftKey) void view.prev();
-          else void view.next();
+          if (e.shiftKey) void engineRef.current?.prev();
+          else void engineRef.current?.next();
           break;
         case "/":
           e.preventDefault();
@@ -704,9 +644,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       setCanGoForward(Boolean(view.history?.canGoForward));
     };
 
-    const handleRelocate = (e: Event) => {
-      const detail = (e as CustomEvent<FoliateRelocateDetail>).detail;
-      if (!detail) return;
+    const handleRelocate = (detail: FoliateRelocateDetail) => {
       const nextFraction = typeof detail.fraction === "number" ? detail.fraction : 0;
       const nextCfi = detail.cfi ?? null;
       setFraction(nextFraction);
@@ -747,9 +685,11 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     };
 
     const handleCreateOverlay = () => {
-      syncAllAnnotations(view);
+      const engine = engineRef.current;
+      if (!engine) return;
+      syncAllAnnotations(engine);
       if (activeSearchCfiRef.current) {
-        void view.addAnnotation({
+        void engine.addOverlay({
           value: activeSearchCfiRef.current,
           color: SEARCH_ACTIVE_COLOR,
           style: "highlight",
@@ -772,12 +712,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       });
     };
 
-    const handleLoad = (e: Event) => {
-      const detail = (e as CustomEvent<{ doc?: Document; index?: number }>).detail;
-      const doc = detail?.doc;
-      const index = detail?.index;
-      if (!doc || typeof index !== "number") return;
-
+    const handleSectionLoad = ({ doc, index }: { doc: Document; index: number }) => {
       const detachInteractions = attachSectionInteractions({
         doc,
         index,
@@ -810,21 +745,33 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           setLightbox({ images, initialIndex });
         },
       });
-      doc.addEventListener("wheel", handleDocWheel, { passive: false, capture: true });
-      sectionCleanups.push(() => {
-        detachInteractions();
-        doc.removeEventListener("wheel", handleDocWheel, { capture: true });
-      });
+      sectionCleanups.push(detachInteractions);
     };
 
-    view.addEventListener("relocate", handleRelocate);
-    view.addEventListener("load", handleLoad);
+    const engine = createPaginatedEngine({
+      view,
+      container: readingAreaRef.current,
+      getSettings: () => settingsRef.current,
+      getEffectiveLayout: () => effectiveLayoutRef.current,
+      onEffectiveLayoutChange: (next) => {
+        effectiveLayoutRef.current = next;
+        setEffectiveLayout(next);
+      },
+      isLightboxOpen: () => lightboxOpenRef.current,
+      onWheelTurnStart: () => setPopover(null),
+      callbacks: {
+        onRelocate: handleRelocate,
+        onSectionLoad: handleSectionLoad,
+      },
+    });
+    engineRef.current = engine;
+
     view.addEventListener("draw-annotation", handleDrawAnnotation);
     view.addEventListener("create-overlay", handleCreateOverlay);
     view.addEventListener("show-annotation", handleShowAnnotation);
     view.history?.addEventListener("index-change", handleHistoryChange);
     window.addEventListener("keydown", handleKey);
-    window.addEventListener("wheel", handleWindowWheel, { passive: false, capture: true });
+    window.addEventListener("wheel", handleWindowZoomWheel, { passive: false, capture: true });
     window.addEventListener("mousedown", handleSideMouseDown, { capture: true });
     window.addEventListener("mouseup", handleSideMouseUp, { capture: true });
     window.addEventListener("auxclick", handleSideMouseDown, { capture: true });
@@ -869,8 +816,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         );
         effectiveLayoutRef.current = initialEffective;
         setEffectiveLayout(initialEffective);
-        applyRendererSettings(
-          view!,
+        engine.applySettings(
           settingsRef.current,
           initialEffective,
           buildFontFaceCss(settingsRef.current.fontFamily, window.location.href),
@@ -886,7 +832,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         });
 
         if (!cancelled) {
-          syncAllAnnotations(view!);
+          syncAllAnnotations(engine);
           handleHistoryChange();
           setLoading(false);
           try {
@@ -914,14 +860,14 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         cleanup();
       }
       sectionCleanups.length = 0;
-      view.removeEventListener("relocate", handleRelocate);
-      view.removeEventListener("load", handleLoad);
+      engine.destroy();
+      engineRef.current = null;
       view.removeEventListener("draw-annotation", handleDrawAnnotation);
       view.removeEventListener("create-overlay", handleCreateOverlay);
       view.removeEventListener("show-annotation", handleShowAnnotation);
       view.history?.removeEventListener("index-change", handleHistoryChange);
       window.removeEventListener("keydown", handleKey);
-      window.removeEventListener("wheel", handleWindowWheel, { capture: true });
+      window.removeEventListener("wheel", handleWindowZoomWheel, { capture: true });
       window.removeEventListener("mousedown", handleSideMouseDown, { capture: true });
       window.removeEventListener("mouseup", handleSideMouseUp, { capture: true });
       window.removeEventListener("auxclick", handleSideMouseDown, { capture: true });
@@ -947,11 +893,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
   // Apply live theme/font/layout changes without reloading the book
   useEffect(() => {
-    const prevSettings = prevSettingsRef.current;
-    prevSettingsRef.current = readerSettings;
-
+    const engine = engineRef.current;
     const view = viewRef.current;
-    if (!view || !view.renderer) return;
+    if (!engine || !view) return;
 
     const width =
       readingAreaRef.current?.getBoundingClientRect().width ||
@@ -967,98 +911,21 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     const layoutChanged =
       nextEffective.flow !== prevEffective.flow ||
       nextEffective.columns !== prevEffective.columns;
-    const shouldRestorePosition =
-      layoutChanged ||
-      prevSettings.fontSize !== readerSettings.fontSize ||
-      prevSettings.layoutMode !== readerSettings.layoutMode;
-
-    const savedCfi = shouldRestorePosition
-      ? (latestLocationRef.current?.cfi ?? currentCfiRef.current)
-      : null;
 
     if (layoutChanged) {
       effectiveLayoutRef.current = nextEffective;
       setEffectiveLayout(nextEffective);
     }
 
-    applyRendererSettings(
-      view,
+    engine.applySettings(
       readerSettings,
       nextEffective,
       buildFontFaceCss(readerSettings.fontFamily, window.location.href),
     );
 
-    if (savedCfi) {
-      restorePositionSilent(view, savedCfi);
-    }
-
     // Close lightbox if font size/layout changes while open so origin rect never drifts
     setLightbox(null);
   }, [readerSettings]);
-
-  // Recalculate layout whenever the reading area resizes (window or sidebars)
-  useEffect(() => {
-    const area = readingAreaRef.current;
-    if (!area) return;
-    let rafId: number | null = null;
-
-    const observer = new ResizeObserver((entries) => {
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-      }
-      const entryWidth = entries[0]?.contentRect.width;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        const view = viewRef.current;
-        if (!view || !view.renderer) return;
-        const width = area.getBoundingClientRect().width || entryWidth || 0;
-        if (!width) return;
-
-        const settings = settingsRef.current;
-        const prevEffective = effectiveLayoutRef.current;
-        const nextEffective = resolveEffectiveLayout(
-          settings.layoutMode,
-          width,
-          prevEffective.columns,
-        );
-        const layoutChanged =
-          nextEffective.flow !== prevEffective.flow ||
-          nextEffective.columns !== prevEffective.columns;
-
-        if (!layoutChanged && nextEffective.columns !== 2) {
-          return;
-        }
-
-        const savedCfi = layoutChanged
-          ? (latestLocationRef.current?.cfi ?? currentCfiRef.current)
-          : null;
-
-        if (layoutChanged) {
-          effectiveLayoutRef.current = nextEffective;
-          setEffectiveLayout(nextEffective);
-        }
-
-        applyRendererSettings(
-          view,
-          settings,
-          nextEffective,
-          buildFontFaceCss(settings.fontFamily, window.location.href),
-        );
-
-        if (savedCfi) {
-          restorePositionSilent(view, savedCfi);
-        }
-      });
-    });
-
-    observer.observe(area);
-    return () => {
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-      }
-      observer.disconnect();
-    };
-  }, []);
 
   const handleBack = async () => {
     await flushProgress();
@@ -1067,25 +934,29 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
   const handleSelectToc = (href: string) => {
     setPopover(null);
-    void viewRef.current?.goTo(href);
+    void engineRef.current?.goTo(href);
   };
 
   const commitSliderSeek = useCallback((value: number) => {
     setFraction(value);
-    void viewRef.current?.goToFraction(value);
+    void engineRef.current?.goToFraction(value);
   }, []);
 
   const handleScrubberPrev = useCallback(() => {
-    void viewRef.current?.goLeft();
+    const engine = engineRef.current;
+    if (!engine) return;
+    void (viewRef.current?.book?.dir === "rtl" ? engine.next() : engine.prev());
   }, []);
 
   const handleScrubberNext = useCallback(() => {
-    void viewRef.current?.goRight();
+    const engine = engineRef.current;
+    if (!engine) return;
+    void (viewRef.current?.book?.dir === "rtl" ? engine.prev() : engine.next());
   }, []);
 
   const handlePickColor = async (color: string) => {
-    const view = viewRef.current;
-    if (!popover || !view) return;
+    const engine = engineRef.current;
+    if (!popover || !engine) return;
 
     if (popover.existingHighlight) {
       const updated = await updateHighlight({
@@ -1094,7 +965,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       });
       if (updated) {
         if (settingsRef.current.showHighlights) {
-          void view.addAnnotation({
+          void engine.addOverlay({
             value: updated.cfiRange,
             color: updated.color,
             style: updated.style,
@@ -1113,7 +984,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         style: selectedStyle,
       });
       if (created && settingsRef.current.showHighlights) {
-        void view.addAnnotation({
+        void engine.addOverlay({
           value: created.cfiRange,
           color: created.color,
           style: created.style,
@@ -1126,15 +997,15 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
   const handleSelectStyle = async (style: HighlightStyle) => {
     setSelectedStyle(style);
-    const view = viewRef.current;
-    if (!popover?.existingHighlight || !view) return;
+    const engine = engineRef.current;
+    if (!popover?.existingHighlight || !engine) return;
     const updated = await updateHighlight({
       id: popover.existingHighlight.id,
       style,
     });
     if (updated) {
       if (settingsRef.current.showHighlights) {
-        void view.addAnnotation({
+        void engine.addOverlay({
           value: updated.cfiRange,
           color: updated.color,
           style: updated.style,
@@ -1148,8 +1019,8 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const handleDeleteHighlightById = async (id: string) => {
     const target = bookHighlights.find((h) => h.id === id);
     await deleteHighlight(id);
-    if (target && viewRef.current) {
-      void viewRef.current.deleteAnnotation({ value: target.cfiRange });
+    if (target && engineRef.current) {
+      void engineRef.current.removeOverlay({ value: target.cfiRange });
     }
     if (popover?.existingHighlight?.id === id) {
       setPopover(null);
@@ -1158,8 +1029,8 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
   const handleChangeHighlightColorFromPanel = async (id: string, color: string) => {
     const updated = await updateHighlight({ id, color });
-    if (updated && viewRef.current && settingsRef.current.showHighlights) {
-      void viewRef.current.addAnnotation({
+    if (updated && engineRef.current && settingsRef.current.showHighlights) {
+      void engineRef.current.addOverlay({
         value: updated.cfiRange,
         color: updated.color,
         style: updated.style,
@@ -1172,14 +1043,14 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     const nextVisible = !settingsRef.current.showHighlights;
     settingsRef.current = { ...settingsRef.current, showHighlights: nextVisible };
     void updateReaderSettings({ showHighlights: nextVisible });
-    const view = viewRef.current;
-    if (!view) return;
+    const engine = engineRef.current;
+    if (!engine) return;
     if (!nextVisible) {
       for (const h of bookHighlightsRef.current) {
-        void view.deleteAnnotation({ value: h.cfiRange });
+        void engine.removeOverlay({ value: h.cfiRange });
       }
     } else {
-      syncAllAnnotations(view);
+      syncAllAnnotations(engine);
     }
   }, [syncAllAnnotations, updateReaderSettings]);
 
@@ -1196,7 +1067,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   );
 
   const handleOpenNoteFromToolbar = async () => {
-    if (!popover || !viewRef.current) return;
+    if (!popover || !engineRef.current) return;
     let target = popover.existingHighlight;
     if (!target) {
       const defaultColor = colorLabels[0]?.color ?? "yellow";
@@ -1210,7 +1081,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       });
       if (!created) return;
       if (settingsRef.current.showHighlights) {
-        void viewRef.current.addAnnotation({
+        void engineRef.current.addOverlay({
           value: created.cfiRange,
           color: created.color,
           style: created.style,
@@ -1232,7 +1103,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   };
 
   const handleSaveTranslationToNote = async (translatedText: string, targetLang: string) => {
-    if (!translatePopup || !viewRef.current) return;
+    if (!translatePopup || !engineRef.current) return;
     let target = translatePopup.existingHighlight;
     if (!target) {
       const defaultColor = colorLabels[0]?.color ?? "yellow";
@@ -1246,7 +1117,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       });
       if (!created) return;
       if (settingsRef.current.showHighlights) {
-        void viewRef.current.addAnnotation({
+        void engineRef.current.addOverlay({
           value: created.cfiRange,
           color: created.color,
           style: created.style,
@@ -1299,7 +1170,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   quickBookmarkRef.current = handleQuickBookmark;
   quickHighlightRef.current = async () => {
     const current = popoverRef.current;
-    if (!current || current.existingHighlight || !viewRef.current) return;
+    if (!current || current.existingHighlight || !engineRef.current) return;
     const defaultColor = colorLabelsRef.current[0]?.color ?? "yellow";
     const created = await createHighlight({
       bookId,
@@ -1310,7 +1181,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       style: selectedStyleRef.current,
     });
     if (created && settingsRef.current.showHighlights) {
-      void viewRef.current.addAnnotation({
+      void engineRef.current.addOverlay({
         value: created.cfiRange,
         color: created.color,
         style: created.style,
@@ -1585,7 +1456,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           palette={chromePalette}
           returnFocusTo={tocBtnRef.current}
           onSelectToc={handleSelectToc}
-          onJump={(cfi) => void viewRef.current?.goTo(cfi)}
+          onJump={(cfi) => void engineRef.current?.goTo(cfi)}
           onCreateBookmark={async (title) => {
             if (!currentCfi) return;
             await createNote({
@@ -1769,7 +1640,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
             onToggleHighlightsVisible={handleToggleHighlightsVisible}
             onChangeTab={setPanelTab}
             onClearEditingHighlightNote={() => setEditingHlNoteId(null)}
-            onJump={(cfi) => void viewRef.current?.goTo(cfi)}
+            onJump={(cfi) => void engineRef.current?.goTo(cfi)}
             onChangeColor={(id, color) => void handleChangeHighlightColorFromPanel(id, color)}
             onDeleteHighlight={(id) => void handleDeleteHighlightById(id)}
             onSetHighlightTags={(id, tags) => void setItemTags(id, "highlight", tags)}
@@ -1872,7 +1743,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           <button
             type="button"
             onClick={() => {
-              void viewRef.current?.goLeft();
+              handleScrubberPrev();
               setReaderCtxMenu(null);
             }}
             className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${chromeHoverBtnClass}`}
@@ -1883,7 +1754,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           <button
             type="button"
             onClick={() => {
-              void viewRef.current?.goRight();
+              handleScrubberNext();
               setReaderCtxMenu(null);
             }}
             className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${chromeHoverBtnClass}`}
