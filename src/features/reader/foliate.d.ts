@@ -31,8 +31,13 @@ export interface FoliateTocItem {
 }
 
 export interface FoliateBookSection {
+  id?: string;
   cfi?: string;
   linear?: string;
+  size?: number;
+  load?: () => Promise<string>;
+  unload?: () => void;
+  createDocument?: () => Promise<Document>;
   resolveHref?: (href: string) => string;
 }
 

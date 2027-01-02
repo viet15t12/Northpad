@@ -35,6 +35,11 @@ import type {
 import { HighlightsPanel, type ReaderPanelTab } from "@/features/reader/HighlightsPanel";
 import { HighlightToolbar } from "@/features/reader/HighlightToolbar";
 import { TranslatePopover } from "@/features/reader/TranslatePopover";
+import {
+  createContinuousScrollSpike,
+  isContinuousScrollSpikeEnabled,
+  type ContinuousScrollSpikeHandle,
+} from "@/features/reader/engine/continuousScrollSpike/ContinuousScrollSpike";
 import { createPaginatedEngine } from "@/features/reader/engine/PaginatedEngine";
 import {
   attachSectionInteractions,
@@ -120,6 +125,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
   const viewRef = useRef<FoliateViewElement | null>(null);
   const engineRef = useRef<ReaderEngineHandle | null>(null);
+  const spikeRef = useRef<ContinuousScrollSpikeHandle | null>(null);
   const readingAreaRef = useRef<HTMLDivElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const latestLocationRef = useRef<{ cfi: string | null; fraction: number } | null>(null);
@@ -804,6 +810,25 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           return;
         }
 
+        // Dev-only continuous scroll spike (flag-gated, zero UI changes)
+        if (
+          isContinuousScrollSpikeEnabled() &&
+          view!.book &&
+          readingAreaRef.current &&
+          !view!.isFixedLayout
+        ) {
+          view!.style.visibility = "hidden";
+          view!.style.pointerEvents = "none";
+          spikeRef.current = createContinuousScrollSpike({
+            container: readingAreaRef.current,
+            book: view!.book,
+            initialSettings: settingsRef.current,
+          });
+          setToc(view!.book.toc ?? []);
+          setLoading(false);
+          return;
+        }
+
         const areaWidth =
           readingAreaRef.current?.getBoundingClientRect().width ||
           view!.getBoundingClientRect().width ||
@@ -862,6 +887,10 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       sectionCleanups.length = 0;
       engine.destroy();
       engineRef.current = null;
+      spikeRef.current?.destroy();
+      spikeRef.current = null;
+      view.style.visibility = "";
+      view.style.pointerEvents = "";
       view.removeEventListener("draw-annotation", handleDrawAnnotation);
       view.removeEventListener("create-overlay", handleCreateOverlay);
       view.removeEventListener("show-annotation", handleShowAnnotation);
@@ -893,6 +922,12 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
   // Apply live theme/font/layout changes without reloading the book
   useEffect(() => {
+    if (spikeRef.current) {
+      spikeRef.current.applySettings(readerSettings);
+      setLightbox(null);
+      return;
+    }
+
     const engine = engineRef.current;
     const view = viewRef.current;
     if (!engine || !view) return;
