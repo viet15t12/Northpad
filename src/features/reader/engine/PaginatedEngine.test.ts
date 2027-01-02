@@ -158,4 +158,45 @@ describe("createPaginatedEngine", () => {
     doc.dispatch("wheel", { deltaY: -120, deltaX: 0, ctrlKey: false, metaKey: false, preventDefault: vi.fn() });
     expect(view.prev).not.toHaveBeenCalled();
   });
+
+  it("uses isolated overlay key directly on mounted overlayer without touching user annotations", async () => {
+    const view = createFakeView();
+    const overlayer = { add: vi.fn(), remove: vi.fn(), redraw: vi.fn() };
+    const fakeRange = { startContainer: {} } as Range;
+    (view as Record<string, unknown>).book = {
+      resolveCFI: () => ({ index: 1, anchor: () => fakeRange }),
+    };
+    (view.renderer as Record<string, unknown>).getContents = () => [
+      { index: 1, doc: {} as Document, overlayer },
+    ];
+
+    const engine = createPaginatedEngine({
+      view: view as unknown as FoliateViewElement,
+      container: null,
+      getSettings: () => DEFAULT_READER_SETTINGS,
+      getEffectiveLayout: () => ({ flow: "paginated", columns: 1 }),
+      onEffectiveLayoutChange: vi.fn(),
+      isLightboxOpen: () => false,
+      onWheelTurnStart: vi.fn(),
+      callbacks: { onRelocate: vi.fn(), onSectionLoad: vi.fn() },
+    });
+
+    await engine.addOverlay({
+      key: "search-all:epubcfi(/6/4!/4/2)",
+      value: "epubcfi(/6/4!/4/2)",
+      color: "__search_all__",
+    });
+    expect(view.addAnnotation).not.toHaveBeenCalled();
+    expect(overlayer.add).toHaveBeenCalledTimes(1);
+    expect(overlayer.add.mock.calls[0][0]).toBe("search-all:epubcfi(/6/4!/4/2)");
+
+    await engine.removeOverlay({
+      key: "search-all:epubcfi(/6/4!/4/2)",
+      value: "epubcfi(/6/4!/4/2)",
+    });
+    expect(view.deleteAnnotation).not.toHaveBeenCalled();
+    expect(overlayer.remove).toHaveBeenCalledWith("search-all:epubcfi(/6/4!/4/2)");
+
+    engine.destroy();
+  });
 });

@@ -1,9 +1,19 @@
+import { Overlayer } from "foliate-js/overlayer.js";
+import {
+  SEARCH_ACTIVE_COLOR,
+  SEARCH_ACTIVE_RGBA,
+  SEARCH_ALL_COLOR,
+  SEARCH_ALL_RGBA,
+} from "@/features/reader/annotationSync";
 import type {
   FoliateAnnotation,
   FoliateRelocateDetail,
   FoliateViewElement,
 } from "@/features/reader/foliate";
-import { toEngineLocation } from "@/features/reader/engine/locationCodec";
+import {
+  resolveCfiOnBook,
+  toEngineLocation,
+} from "@/features/reader/engine/locationCodec";
 import type {
   ReaderEngineCallbacks,
   ReaderEngineHandle,
@@ -255,9 +265,42 @@ export function createPaginatedEngine(
       }
     },
     addOverlay(annotation: FoliateAnnotation) {
+      if (annotation.key) {
+        const resolved = resolveCfiOnBook(view.book, annotation.value);
+        if (!resolved) return Promise.resolve();
+        const content = view.renderer
+          ?.getContents?.()
+          .find((c) => c.index === resolved.index && c.overlayer);
+        if (!content?.overlayer) return Promise.resolve();
+        const frag = resolved.anchor(content.doc);
+        let range: Range;
+        if (frag && "startContainer" in frag) {
+          range = frag as Range;
+        } else {
+          range = content.doc.createRange();
+          range.selectNodeContents(frag as Element);
+        }
+        const rgba =
+          annotation.color === SEARCH_ACTIVE_COLOR
+            ? SEARCH_ACTIVE_RGBA
+            : annotation.color === SEARCH_ALL_COLOR
+              ? SEARCH_ALL_RGBA
+              : (annotation.color ?? SEARCH_ALL_RGBA);
+        content.overlayer.add(annotation.key, range, Overlayer.highlight, {
+          color: rgba,
+        });
+        return Promise.resolve();
+      }
       return view.addAnnotation(annotation);
     },
     removeOverlay(annotation: FoliateAnnotation) {
+      if (annotation.key) {
+        const contents = view.renderer?.getContents?.() ?? [];
+        for (const content of contents) {
+          content.overlayer?.remove(annotation.key);
+        }
+        return Promise.resolve();
+      }
       return view.deleteAnnotation(annotation);
     },
     destroy() {

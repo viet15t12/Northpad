@@ -52,3 +52,57 @@ declare module "foliate-js/epubcfi.js" {
   };
 }
 
+declare module "foliate-js/text-walker.js" {
+  export const textWalker: unknown;
+}
+
+declare module "foliate-js/search.js" {
+  export function searchMatcher(
+    walker: unknown,
+    opts?: {
+      defaultLocale?: string;
+      matchCase?: boolean;
+      matchWholeWords?: boolean;
+      matchDiacritics?: boolean;
+    },
+  ): (
+    doc: Document,
+    query: string,
+  ) => Generator<{
+    range: Range;
+    excerpt: { pre: string; match: string; post: string };
+  }>;
+}
+
+declare module "foliate-js/progress.js" {
+  export class SectionProgress {
+    sectionFractions: number[];
+    constructor(
+      sections: Array<{ size?: number; linear?: string }>,
+      sizePerLoc: number,
+      sizePerTimeUnit: number,
+    );
+    getProgress(
+      index: number,
+      fractionInSection: number,
+      pageFraction?: number,
+    ): {
+      fraction: number;
+      section: { current: number; total: number };
+      location: { current: number; next: number; total: number };
+      time: { section: number; total: number };
+    };
+    getSection(fraction: number): [number, number];
+  }
+
+  export class TOCProgress {
+    init(opts: {
+      toc: unknown[];
+      ids: Array<string | undefined>;
+      splitHref: (href: string) => [string, string | null];
+      getFragment: (doc: Document, id: string) => Element | null;
+    }): Promise<void>;
+    getProgress(index: number, range?: Range): { label: string; href: string } | null;
+  }
+}
+
