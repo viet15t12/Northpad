@@ -36,6 +36,10 @@ import { HighlightsPanel, type ReaderPanelTab } from "@/features/reader/Highligh
 import { HighlightToolbar } from "@/features/reader/HighlightToolbar";
 import { TranslatePopover } from "@/features/reader/TranslatePopover";
 import {
+  attachSectionInteractions,
+  getScreenCoordsForRange,
+} from "@/features/reader/engine/sectionInteractions";
+import {
   ImageLightbox,
   type LightboxImageItem,
 } from "@/features/reader/ImageLightbox";
@@ -112,17 +116,6 @@ function restorePositionSilent(view: FoliateViewElement, cfi: string | null) {
   }
 }
 
-function getScreenCoordsForRange(range: Range): { x: number; y: number } {
-  const rect = range.getBoundingClientRect();
-  const doc = range.startContainer.ownerDocument;
-  const frameEl = doc?.defaultView?.frameElement;
-  const frameRect = frameEl?.getBoundingClientRect();
-  return {
-    x: (frameRect?.left ?? 0) + rect.left + rect.width / 2,
-    y: (frameRect?.top ?? 0) + rect.top,
-  };
-}
-
 function formatRemainingTime(currentLoc: number, totalLoc: number): string | null {
   if (totalLoc <= 0 || currentLoc >= totalLoc) return null;
   // foliate-js SectionProgress uses ~1500 bytes/location (~1 min reading)
@@ -131,116 +124,6 @@ function formatRemainingTime(currentLoc: number, totalLoc: number): string | nul
   const hours = Math.floor(mins / 60);
   const rem = mins % 60;
   return rem > 0 ? `~${hours}g ${rem}p còn lại` : `~${hours} giờ còn lại`;
-}
-
-function getCaptionForElement(el: Element): { alt: string; caption: string } {
-  const alt = el.getAttribute("alt")?.trim() ?? el.getAttribute("aria-label")?.trim() ?? "";
-  const figCaption =
-    el.closest("figure")?.querySelector("figcaption")?.textContent?.trim() ?? "";
-  const title = el.getAttribute("title")?.trim() ?? "";
-  return {
-    alt,
-    caption: figCaption || alt || title,
-  };
-}
-
-function elementToLightboxItem(
-  el: Element,
-  frameRect: DOMRect | undefined,
-): LightboxImageItem | null {
-  const rect = el.getBoundingClientRect();
-  if (rect.width < 48 && rect.height < 48) return null;
-
-  const originRect = {
-    left: (frameRect?.left ?? 0) + rect.left,
-    top: (frameRect?.top ?? 0) + rect.top,
-    width: rect.width,
-    height: rect.height,
-  };
-  const { alt, caption } = getCaptionForElement(el);
-
-  const tag = el.tagName.toLowerCase();
-  if (tag === "img") {
-    const img = el as HTMLImageElement;
-    const src = img.currentSrc || img.src;
-    if (!src) return null;
-    return {
-      src,
-      alt,
-      caption,
-      originRect,
-      naturalWidth: img.naturalWidth || rect.width,
-      naturalHeight: img.naturalHeight || rect.height,
-      isSvg: src.toLowerCase().includes(".svg") || src.startsWith("data:image/svg+xml"),
-    };
-  }
-
-  if (tag === "image") {
-    const href =
-      el.getAttribute("href") ||
-      el.getAttributeNS("http://www.w3.org/1999/xlink", "href");
-    if (!href) return null;
-    return {
-      src: href,
-      alt,
-      caption,
-      originRect,
-      naturalWidth: rect.width * 2,
-      naturalHeight: rect.height * 2,
-      isSvg: href.toLowerCase().includes(".svg"),
-    };
-  }
-
-  if (tag === "svg") {
-    const cloned = el.cloneNode(true) as SVGSVGElement;
-    if (!cloned.getAttribute("xmlns")) {
-      cloned.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    }
-    const serialized = new XMLSerializer().serializeToString(cloned);
-    const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(serialized)}`;
-    return {
-      src,
-      alt,
-      caption,
-      originRect,
-      naturalWidth: rect.width * 2,
-      naturalHeight: rect.height * 2,
-      isSvg: true,
-    };
-  }
-
-  return null;
-}
-
-function collectChapterImages(
-  doc: Document,
-  clickedEl: Element,
-): { images: LightboxImageItem[]; initialIndex: number } | null {
-  const frameRect = doc.defaultView?.frameElement?.getBoundingClientRect();
-  const clickedItem = elementToLightboxItem(clickedEl, frameRect);
-  if (!clickedItem) return null;
-
-  const candidates = Array.from(doc.querySelectorAll("img, svg image, svg"));
-  const images: LightboxImageItem[] = [];
-  let initialIndex = 0;
-
-  for (const cand of candidates) {
-    // Skip <svg> wrapper if it contains an <image> child (avoid duplicates)
-    if (cand.tagName.toLowerCase() === "svg" && cand.querySelector("image")) {
-      continue;
-    }
-    const item = elementToLightboxItem(cand, frameRect);
-    if (!item) continue;
-    if (cand === clickedEl) {
-      initialIndex = images.length;
-    }
-    images.push(item);
-  }
-
-  if (images.length === 0) {
-    return { images: [clickedItem], initialIndex: 0 };
-  }
-  return { images, initialIndex };
 }
 
 export function ReaderView({ bookId }: ReaderViewProps) {
@@ -608,6 +491,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     if (!view) return;
 
     let cancelled = false;
+    const sectionCleanups: Array<() => void> = [];
 
     const showFontSizeFeedback = (nextSize: number) => {
       setFontSizeToast(nextSize);
@@ -620,16 +504,23 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       }, 900);
     };
 
+    const handleZoomWheel = (e: WheelEvent) => {
+      if (lightboxOpenRef.current) return;
+      e.preventDefault();
+      if (e.deltaY === 0) return;
+      const delta = e.deltaY < 0 ? 1 : -1;
+      const nextSize = Math.max(13, Math.min(28, settingsRef.current.fontSize + delta));
+      if (nextSize === settingsRef.current.fontSize) return;
+      showFontSizeFeedback(nextSize);
+      void updateReaderSettings({ fontSize: nextSize });
+    };
+
     const handleWheel = (e: WheelEvent, fromBookDoc = false) => {
       if (lightboxOpenRef.current) return;
       if (e.ctrlKey || e.metaKey) {
-        e.preventDefault();
-        if (e.deltaY === 0) return;
-        const delta = e.deltaY < 0 ? 1 : -1;
-        const nextSize = Math.max(13, Math.min(28, settingsRef.current.fontSize + delta));
-        if (nextSize === settingsRef.current.fontSize) return;
-        showFontSizeFeedback(nextSize);
-        void updateReaderSettings({ fontSize: nextSize });
+        if (!fromBookDoc) {
+          handleZoomWheel(e);
+        }
         return;
       }
 
@@ -887,24 +778,21 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       const index = detail?.index;
       if (!doc || typeof index !== "number") return;
 
-      doc.addEventListener("keydown", handleKey);
-      doc.addEventListener("wheel", handleDocWheel, { passive: false, capture: true });
-      doc.addEventListener("mousedown", handleSideMouseDown, { capture: true });
-      doc.addEventListener("mouseup", handleSideMouseUp, { capture: true });
-      doc.addEventListener("auxclick", handleSideMouseDown, { capture: true });
-
-      const handleSelection = () => {
-        const sel = doc.getSelection();
-        if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
-          return;
-        }
-        const quote = sel.toString().trim();
-        if (!quote) return;
-        const range = sel.getRangeAt(0).cloneRange();
-        try {
-          const cfiRange = view.getCFI(index, range);
-          if (!cfiRange) return;
-          const { x, y } = getScreenCoordsForRange(range);
+      const detachInteractions = attachSectionInteractions({
+        doc,
+        index,
+        getCfiForRange: (sectionIndex, range) => view.getCFI(sectionIndex, range),
+        isLightboxOpen: () => lightboxOpenRef.current,
+        onKeyDown: handleKey,
+        onZoomWheel: handleZoomWheel,
+        onSideMouseDown: handleSideMouseDown,
+        onSideMouseUp: handleSideMouseUp,
+        onPointerDown: () => {
+          setPopover(null);
+          setReaderCtxMenu(null);
+          closeActivePopoverRef.current();
+        },
+        onSelect: ({ x, y, cfiRange, quote }) => {
           setPopover({
             x,
             y,
@@ -912,64 +800,21 @@ export function ReaderView({ bookId }: ReaderViewProps) {
             quote,
             existingHighlight: null,
           });
-        } catch {
-          // ignore invalid CFI selection ranges
-        }
-      };
-
-      doc.addEventListener("mouseup", (ev: MouseEvent) => {
-        if (ev.button !== 0) return;
-        window.setTimeout(handleSelection, 10);
-      });
-      doc.addEventListener("mousedown", (ev: MouseEvent) => {
-        if (ev.button === 2) return;
-        setPopover(null);
-        setReaderCtxMenu(null);
-        closeActivePopoverRef.current();
-      });
-
-      // Menu chuột phải riêng trong khung đọc EPUB (ẩn menu Reload/Inspect của WebKit)
-      doc.addEventListener("contextmenu", (ev: MouseEvent) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        const frameRect = doc.defaultView?.frameElement?.getBoundingClientRect();
-        const screenX = (frameRect?.left ?? 0) + ev.clientX;
-        const screenY = (frameRect?.top ?? 0) + ev.clientY;
-        const selectedText = doc.getSelection()?.toString().trim() ?? "";
-        setReaderCtxMenu({
-          x: Math.min(screenX, window.innerWidth - 220),
-          y: Math.min(screenY, window.innerHeight - 280),
-          selectedText,
-        });
-      });
-
-      // Open Image Lightbox on clicking images/SVGs >= 48px (zero reflow, outside EPUB DOM)
-      doc.addEventListener(
-        "click",
-        (e: MouseEvent) => {
-          const target = e.target as Element | null;
-          if (!target) return;
-          const imgEl = target.closest("img, image, svg");
-          if (!imgEl) return;
-          // If clicking inside an <svg> that has an <image>, target the <image>
-          const resolvedEl =
-            imgEl.tagName.toLowerCase() === "svg" && imgEl.querySelector("image")
-              ? imgEl.querySelector("image")!
-              : imgEl;
-          const rect = resolvedEl.getBoundingClientRect();
-          if (rect.width < 48 && rect.height < 48) return; // leave small icons/links untouched
-
-          const collected = collectChapterImages(doc, resolvedEl);
-          if (!collected) return;
-
-          e.preventDefault();
-          e.stopPropagation();
-          setPopover(null);
-          lightboxOriginElRef.current = resolvedEl as HTMLElement;
-          setLightbox(collected);
         },
-        { capture: true },
-      );
+        onContextMenu: (payload) => {
+          setReaderCtxMenu(payload);
+        },
+        onImageClick: ({ images, initialIndex, originElement }) => {
+          setPopover(null);
+          lightboxOriginElRef.current = originElement;
+          setLightbox({ images, initialIndex });
+        },
+      });
+      doc.addEventListener("wheel", handleDocWheel, { passive: false, capture: true });
+      sectionCleanups.push(() => {
+        detachInteractions();
+        doc.removeEventListener("wheel", handleDocWheel, { capture: true });
+      });
     };
 
     view.addEventListener("relocate", handleRelocate);
@@ -1065,6 +910,10 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     return () => {
       cancelled = true;
       searchRunIdRef.current++;
+      for (const cleanup of sectionCleanups) {
+        cleanup();
+      }
+      sectionCleanups.length = 0;
       view.removeEventListener("relocate", handleRelocate);
       view.removeEventListener("load", handleLoad);
       view.removeEventListener("draw-annotation", handleDrawAnnotation);
