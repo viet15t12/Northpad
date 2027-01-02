@@ -5,6 +5,7 @@ import { Overlayer } from "foliate-js/overlayer.js";
 import {
   ArrowLeft,
   Bookmark,
+  BookOpen,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -14,15 +15,18 @@ import {
   Maximize2,
   Minimize2,
   Redo2,
+  ScrollText,
   Search,
   Type,
   Undo2,
 } from "lucide-react";
 import {
-  annotationsToRestoreAfterSearch,
+  isSearchOverlayKey,
   SEARCH_ACTIVE_COLOR,
   SEARCH_ACTIVE_RGBA,
-  SEARCH_ALL_RGBA,
+  SEARCH_ALL_COLOR,
+  searchActiveOverlayKey,
+  searchAllOverlayKey,
   userAnnotations,
 } from "@/features/reader/annotationSync";
 import { AppearancePanel } from "@/features/reader/AppearancePanel";
@@ -36,6 +40,16 @@ import type {
 import { HighlightsPanel, type ReaderPanelTab } from "@/features/reader/HighlightsPanel";
 import { HighlightToolbar } from "@/features/reader/HighlightToolbar";
 import { TranslatePopover } from "@/features/reader/TranslatePopover";
+import { searchBookSections } from "@/features/reader/engine/bookSearch";
+import { createContinuousScrollEngine } from "@/features/reader/engine/ContinuousScrollEngine";
+import { resolveCfiOnBook } from "@/features/reader/engine/locationCodec";
+import { createPaginatedEngine } from "@/features/reader/engine/PaginatedEngine";
+import { ReadingHistory } from "@/features/reader/engine/readingHistory";
+import {
+  attachSectionInteractions,
+  getScreenCoordsForRange,
+} from "@/features/reader/engine/sectionInteractions";
+import type { ReaderEngineHandle } from "@/features/reader/engine/types";
 import {
   ImageLightbox,
   type LightboxImageItem,
@@ -48,13 +62,13 @@ import {
 } from "@/features/reader/readerLayout";
 import { type ReaderPopoverId } from "@/features/reader/ReaderPopover";
 import { ReaderScrubber } from "@/features/reader/ReaderScrubber";
-import { buildReaderCss, READER_THEMES } from "@/features/reader/readerStyles";
+import { READER_THEMES } from "@/features/reader/readerStyles";
 import { buildChapterMarks, type ChapterMark } from "@/features/reader/scrubberModel";
 import { SearchPopover, type SearchGroup } from "@/features/reader/SearchPopover";
 import { ShortcutsModal } from "@/features/reader/ShortcutsModal";
 import { TocPopover } from "@/features/reader/TocPopover";
 import { api, isTauriRuntime, type Highlight, type HighlightStyle, type Note } from "@/lib/api";
-import { useAppStore, type ReaderSettings } from "@/store/useAppStore";
+import { useAppStore } from "@/store/useAppStore";
 
 interface ReaderViewProps {
   bookId: string;
@@ -68,62 +82,6 @@ interface ActiveSelectionPopover {
   existingHighlight: Highlight | null;
 }
 
-function applyRendererSettings(
-  view: FoliateViewElement,
-  settings: ReaderSettings,
-  effective: EffectiveLayout,
-  fontFaceCss: string,
-) {
-  const renderer = view.renderer;
-  if (!renderer) return;
-  const isFullWidth = settings.maxWidth === 0;
-  const viewWidth = view.getBoundingClientRect().width || window.innerWidth || 1200;
-
-  renderer.setAttribute("flow", effective.flow);
-  renderer.setAttribute("max-column-count", String(effective.columns));
-  renderer.setAttribute("margin", `${settings.margin}px`);
-
-  if (effective.flow === "paginated" && effective.columns === 2) {
-    // In foliate-js, max-inline-size is the max width of ONE column and
-    // column count = min(maxColumnCount, ceil(containerWidth / maxInlineSize)).
-    // Use ~96% of the available pane width (split in 2) for full-width 2-page spread.
-    const targetTotal = isFullWidth
-      ? viewWidth * 0.96
-      : Math.min(Math.max(settings.maxWidth, 1100), viewWidth * 0.96);
-    const perColumn = Math.max(320, Math.floor(targetTotal / 2));
-    renderer.setAttribute("gap", "3%");
-    renderer.setAttribute("max-inline-size", `${perColumn}px`);
-  } else {
-    renderer.setAttribute("gap", isFullWidth ? "3%" : "4%");
-    renderer.setAttribute("max-inline-size", isFullWidth ? "10000px" : `${settings.maxWidth}px`);
-  }
-
-  renderer.setStyles?.(buildReaderCss(settings, fontFaceCss));
-}
-
-function restorePositionSilent(view: FoliateViewElement, cfi: string | null) {
-  if (!cfi || !view.renderer?.goTo) return;
-  try {
-    const target = view.resolveCFI(cfi);
-    if (target != null) {
-      void Promise.resolve(view.renderer.goTo(target)).catch(() => {});
-    }
-  } catch {
-    // Ignore invalid/stale CFI during reflow
-  }
-}
-
-function getScreenCoordsForRange(range: Range): { x: number; y: number } {
-  const rect = range.getBoundingClientRect();
-  const doc = range.startContainer.ownerDocument;
-  const frameEl = doc?.defaultView?.frameElement;
-  const frameRect = frameEl?.getBoundingClientRect();
-  return {
-    x: (frameRect?.left ?? 0) + rect.left + rect.width / 2,
-    y: (frameRect?.top ?? 0) + rect.top,
-  };
-}
-
 function formatRemainingTime(currentLoc: number, totalLoc: number): string | null {
   if (totalLoc <= 0 || currentLoc >= totalLoc) return null;
   // foliate-js SectionProgress uses ~1500 bytes/location (~1 min reading)
@@ -132,116 +90,6 @@ function formatRemainingTime(currentLoc: number, totalLoc: number): string | nul
   const hours = Math.floor(mins / 60);
   const rem = mins % 60;
   return rem > 0 ? `~${hours}g ${rem}p còn lại` : `~${hours} giờ còn lại`;
-}
-
-function getCaptionForElement(el: Element): { alt: string; caption: string } {
-  const alt = el.getAttribute("alt")?.trim() ?? el.getAttribute("aria-label")?.trim() ?? "";
-  const figCaption =
-    el.closest("figure")?.querySelector("figcaption")?.textContent?.trim() ?? "";
-  const title = el.getAttribute("title")?.trim() ?? "";
-  return {
-    alt,
-    caption: figCaption || alt || title,
-  };
-}
-
-function elementToLightboxItem(
-  el: Element,
-  frameRect: DOMRect | undefined,
-): LightboxImageItem | null {
-  const rect = el.getBoundingClientRect();
-  if (rect.width < 48 && rect.height < 48) return null;
-
-  const originRect = {
-    left: (frameRect?.left ?? 0) + rect.left,
-    top: (frameRect?.top ?? 0) + rect.top,
-    width: rect.width,
-    height: rect.height,
-  };
-  const { alt, caption } = getCaptionForElement(el);
-
-  const tag = el.tagName.toLowerCase();
-  if (tag === "img") {
-    const img = el as HTMLImageElement;
-    const src = img.currentSrc || img.src;
-    if (!src) return null;
-    return {
-      src,
-      alt,
-      caption,
-      originRect,
-      naturalWidth: img.naturalWidth || rect.width,
-      naturalHeight: img.naturalHeight || rect.height,
-      isSvg: src.toLowerCase().includes(".svg") || src.startsWith("data:image/svg+xml"),
-    };
-  }
-
-  if (tag === "image") {
-    const href =
-      el.getAttribute("href") ||
-      el.getAttributeNS("http://www.w3.org/1999/xlink", "href");
-    if (!href) return null;
-    return {
-      src: href,
-      alt,
-      caption,
-      originRect,
-      naturalWidth: rect.width * 2,
-      naturalHeight: rect.height * 2,
-      isSvg: href.toLowerCase().includes(".svg"),
-    };
-  }
-
-  if (tag === "svg") {
-    const cloned = el.cloneNode(true) as SVGSVGElement;
-    if (!cloned.getAttribute("xmlns")) {
-      cloned.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    }
-    const serialized = new XMLSerializer().serializeToString(cloned);
-    const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(serialized)}`;
-    return {
-      src,
-      alt,
-      caption,
-      originRect,
-      naturalWidth: rect.width * 2,
-      naturalHeight: rect.height * 2,
-      isSvg: true,
-    };
-  }
-
-  return null;
-}
-
-function collectChapterImages(
-  doc: Document,
-  clickedEl: Element,
-): { images: LightboxImageItem[]; initialIndex: number } | null {
-  const frameRect = doc.defaultView?.frameElement?.getBoundingClientRect();
-  const clickedItem = elementToLightboxItem(clickedEl, frameRect);
-  if (!clickedItem) return null;
-
-  const candidates = Array.from(doc.querySelectorAll("img, svg image, svg"));
-  const images: LightboxImageItem[] = [];
-  let initialIndex = 0;
-
-  for (const cand of candidates) {
-    // Skip <svg> wrapper if it contains an <image> child (avoid duplicates)
-    if (cand.tagName.toLowerCase() === "svg" && cand.querySelector("image")) {
-      continue;
-    }
-    const item = elementToLightboxItem(cand, frameRect);
-    if (!item) continue;
-    if (cand === clickedEl) {
-      initialIndex = images.length;
-    }
-    images.push(item);
-  }
-
-  if (images.length === 0) {
-    return { images: [clickedItem], initialIndex: 0 };
-  }
-  return { images, initialIndex };
 }
 
 export function ReaderView({ bookId }: ReaderViewProps) {
@@ -280,25 +128,41 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const allTagNames = useMemo(() => allTags.map((t) => t.name), [allTags]);
 
   const viewRef = useRef<FoliateViewElement | null>(null);
+  const engineRef = useRef<ReaderEngineHandle | null>(null);
+  const historyRef = useRef<ReadingHistory>(new ReadingHistory());
+  const restoringHistoryRef = useRef(false);
+  const loadedSectionsRef = useRef<Set<number>>(new Set());
+  const initialTargetCfiRef = useRef<string | null>(null);
+  const paginatedInitializedRef = useRef(false);
+  const lastPaginatedModeRef = useRef<"auto" | "single" | "double">(
+    readerSettings.layoutMode === "scrolled" ? "auto" : readerSettings.layoutMode,
+  );
+  if (readerSettings.layoutMode !== "scrolled") {
+    lastPaginatedModeRef.current = readerSettings.layoutMode;
+  }
   const readingAreaRef = useRef<HTMLDivElement | null>(null);
   const saveTimerRef = useRef<number | null>(null);
   const latestLocationRef = useRef<{ cfi: string | null; fraction: number } | null>(null);
   const searchRunIdRef = useRef(0);
+  const searchAbortRef = useRef<AbortController | null>(null);
   const settingsRef = useRef(readerSettings);
   settingsRef.current = readerSettings;
-  const prevSettingsRef = useRef(readerSettings);
   const bookHighlightsRef = useRef(bookHighlights);
   bookHighlightsRef.current = bookHighlights;
   const colorLabelsRef = useRef(colorLabels);
   colorLabelsRef.current = colorLabels;
   const chapterTitleRef = useRef("");
 
+  const [bookReady, setBookReady] = useState(false);
+  const [isFixedLayout, setIsFixedLayout] = useState(false);
+  const isContinuousMode = !isFixedLayout && readerSettings.layoutMode === "scrolled";
+  const isContinuousModeRef = useRef(isContinuousMode);
+  isContinuousModeRef.current = isContinuousMode;
+
   const [toc, setToc] = useState<FoliateTocItem[]>([]);
   const [activeHref, setActiveHref] = useState<string | null>(null);
   const [chapterTitle, setChapterTitle] = useState<string>("");
   const [currentCfi, setCurrentCfi] = useState<string | null>(book?.lastCfi ?? null);
-  const currentCfiRef = useRef<string | null>(currentCfi);
-  currentCfiRef.current = currentCfi;
   const [effectiveLayout, setEffectiveLayout] = useState<EffectiveLayout>(() =>
     resolveEffectiveLayout(
       readerSettings.layoutMode,
@@ -341,8 +205,6 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   } | null>(null);
   const [fontSizeToast, setFontSizeToast] = useState<number | null>(null);
   const fontSizeToastTimerRef = useRef<number | null>(null);
-  const lastWheelTurnRef = useRef<number>(0);
-  const wheelTurningRef = useRef<boolean>(false);
   const [lightbox, setLightbox] = useState<{
     images: LightboxImageItem[];
     initialIndex: number;
@@ -360,7 +222,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const [searchGroups, setSearchGroups] = useState<SearchGroup[]>([]);
   const [activeSearchCfi, setActiveSearchCfi] = useState<string | null>(null);
   const activeSearchCfiRef = useRef<string | null>(null);
-  const searchMatchCfisRef = useRef<string[]>([]);
+  const searchMatchesBySectionRef = useRef<Map<number, string[]>>(new Map());
   const [searchAutoRunToken, setSearchAutoRunToken] = useState(0);
   const [systemDark, setSystemDark] = useState<boolean>(() =>
     typeof window !== "undefined"
@@ -386,14 +248,72 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
   const bookPalette = READER_THEMES[readerSettings.theme];
 
-  const syncAllAnnotations = useCallback((view: FoliateViewElement) => {
+  const syncAllAnnotations = useCallback((engine: ReaderEngineHandle) => {
     for (const ann of userAnnotations(
       bookHighlightsRef.current,
       settingsRef.current.showHighlights,
     )) {
-      void view.addAnnotation(ann);
+      void engine.addOverlay(ann);
     }
   }, []);
+
+  const syncSearchOverlaysForSection = useCallback(
+    (engine: ReaderEngineHandle, sectionIndex: number) => {
+      const cfis = searchMatchesBySectionRef.current.get(sectionIndex);
+      if (cfis) {
+        for (const cfi of cfis) {
+          void engine.addOverlay({
+            key: searchAllOverlayKey(cfi),
+            value: cfi,
+            color: SEARCH_ALL_COLOR,
+            style: "highlight",
+          });
+        }
+      }
+      const activeCfi = activeSearchCfiRef.current;
+      if (activeCfi) {
+        const resolved = resolveCfiOnBook(viewRef.current?.book, activeCfi);
+        if (!resolved || resolved.index === sectionIndex) {
+          void engine.addOverlay({
+            key: searchActiveOverlayKey(activeCfi),
+            value: activeCfi,
+            color: SEARCH_ACTIVE_COLOR,
+            style: "highlight",
+          });
+        }
+      }
+    },
+    [],
+  );
+
+  const navigateWithHistory = useCallback((target: string | number) => {
+    historyRef.current.push(target);
+    void engineRef.current?.goTo(target);
+  }, []);
+
+  const handleHistoryBack = useCallback(() => {
+    const target = historyRef.current.back();
+    if (target === null) return;
+    restoringHistoryRef.current = true;
+    void Promise.resolve(engineRef.current?.goTo(target)).finally(() => {
+      restoringHistoryRef.current = false;
+    });
+  }, []);
+
+  const handleHistoryForward = useCallback(() => {
+    const target = historyRef.current.forward();
+    if (target === null) return;
+    restoringHistoryRef.current = true;
+    void Promise.resolve(engineRef.current?.goTo(target)).finally(() => {
+      restoringHistoryRef.current = false;
+    });
+  }, []);
+
+  const handleToggleScrollMode = useCallback(() => {
+    if (isFixedLayout) return;
+    const nextMode = isContinuousMode ? lastPaginatedModeRef.current : "scrolled";
+    void updateReaderSettings({ layoutMode: nextMode });
+  }, [isContinuousMode, isFixedLayout, updateReaderSettings]);
 
   const flushProgress = useCallback(async () => {
     if (saveTimerRef.current !== null) {
@@ -442,50 +362,66 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     };
   }, [readerCtxMenu]);
 
-  const selectSearchMatch = useCallback((cfi: string) => {
-    const view = viewRef.current;
-    const prevCfi = activeSearchCfiRef.current;
-    activeSearchCfiRef.current = cfi;
-    setActiveSearchCfi(cfi);
-    if (!view) return;
-    if (prevCfi && prevCfi !== cfi) {
-      void view.deleteAnnotation({ value: prevCfi });
+  const selectSearchMatch = useCallback(
+    (cfi: string) => {
+      const engine = engineRef.current;
+      const prevCfi = activeSearchCfiRef.current;
+      activeSearchCfiRef.current = cfi;
+      setActiveSearchCfi(cfi);
+      if (!engine) return;
+      if (prevCfi && prevCfi !== cfi) {
+        void engine.removeOverlay({
+          key: searchActiveOverlayKey(prevCfi),
+          value: prevCfi,
+        });
+      }
+      navigateWithHistory(cfi);
+      void engine.addOverlay({
+        key: searchActiveOverlayKey(cfi),
+        value: cfi,
+        color: SEARCH_ACTIVE_COLOR,
+        style: "highlight",
+      });
+    },
+    [navigateWithHistory],
+  );
+
+  const clearLoadedSearchOverlays = useCallback((engine: ReaderEngineHandle | null) => {
+    if (!engine) return;
+    const prevActiveCfi = activeSearchCfiRef.current;
+    if (prevActiveCfi) {
+      void engine.removeOverlay({
+        key: searchActiveOverlayKey(prevActiveCfi),
+        value: prevActiveCfi,
+      });
     }
-    void view.addAnnotation({
-      value: cfi,
-      color: SEARCH_ACTIVE_COLOR,
-      style: "highlight",
-    });
-    void view.goTo(cfi);
+    for (const sectionIdx of loadedSectionsRef.current) {
+      const cfis = searchMatchesBySectionRef.current.get(sectionIdx);
+      if (!cfis) continue;
+      for (const cfi of cfis) {
+        void engine.removeOverlay({
+          key: searchAllOverlayKey(cfi),
+          value: cfi,
+        });
+      }
+    }
   }, []);
 
-  // Full-text search runner
+  // Engine-agnostic full-text search runner (draws overlays only on loaded sections)
   const runSearch = useCallback(async () => {
     const view = viewRef.current;
+    const engine = engineRef.current;
     const q = searchQuery.trim();
-    if (!view || !q) return;
+    if (!view?.book || !engine || !q) return;
 
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
     const runId = ++searchRunIdRef.current;
-    const prevActiveCfi = activeSearchCfiRef.current;
-    const prevMatchCfis = searchMatchCfisRef.current;
-    activeSearchCfiRef.current = null;
-    searchMatchCfisRef.current = [];
 
-    try {
-      view.clearSearch();
-      if (prevActiveCfi) {
-        void view.deleteAnnotation({ value: prevActiveCfi });
-      }
-      for (const ann of annotationsToRestoreAfterSearch(
-        bookHighlightsRef.current,
-        settingsRef.current.showHighlights,
-        prevMatchCfis,
-      )) {
-        void view.addAnnotation(ann);
-      }
-    } catch {
-      // ignore if book not ready
-    }
+    clearLoadedSearchOverlays(engine);
+    activeSearchCfiRef.current = null;
+    searchMatchesBySectionRef.current.clear();
 
     setSearching(true);
     setSearchProgress(0);
@@ -493,12 +429,13 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     setActiveSearchCfi(null);
 
     try {
-      const gen = view.search({
+      const gen = searchBookSections({
+        book: view.book,
         query: q,
         matchCase,
         matchWholeWords,
-        draw: Overlayer.highlight,
-        drawOptions: { color: SEARCH_ALL_RGBA },
+        getSectionLabel: (idx) => view.getProgressOf(idx)?.tocItem?.label?.trim() ?? "",
+        signal: controller.signal,
       });
 
       const collected: SearchGroup[] = [];
@@ -506,15 +443,27 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
       for await (const res of gen) {
         if (searchRunIdRef.current !== runId) return;
-        if (res === "done") break;
-        if ("progress" in res) {
+        if (res.type === "done") break;
+        if (res.type === "progress") {
           setSearchProgress(res.progress);
-        } else if ("subitems" in res && res.subitems.length > 0) {
+        } else if (res.type === "matches" && res.subitems.length > 0) {
           collected.push({ label: res.label, subitems: res.subitems });
-          for (const item of res.subitems) {
-            searchMatchCfisRef.current.push(item.cfi);
-          }
+          const cfis = res.subitems.map((item) => item.cfi);
+          searchMatchesBySectionRef.current.set(res.index, cfis);
           setSearchGroups([...collected]);
+
+          // Only draw overlays for sections that are currently loaded
+          if (loadedSectionsRef.current.has(res.index) && engineRef.current) {
+            for (const cfi of cfis) {
+              void engineRef.current.addOverlay({
+                key: searchAllOverlayKey(cfi),
+                value: cfi,
+                color: SEARCH_ALL_COLOR,
+                style: "highlight",
+              });
+            }
+          }
+
           if (!jumpedFirst) {
             jumpedFirst = true;
             selectSearchMatch(res.subitems[0].cfi);
@@ -529,14 +478,22 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         setSearchProgress(1);
       }
     }
-  }, [searchQuery, matchCase, matchWholeWords, selectSearchMatch]);
+  }, [
+    clearLoadedSearchOverlays,
+    matchCase,
+    matchWholeWords,
+    searchQuery,
+    selectSearchMatch,
+  ]);
 
   const clearSearch = useCallback(() => {
     searchRunIdRef.current++;
-    const prevActiveCfi = activeSearchCfiRef.current;
-    const prevMatchCfis = searchMatchCfisRef.current;
+    searchAbortRef.current?.abort();
+    searchAbortRef.current = null;
+
+    clearLoadedSearchOverlays(engineRef.current);
     activeSearchCfiRef.current = null;
-    searchMatchCfisRef.current = [];
+    searchMatchesBySectionRef.current.clear();
 
     setSearchQuery("");
     setSearchGroups([]);
@@ -544,24 +501,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     setSearching(false);
     setSearchProgress(0);
     setSearchAutoRunToken(0);
-    const view = viewRef.current;
-    if (!view) return;
-    try {
-      view.clearSearch();
-      if (prevActiveCfi) {
-        void view.deleteAnnotation({ value: prevActiveCfi });
-      }
-      for (const ann of annotationsToRestoreAfterSearch(
-        bookHighlightsRef.current,
-        settingsRef.current.showHighlights,
-        prevMatchCfis,
-      )) {
-        void view.addAnnotation(ann);
-      }
-    } catch {
-      // ignore if book already closed
-    }
-  }, []);
+  }, [clearLoadedSearchOverlays]);
 
   const closeActivePopover = useCallback(() => {
     if (activePopoverRef.current === null) return;
@@ -603,12 +543,116 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const togglePopoverRef = useRef(togglePopover);
   togglePopoverRef.current = togglePopover;
 
-  // Open book inside <foliate-view>
+  // Subscribe to engine-agnostic ReadingHistory for Back/Forward button states
+  useEffect(() => {
+    const syncHistory = () => {
+      setCanGoBack(historyRef.current.canGoBack);
+      setCanGoForward(historyRef.current.canGoForward);
+    };
+    syncHistory();
+    return historyRef.current.subscribe(syncHistory);
+  }, []);
+
+  // Effect A: Load EPUB file once per bookId into <foliate-view> (keeps book metadata/sections across mode switches)
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
 
     let cancelled = false;
+    setBookReady(false);
+    setIsFixedLayout(false);
+    paginatedInitializedRef.current = false;
+    historyRef.current.clear();
+    searchMatchesBySectionRef.current.clear();
+    activeSearchCfiRef.current = null;
+    loadedSectionsRef.current.clear();
+
+    async function loadBook() {
+      setLoading(true);
+      setLoadError(null);
+      setChapterMarks([]);
+      try {
+        if (!isTauriRuntime()) {
+          throw new Error("Cần chạy trong ứng dụng Tauri desktop để đọc file EPUB cục bộ.");
+        }
+        const [bytes, savedProgress] = await Promise.all([
+          api.readBookFile(bookId),
+          api.getProgress(bookId),
+        ]);
+        if (cancelled) return;
+
+        const blobPart = bytes.buffer.slice(
+          bytes.byteOffset,
+          bytes.byteOffset + bytes.byteLength,
+        ) as ArrayBuffer;
+        const file = new File([blobPart], `${bookId}.epub`, {
+          type: "application/epub+zip",
+        });
+
+        await view!.open(file);
+        if (cancelled) {
+          view!.close();
+          return;
+        }
+
+        setIsFixedLayout(Boolean(view!.isFixedLayout));
+        setToc(view!.book?.toc ?? []);
+
+        const jumpCfi = consumePendingJumpCfi();
+        initialTargetCfiRef.current = jumpCfi ?? savedProgress?.cfi ?? null;
+        if (initialTargetCfiRef.current) {
+          historyRef.current.push(initialTargetCfiRef.current);
+        }
+
+        try {
+          const fr = view!.getSectionFractions().map((x) => Math.max(0, x - Number.EPSILON));
+          const labels = fr.map((_, i) => view!.getProgressOf(i)?.tocItem?.label?.trim() ?? null);
+          setChapterMarks(buildChapterMarks(fr, labels));
+        } catch {
+          setChapterMarks([]);
+        }
+
+        if (!cancelled) {
+          setBookReady(true);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setLoadError(err instanceof Error ? err.message : String(err));
+          setLoading(false);
+        }
+      }
+    }
+
+    void loadBook();
+
+    return () => {
+      cancelled = true;
+      searchRunIdRef.current++;
+      searchAbortRef.current?.abort();
+      searchAbortRef.current = null;
+      setBookReady(false);
+      if (fontSizeToastTimerRef.current !== null) {
+        window.clearTimeout(fontSizeToastTimerRef.current);
+        fontSizeToastTimerRef.current = null;
+      }
+      void flushProgress();
+      try {
+        view.clearSearch();
+        view.close();
+      } catch {
+        // ignore close errors
+      }
+    };
+  }, [bookId, consumePendingJumpCfi, flushProgress]);
+
+  // Effect B: Mount active reading engine (Paginated vs Continuous Scroll) and switch seamlessly at current CFI
+  useEffect(() => {
+    const view = viewRef.current;
+    const area = readingAreaRef.current;
+    if (!bookReady || !view || !view.book || !area) return;
+
+    let cancelled = false;
+    loadedSectionsRef.current.clear();
 
     const showFontSizeFeedback = (nextSize: number) => {
       setFontSizeToast(nextSize);
@@ -621,43 +665,41 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       }, 900);
     };
 
-    const handleWheel = (e: WheelEvent, fromBookDoc = false) => {
+    const handleZoomWheel = (e: WheelEvent) => {
       if (lightboxOpenRef.current) return;
-      if (e.ctrlKey || e.metaKey) {
-        e.preventDefault();
-        if (e.deltaY === 0) return;
-        const delta = e.deltaY < 0 ? 1 : -1;
-        const nextSize = Math.max(13, Math.min(28, settingsRef.current.fontSize + delta));
-        if (nextSize === settingsRef.current.fontSize) return;
-        showFontSizeFeedback(nextSize);
-        void updateReaderSettings({ fontSize: nextSize });
-        return;
-      }
-
-      // Plain mouse wheel turns pages in paginated mode (ignore sidebars/modals)
-      if (effectiveLayoutRef.current.flow !== "paginated") return;
-      if (!fromBookDoc) {
-        const target = e.target as Node | null;
-        if (!target || !view.contains(target)) return;
-      }
-
-      const primaryDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
-      if (Math.abs(primaryDelta) < 4) return;
-
       e.preventDefault();
-      const now = Date.now();
-      if (wheelTurningRef.current || now - lastWheelTurnRef.current < 180) return;
-      lastWheelTurnRef.current = now;
-      wheelTurningRef.current = true;
-      setPopover(null);
-      const navPromise = primaryDelta > 0 ? view.next() : view.prev();
-      void navPromise.finally(() => {
-        wheelTurningRef.current = false;
-      });
+      if (e.deltaY === 0) return;
+      const delta = e.deltaY < 0 ? 1 : -1;
+      const nextSize = Math.max(13, Math.min(28, settingsRef.current.fontSize + delta));
+      if (nextSize === settingsRef.current.fontSize) return;
+      showFontSizeFeedback(nextSize);
+      void updateReaderSettings({ fontSize: nextSize });
     };
 
-    const handleWindowWheel = (e: WheelEvent) => handleWheel(e, false);
-    const handleDocWheel = (e: WheelEvent) => handleWheel(e, true);
+    const handleWindowZoomWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      handleZoomWheel(e);
+    };
+
+    const goLeft = () => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      if (isContinuousModeRef.current) {
+        void engine.prev();
+      } else {
+        void (view.book?.dir === "rtl" ? engine.next() : engine.prev());
+      }
+    };
+
+    const goRight = () => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      if (isContinuousModeRef.current) {
+        void engine.next();
+      } else {
+        void (view.book?.dir === "rtl" ? engine.prev() : engine.next());
+      }
+    };
 
     const handleSideMouseDown = (e: MouseEvent) => {
       if (lightboxOpenRef.current) return;
@@ -674,9 +716,9 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       e.stopPropagation();
       setPopover(null);
       if (e.button === 3) {
-        void view.prev();
+        void engineRef.current?.prev();
       } else {
-        void view.next();
+        void engineRef.current?.next();
       }
     };
 
@@ -718,12 +760,12 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
       if (e.altKey && e.key === "ArrowLeft") {
         e.preventDefault();
-        view.history?.back();
+        handleHistoryBack();
         return;
       }
       if (e.altKey && e.key === "ArrowRight") {
         e.preventDefault();
-        view.history?.forward();
+        handleHistoryForward();
         return;
       }
 
@@ -734,19 +776,19 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         case "PageDown":
           e.preventDefault();
           setPopover(null);
-          void view.goRight();
+          goRight();
           break;
         case "ArrowLeft":
         case "PageUp":
           e.preventDefault();
           setPopover(null);
-          void view.goLeft();
+          goLeft();
           break;
         case " ":
           e.preventDefault();
           setPopover(null);
-          if (e.shiftKey) void view.prev();
-          else void view.next();
+          if (e.shiftKey) void engineRef.current?.prev();
+          else void engineRef.current?.next();
           break;
         case "/":
           e.preventDefault();
@@ -809,14 +851,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       }
     };
 
-    const handleHistoryChange = () => {
-      setCanGoBack(Boolean(view.history?.canGoBack));
-      setCanGoForward(Boolean(view.history?.canGoForward));
-    };
-
-    const handleRelocate = (e: Event) => {
-      const detail = (e as CustomEvent<FoliateRelocateDetail>).detail;
-      if (!detail) return;
+    const handleRelocate = (detail: FoliateRelocateDetail) => {
       const nextFraction = typeof detail.fraction === "number" ? detail.fraction : 0;
       const nextCfi = detail.cfi ?? null;
       setFraction(nextFraction);
@@ -832,9 +867,26 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           total: detail.location.total,
         });
       }
+      if (!restoringHistoryRef.current && nextCfi) {
+        historyRef.current.replaceCurrent(nextCfi);
+      }
       setPopover(null);
       setLightbox(null);
       scheduleProgressSave(nextCfi, nextFraction);
+    };
+
+    const handleShowAnnotationDetail = (detail: FoliateShowAnnotationDetail) => {
+      if (isSearchOverlayKey(detail.value)) return;
+      const existing = bookHighlightsRef.current.find((h) => h.cfiRange === detail.value);
+      if (!existing) return;
+      const { x, y } = getScreenCoordsForRange(detail.range);
+      setPopover({
+        x,
+        y,
+        cfiRange: existing.cfiRange,
+        quote: existing.quote ?? "",
+        existingHighlight: existing,
+      });
     };
 
     const handleDrawAnnotation = (e: Event) => {
@@ -856,56 +908,49 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       draw(drawFn, { color: hex, width: 2 });
     };
 
-    const handleCreateOverlay = () => {
-      syncAllAnnotations(view);
-      if (activeSearchCfiRef.current) {
-        void view.addAnnotation({
-          value: activeSearchCfiRef.current,
-          color: SEARCH_ACTIVE_COLOR,
-          style: "highlight",
-        });
+    const handleCreateOverlay = (e: Event) => {
+      const detail = (e as CustomEvent<{ index?: number }>).detail;
+      const engine = engineRef.current;
+      if (!engine) return;
+      syncAllAnnotations(engine);
+      if (typeof detail?.index === "number") {
+        loadedSectionsRef.current.add(detail.index);
+        syncSearchOverlaysForSection(engine, detail.index);
       }
     };
 
-    const handleShowAnnotation = (e: Event) => {
+    const handleShowAnnotationEvent = (e: Event) => {
       const detail = (e as CustomEvent<FoliateShowAnnotationDetail>).detail;
       if (!detail) return;
-      const existing = bookHighlightsRef.current.find((h) => h.cfiRange === detail.value);
-      if (!existing) return;
-      const { x, y } = getScreenCoordsForRange(detail.range);
-      setPopover({
-        x,
-        y,
-        cfiRange: existing.cfiRange,
-        quote: existing.quote ?? "",
-        existingHighlight: existing,
-      });
+      handleShowAnnotationDetail(detail);
     };
 
-    const handleLoad = (e: Event) => {
-      const detail = (e as CustomEvent<{ doc?: Document; index?: number }>).detail;
-      const doc = detail?.doc;
-      const index = detail?.index;
-      if (!doc || typeof index !== "number") return;
+    // Intercept internal links in paginated mode so readingHistory records them (Alt+Left works!)
+    const handlePaginatedLink = (e: Event) => {
+      const detail = (e as CustomEvent<{ href?: string }>).detail;
+      if (!detail?.href) return;
+      e.preventDefault();
+      navigateWithHistory(detail.href);
+    };
 
-      doc.addEventListener("keydown", handleKey);
-      doc.addEventListener("wheel", handleDocWheel, { passive: false, capture: true });
-      doc.addEventListener("mousedown", handleSideMouseDown, { capture: true });
-      doc.addEventListener("mouseup", handleSideMouseUp, { capture: true });
-      doc.addEventListener("auxclick", handleSideMouseDown, { capture: true });
+    const handleSectionLoad = ({ doc, index }: { doc: Document; index: number }) => {
+      loadedSectionsRef.current.add(index);
 
-      const handleSelection = () => {
-        const sel = doc.getSelection();
-        if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
-          return;
-        }
-        const quote = sel.toString().trim();
-        if (!quote) return;
-        const range = sel.getRangeAt(0).cloneRange();
-        try {
-          const cfiRange = view.getCFI(index, range);
-          if (!cfiRange) return;
-          const { x, y } = getScreenCoordsForRange(range);
+      const detachInteractions = attachSectionInteractions({
+        doc,
+        index,
+        getCfiForRange: (sectionIndex, range) => view.getCFI(sectionIndex, range),
+        isLightboxOpen: () => lightboxOpenRef.current,
+        onKeyDown: handleKey,
+        onZoomWheel: handleZoomWheel,
+        onSideMouseDown: handleSideMouseDown,
+        onSideMouseUp: handleSideMouseUp,
+        onPointerDown: () => {
+          setPopover(null);
+          setReaderCtxMenu(null);
+          closeActivePopoverRef.current();
+        },
+        onSelect: ({ x, y, cfiRange, quote }) => {
           setPopover({
             x,
             y,
@@ -913,304 +958,222 @@ export function ReaderView({ bookId }: ReaderViewProps) {
             quote,
             existingHighlight: null,
           });
-        } catch {
-          // ignore invalid CFI selection ranges
-        }
-      };
-
-      doc.addEventListener("mouseup", (ev: MouseEvent) => {
-        if (ev.button !== 0) return;
-        window.setTimeout(handleSelection, 10);
-      });
-      doc.addEventListener("mousedown", (ev: MouseEvent) => {
-        if (ev.button === 2) return;
-        setPopover(null);
-        setReaderCtxMenu(null);
-        closeActivePopoverRef.current();
-      });
-
-      // Menu chuột phải riêng trong khung đọc EPUB (ẩn menu Reload/Inspect của WebKit)
-      doc.addEventListener("contextmenu", (ev: MouseEvent) => {
-        ev.preventDefault();
-        ev.stopPropagation();
-        const frameRect = doc.defaultView?.frameElement?.getBoundingClientRect();
-        const screenX = (frameRect?.left ?? 0) + ev.clientX;
-        const screenY = (frameRect?.top ?? 0) + ev.clientY;
-        const selectedText = doc.getSelection()?.toString().trim() ?? "";
-        setReaderCtxMenu({
-          x: Math.min(screenX, window.innerWidth - 220),
-          y: Math.min(screenY, window.innerHeight - 280),
-          selectedText,
-        });
-      });
-
-      // Open Image Lightbox on clicking images/SVGs >= 48px (zero reflow, outside EPUB DOM)
-      doc.addEventListener(
-        "click",
-        (e: MouseEvent) => {
-          const target = e.target as Element | null;
-          if (!target) return;
-          const imgEl = target.closest("img, image, svg");
-          if (!imgEl) return;
-          // If clicking inside an <svg> that has an <image>, target the <image>
-          const resolvedEl =
-            imgEl.tagName.toLowerCase() === "svg" && imgEl.querySelector("image")
-              ? imgEl.querySelector("image")!
-              : imgEl;
-          const rect = resolvedEl.getBoundingClientRect();
-          if (rect.width < 48 && rect.height < 48) return; // leave small icons/links untouched
-
-          const collected = collectChapterImages(doc, resolvedEl);
-          if (!collected) return;
-
-          e.preventDefault();
-          e.stopPropagation();
-          setPopover(null);
-          lightboxOriginElRef.current = resolvedEl as HTMLElement;
-          setLightbox(collected);
         },
-        { capture: true },
-      );
+        onContextMenu: (payload) => {
+          setReaderCtxMenu(payload);
+        },
+        onImageClick: ({ images, initialIndex, originElement }) => {
+          setPopover(null);
+          lightboxOriginElRef.current = originElement;
+          setLightbox({ images, initialIndex });
+        },
+        onLinkClick: isContinuousMode
+          ? ({ href, index: secIndex }) => {
+              const section = view.book?.sections?.[secIndex];
+              const resolvedHref = section?.resolveHref?.(href) ?? href;
+              if (view.book?.isExternal?.(resolvedHref)) {
+                return;
+              }
+              navigateWithHistory(resolvedHref);
+            }
+          : undefined,
+      });
+
+      if (isContinuousMode && engineRef.current) {
+        syncAllAnnotations(engineRef.current);
+        syncSearchOverlaysForSection(engineRef.current, index);
+      }
+
+      return () => {
+        loadedSectionsRef.current.delete(index);
+        detachInteractions();
+      };
     };
 
-    view.addEventListener("relocate", handleRelocate);
-    view.addEventListener("load", handleLoad);
-    view.addEventListener("draw-annotation", handleDrawAnnotation);
-    view.addEventListener("create-overlay", handleCreateOverlay);
-    view.addEventListener("show-annotation", handleShowAnnotation);
-    view.history?.addEventListener("index-change", handleHistoryChange);
+    const startLocation = latestLocationRef.current?.cfi ?? initialTargetCfiRef.current;
+
+    let engine: ReaderEngineHandle;
+    if (isContinuousMode) {
+      view.style.visibility = "hidden";
+      view.style.pointerEvents = "none";
+      effectiveLayoutRef.current = { flow: "scrolled", columns: 1 };
+      setEffectiveLayout({ flow: "scrolled", columns: 1 });
+
+      engine = createContinuousScrollEngine({
+        container: area,
+        book: view.book,
+        initialSettings: settingsRef.current,
+        getColorHex: (colorName) =>
+          colorLabelsRef.current.find((c) => c.color === colorName)?.hex ?? "#FDE047",
+        onShowAnnotation: handleShowAnnotationDetail,
+        callbacks: {
+          onRelocate: handleRelocate,
+          onSectionLoad: handleSectionLoad,
+        },
+      });
+      engineRef.current = engine;
+
+      void (async () => {
+        if (startLocation) {
+          await engine.goTo(startLocation);
+        } else {
+          const firstLinear =
+            view.book?.sections?.findIndex((s) => s && s.linear !== "no") ?? 0;
+          await engine.goTo(Math.max(0, firstLinear));
+        }
+        if (!cancelled) {
+          setLoading(false);
+        }
+      })();
+    } else {
+      view.style.visibility = "";
+      view.style.pointerEvents = "";
+
+      const areaWidth =
+        area.getBoundingClientRect().width ||
+        view.getBoundingClientRect().width ||
+        window.innerWidth ||
+        0;
+      const effectiveMode =
+        settingsRef.current.layoutMode === "scrolled"
+          ? lastPaginatedModeRef.current
+          : settingsRef.current.layoutMode;
+      const initialEffective = resolveEffectiveLayout(
+        effectiveMode,
+        areaWidth,
+        effectiveLayoutRef.current.columns,
+      );
+      effectiveLayoutRef.current = initialEffective;
+      setEffectiveLayout(initialEffective);
+
+      engine = createPaginatedEngine({
+        view,
+        container: area,
+        getSettings: () => settingsRef.current,
+        getEffectiveLayout: () => effectiveLayoutRef.current,
+        onEffectiveLayoutChange: (next) => {
+          effectiveLayoutRef.current = next;
+          setEffectiveLayout(next);
+        },
+        isLightboxOpen: () => lightboxOpenRef.current,
+        onWheelTurnStart: () => setPopover(null),
+        callbacks: {
+          onRelocate: handleRelocate,
+          onSectionLoad: handleSectionLoad,
+        },
+      });
+      engineRef.current = engine;
+
+      view.addEventListener("draw-annotation", handleDrawAnnotation);
+      view.addEventListener("create-overlay", handleCreateOverlay);
+      view.addEventListener("show-annotation", handleShowAnnotationEvent);
+      view.addEventListener("link", handlePaginatedLink);
+
+      engine.applySettings(
+        settingsRef.current,
+        initialEffective,
+        buildFontFaceCss(settingsRef.current.fontFamily, window.location.href),
+      );
+
+      void (async () => {
+        if (!paginatedInitializedRef.current) {
+          paginatedInitializedRef.current = true;
+          await view.init({
+            lastLocation: startLocation ?? undefined,
+            showTextStart: !startLocation,
+          });
+        } else if (startLocation) {
+          await engine.goTo(startLocation);
+        }
+        if (!cancelled) {
+          syncAllAnnotations(engine);
+          for (const content of view.renderer?.getContents?.() ?? []) {
+            loadedSectionsRef.current.add(content.index);
+            syncSearchOverlaysForSection(engine, content.index);
+          }
+          setLoading(false);
+        }
+      })();
+    }
+
     window.addEventListener("keydown", handleKey);
-    window.addEventListener("wheel", handleWindowWheel, { passive: false, capture: true });
+    window.addEventListener("wheel", handleWindowZoomWheel, { passive: false, capture: true });
     window.addEventListener("mousedown", handleSideMouseDown, { capture: true });
     window.addEventListener("mouseup", handleSideMouseUp, { capture: true });
     window.addEventListener("auxclick", handleSideMouseDown, { capture: true });
 
-    async function loadBook() {
-      setLoading(true);
-      setLoadError(null);
-      setChapterMarks([]);
-      try {
-        if (!isTauriRuntime()) {
-          throw new Error("Cần chạy trong ứng dụng Tauri desktop để đọc file EPUB cục bộ.");
-        }
-        const [bytes, savedProgress] = await Promise.all([
-          api.readBookFile(bookId),
-          api.getProgress(bookId),
-        ]);
-        if (cancelled) return;
-
-        const blobPart = bytes.buffer.slice(
-          bytes.byteOffset,
-          bytes.byteOffset + bytes.byteLength,
-        ) as ArrayBuffer;
-        const file = new File([blobPart], `${bookId}.epub`, {
-          type: "application/epub+zip",
-        });
-
-        await view!.open(file);
-        if (cancelled) {
-          view!.close();
-          return;
-        }
-
-        const areaWidth =
-          readingAreaRef.current?.getBoundingClientRect().width ||
-          view!.getBoundingClientRect().width ||
-          window.innerWidth ||
-          0;
-        const initialEffective = resolveEffectiveLayout(
-          settingsRef.current.layoutMode,
-          areaWidth,
-          effectiveLayoutRef.current.columns,
-        );
-        effectiveLayoutRef.current = initialEffective;
-        setEffectiveLayout(initialEffective);
-        applyRendererSettings(
-          view!,
-          settingsRef.current,
-          initialEffective,
-          buildFontFaceCss(settingsRef.current.fontFamily, window.location.href),
-        );
-        setToc(view!.book?.toc ?? []);
-
-        const jumpCfi = consumePendingJumpCfi();
-        const initialLocation = jumpCfi ?? savedProgress?.cfi ?? undefined;
-
-        await view!.init({
-          lastLocation: initialLocation,
-          showTextStart: !initialLocation,
-        });
-
-        if (!cancelled) {
-          syncAllAnnotations(view!);
-          handleHistoryChange();
-          setLoading(false);
-          try {
-            const fr = view!.getSectionFractions().map((x) => Math.max(0, x - Number.EPSILON));
-            const labels = fr.map((_, i) => view!.getProgressOf(i)?.tocItem?.label?.trim() ?? null);
-            setChapterMarks(buildChapterMarks(fr, labels));
-          } catch {
-            setChapterMarks([]);
-          }
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setLoadError(err instanceof Error ? err.message : String(err));
-          setLoading(false);
-        }
-      }
-    }
-
-    void loadBook();
-
     return () => {
       cancelled = true;
-      searchRunIdRef.current++;
-      view.removeEventListener("relocate", handleRelocate);
-      view.removeEventListener("load", handleLoad);
-      view.removeEventListener("draw-annotation", handleDrawAnnotation);
-      view.removeEventListener("create-overlay", handleCreateOverlay);
-      view.removeEventListener("show-annotation", handleShowAnnotation);
-      view.history?.removeEventListener("index-change", handleHistoryChange);
+      const loc = engine.getLocation();
+      if (loc?.cfi) {
+        latestLocationRef.current = { cfi: loc.cfi, fraction: loc.fraction };
+      }
+      engine.destroy();
+      engineRef.current = null;
+      loadedSectionsRef.current.clear();
+      if (!isContinuousMode) {
+        view.removeEventListener("draw-annotation", handleDrawAnnotation);
+        view.removeEventListener("create-overlay", handleCreateOverlay);
+        view.removeEventListener("show-annotation", handleShowAnnotationEvent);
+        view.removeEventListener("link", handlePaginatedLink);
+      }
       window.removeEventListener("keydown", handleKey);
-      window.removeEventListener("wheel", handleWindowWheel, { capture: true });
+      window.removeEventListener("wheel", handleWindowZoomWheel, { capture: true });
       window.removeEventListener("mousedown", handleSideMouseDown, { capture: true });
       window.removeEventListener("mouseup", handleSideMouseUp, { capture: true });
       window.removeEventListener("auxclick", handleSideMouseDown, { capture: true });
-      if (fontSizeToastTimerRef.current !== null) {
-        window.clearTimeout(fontSizeToastTimerRef.current);
-      }
-      void flushProgress();
-      try {
-        view.clearSearch();
-        view.close();
-      } catch {
-        // ignore close errors
-      }
     };
   }, [
-    bookId,
-    consumePendingJumpCfi,
-    flushProgress,
+    bookReady,
+    handleHistoryBack,
+    handleHistoryForward,
+    isContinuousMode,
+    navigateWithHistory,
     scheduleProgressSave,
     syncAllAnnotations,
+    syncSearchOverlaysForSection,
     updateReaderSettings,
   ]);
 
   // Apply live theme/font/layout changes without reloading the book
   useEffect(() => {
-    const prevSettings = prevSettingsRef.current;
-    prevSettingsRef.current = readerSettings;
-
+    const engine = engineRef.current;
     const view = viewRef.current;
-    if (!view || !view.renderer) return;
+    if (!engine || !view) return;
 
     const width =
       readingAreaRef.current?.getBoundingClientRect().width ||
       view.getBoundingClientRect().width ||
       window.innerWidth ||
       0;
+    const effectiveMode =
+      isFixedLayout && readerSettings.layoutMode === "scrolled"
+        ? lastPaginatedModeRef.current
+        : readerSettings.layoutMode;
     const prevEffective = effectiveLayoutRef.current;
     const nextEffective = resolveEffectiveLayout(
-      readerSettings.layoutMode,
+      effectiveMode,
       width,
       prevEffective.columns,
     );
     const layoutChanged =
       nextEffective.flow !== prevEffective.flow ||
       nextEffective.columns !== prevEffective.columns;
-    const shouldRestorePosition =
-      layoutChanged ||
-      prevSettings.fontSize !== readerSettings.fontSize ||
-      prevSettings.layoutMode !== readerSettings.layoutMode;
-
-    const savedCfi = shouldRestorePosition
-      ? (latestLocationRef.current?.cfi ?? currentCfiRef.current)
-      : null;
 
     if (layoutChanged) {
       effectiveLayoutRef.current = nextEffective;
       setEffectiveLayout(nextEffective);
     }
 
-    applyRendererSettings(
-      view,
+    engine.applySettings(
       readerSettings,
       nextEffective,
       buildFontFaceCss(readerSettings.fontFamily, window.location.href),
     );
 
-    if (savedCfi) {
-      restorePositionSilent(view, savedCfi);
-    }
-
     // Close lightbox if font size/layout changes while open so origin rect never drifts
     setLightbox(null);
-  }, [readerSettings]);
-
-  // Recalculate layout whenever the reading area resizes (window or sidebars)
-  useEffect(() => {
-    const area = readingAreaRef.current;
-    if (!area) return;
-    let rafId: number | null = null;
-
-    const observer = new ResizeObserver((entries) => {
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-      }
-      const entryWidth = entries[0]?.contentRect.width;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        const view = viewRef.current;
-        if (!view || !view.renderer) return;
-        const width = area.getBoundingClientRect().width || entryWidth || 0;
-        if (!width) return;
-
-        const settings = settingsRef.current;
-        const prevEffective = effectiveLayoutRef.current;
-        const nextEffective = resolveEffectiveLayout(
-          settings.layoutMode,
-          width,
-          prevEffective.columns,
-        );
-        const layoutChanged =
-          nextEffective.flow !== prevEffective.flow ||
-          nextEffective.columns !== prevEffective.columns;
-
-        if (!layoutChanged && nextEffective.columns !== 2) {
-          return;
-        }
-
-        const savedCfi = layoutChanged
-          ? (latestLocationRef.current?.cfi ?? currentCfiRef.current)
-          : null;
-
-        if (layoutChanged) {
-          effectiveLayoutRef.current = nextEffective;
-          setEffectiveLayout(nextEffective);
-        }
-
-        applyRendererSettings(
-          view,
-          settings,
-          nextEffective,
-          buildFontFaceCss(settings.fontFamily, window.location.href),
-        );
-
-        if (savedCfi) {
-          restorePositionSilent(view, savedCfi);
-        }
-      });
-    });
-
-    observer.observe(area);
-    return () => {
-      if (rafId !== null) {
-        window.cancelAnimationFrame(rafId);
-      }
-      observer.disconnect();
-    };
-  }, []);
+  }, [isFixedLayout, readerSettings]);
 
   const handleBack = async () => {
     await flushProgress();
@@ -1219,25 +1182,41 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
   const handleSelectToc = (href: string) => {
     setPopover(null);
-    void viewRef.current?.goTo(href);
+    navigateWithHistory(href);
   };
 
   const commitSliderSeek = useCallback((value: number) => {
     setFraction(value);
-    void viewRef.current?.goToFraction(value);
+    const curCfi = latestLocationRef.current?.cfi;
+    if (curCfi) {
+      historyRef.current.push(curCfi);
+    }
+    void engineRef.current?.goToFraction(value);
   }, []);
 
   const handleScrubberPrev = useCallback(() => {
-    void viewRef.current?.goLeft();
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (isContinuousModeRef.current) {
+      void engine.prev();
+    } else {
+      void (viewRef.current?.book?.dir === "rtl" ? engine.next() : engine.prev());
+    }
   }, []);
 
   const handleScrubberNext = useCallback(() => {
-    void viewRef.current?.goRight();
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (isContinuousModeRef.current) {
+      void engine.next();
+    } else {
+      void (viewRef.current?.book?.dir === "rtl" ? engine.prev() : engine.next());
+    }
   }, []);
 
   const handlePickColor = async (color: string) => {
-    const view = viewRef.current;
-    if (!popover || !view) return;
+    const engine = engineRef.current;
+    if (!popover || !engine) return;
 
     if (popover.existingHighlight) {
       const updated = await updateHighlight({
@@ -1246,7 +1225,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       });
       if (updated) {
         if (settingsRef.current.showHighlights) {
-          void view.addAnnotation({
+          void engine.addOverlay({
             value: updated.cfiRange,
             color: updated.color,
             style: updated.style,
@@ -1265,7 +1244,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
         style: selectedStyle,
       });
       if (created && settingsRef.current.showHighlights) {
-        void view.addAnnotation({
+        void engine.addOverlay({
           value: created.cfiRange,
           color: created.color,
           style: created.style,
@@ -1278,15 +1257,15 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
   const handleSelectStyle = async (style: HighlightStyle) => {
     setSelectedStyle(style);
-    const view = viewRef.current;
-    if (!popover?.existingHighlight || !view) return;
+    const engine = engineRef.current;
+    if (!popover?.existingHighlight || !engine) return;
     const updated = await updateHighlight({
       id: popover.existingHighlight.id,
       style,
     });
     if (updated) {
       if (settingsRef.current.showHighlights) {
-        void view.addAnnotation({
+        void engine.addOverlay({
           value: updated.cfiRange,
           color: updated.color,
           style: updated.style,
@@ -1300,8 +1279,8 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   const handleDeleteHighlightById = async (id: string) => {
     const target = bookHighlights.find((h) => h.id === id);
     await deleteHighlight(id);
-    if (target && viewRef.current) {
-      void viewRef.current.deleteAnnotation({ value: target.cfiRange });
+    if (target && engineRef.current) {
+      void engineRef.current.removeOverlay({ value: target.cfiRange });
     }
     if (popover?.existingHighlight?.id === id) {
       setPopover(null);
@@ -1310,8 +1289,8 @@ export function ReaderView({ bookId }: ReaderViewProps) {
 
   const handleChangeHighlightColorFromPanel = async (id: string, color: string) => {
     const updated = await updateHighlight({ id, color });
-    if (updated && viewRef.current && settingsRef.current.showHighlights) {
-      void viewRef.current.addAnnotation({
+    if (updated && engineRef.current && settingsRef.current.showHighlights) {
+      void engineRef.current.addOverlay({
         value: updated.cfiRange,
         color: updated.color,
         style: updated.style,
@@ -1324,14 +1303,14 @@ export function ReaderView({ bookId }: ReaderViewProps) {
     const nextVisible = !settingsRef.current.showHighlights;
     settingsRef.current = { ...settingsRef.current, showHighlights: nextVisible };
     void updateReaderSettings({ showHighlights: nextVisible });
-    const view = viewRef.current;
-    if (!view) return;
+    const engine = engineRef.current;
+    if (!engine) return;
     if (!nextVisible) {
       for (const h of bookHighlightsRef.current) {
-        void view.deleteAnnotation({ value: h.cfiRange });
+        void engine.removeOverlay({ value: h.cfiRange });
       }
     } else {
-      syncAllAnnotations(view);
+      syncAllAnnotations(engine);
     }
   }, [syncAllAnnotations, updateReaderSettings]);
 
@@ -1348,7 +1327,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   );
 
   const handleOpenNoteFromToolbar = async () => {
-    if (!popover || !viewRef.current) return;
+    if (!popover || !engineRef.current) return;
     let target = popover.existingHighlight;
     if (!target) {
       const defaultColor = colorLabels[0]?.color ?? "yellow";
@@ -1362,7 +1341,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       });
       if (!created) return;
       if (settingsRef.current.showHighlights) {
-        void viewRef.current.addAnnotation({
+        void engineRef.current.addOverlay({
           value: created.cfiRange,
           color: created.color,
           style: created.style,
@@ -1384,7 +1363,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   };
 
   const handleSaveTranslationToNote = async (translatedText: string, targetLang: string) => {
-    if (!translatePopup || !viewRef.current) return;
+    if (!translatePopup || !engineRef.current) return;
     let target = translatePopup.existingHighlight;
     if (!target) {
       const defaultColor = colorLabels[0]?.color ?? "yellow";
@@ -1398,7 +1377,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       });
       if (!created) return;
       if (settingsRef.current.showHighlights) {
-        void viewRef.current.addAnnotation({
+        void engineRef.current.addOverlay({
           value: created.cfiRange,
           color: created.color,
           style: created.style,
@@ -1451,7 +1430,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
   quickBookmarkRef.current = handleQuickBookmark;
   quickHighlightRef.current = async () => {
     const current = popoverRef.current;
-    if (!current || current.existingHighlight || !viewRef.current) return;
+    if (!current || current.existingHighlight || !engineRef.current) return;
     const defaultColor = colorLabelsRef.current[0]?.color ?? "yellow";
     const created = await createHighlight({
       bookId,
@@ -1462,7 +1441,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
       style: selectedStyleRef.current,
     });
     if (created && settingsRef.current.showHighlights) {
-      void viewRef.current.addAnnotation({
+      void engineRef.current.addOverlay({
         value: created.cfiRange,
         color: created.color,
         style: created.style,
@@ -1546,7 +1525,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
                   title="Quay lại vị trí trước (Alt+←)"
                   aria-label="Quay lại"
                   disabled={!canGoBack}
-                  onClick={() => viewRef.current?.history?.back()}
+                  onClick={handleHistoryBack}
                   className={`rounded-md p-1.5 disabled:opacity-30 ${chromeHoverBtnClass}`}
                 >
                   <Undo2 className="h-3.5 w-3.5" />
@@ -1556,7 +1535,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
                   title="Tiến tới vị trí sau (Alt+→)"
                   aria-label="Tiến tới"
                   disabled={!canGoForward}
-                  onClick={() => viewRef.current?.history?.forward()}
+                  onClick={handleHistoryForward}
                   className={`rounded-md p-1.5 disabled:opacity-30 ${chromeHoverBtnClass}`}
                 >
                   <Redo2 className="h-3.5 w-3.5" />
@@ -1580,6 +1559,35 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           </div>
 
           <div className="flex items-center gap-1">
+            {!isFixedLayout && (
+              <button
+                type="button"
+                title={
+                  isContinuousMode
+                    ? "Đang ở chế độ cuộn dọc — bấm để chuyển sang lật trang"
+                    : "Đang ở chế độ lật trang — bấm để chuyển sang cuộn dọc liên tục"
+                }
+                aria-label={isContinuousMode ? "Chuyển sang lật trang" : "Chuyển sang cuộn dọc"}
+                aria-pressed={isContinuousMode}
+                onClick={handleToggleScrollMode}
+                style={
+                  isContinuousMode
+                    ? { backgroundColor: chromePalette.accentSoft, color: chromePalette.accent }
+                    : undefined
+                }
+                className={`flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium ${chromeHoverBtnClass}`}
+              >
+                {isContinuousMode ? (
+                  <ScrollText className="h-3.5 w-3.5" />
+                ) : (
+                  <BookOpen className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden md:inline">
+                  {isContinuousMode ? "Cuộn dọc" : "Lật trang"}
+                </span>
+              </button>
+            )}
+
             <button
               ref={searchBtnRef}
               type="button"
@@ -1737,7 +1745,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           palette={chromePalette}
           returnFocusTo={tocBtnRef.current}
           onSelectToc={handleSelectToc}
-          onJump={(cfi) => void viewRef.current?.goTo(cfi)}
+          onJump={(cfi) => navigateWithHistory(cfi)}
           onCreateBookmark={async (title) => {
             if (!currentCfi) return;
             await createNote({
@@ -1921,7 +1929,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
             onToggleHighlightsVisible={handleToggleHighlightsVisible}
             onChangeTab={setPanelTab}
             onClearEditingHighlightNote={() => setEditingHlNoteId(null)}
-            onJump={(cfi) => void viewRef.current?.goTo(cfi)}
+            onJump={(cfi) => navigateWithHistory(cfi)}
             onChangeColor={(id, color) => void handleChangeHighlightColorFromPanel(id, color)}
             onDeleteHighlight={(id) => void handleDeleteHighlightById(id)}
             onSetHighlightTags={(id, tags) => void setItemTags(id, "highlight", tags)}
@@ -2024,7 +2032,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           <button
             type="button"
             onClick={() => {
-              void viewRef.current?.goLeft();
+              handleScrubberPrev();
               setReaderCtxMenu(null);
             }}
             className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${chromeHoverBtnClass}`}
@@ -2035,7 +2043,7 @@ export function ReaderView({ bookId }: ReaderViewProps) {
           <button
             type="button"
             onClick={() => {
-              void viewRef.current?.goRight();
+              handleScrubberNext();
               setReaderCtxMenu(null);
             }}
             className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left ${chromeHoverBtnClass}`}

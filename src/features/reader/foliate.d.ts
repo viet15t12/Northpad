@@ -1,4 +1,6 @@
 export interface FoliateAnnotation {
+  /** Optional isolated overlay key (e.g. search-all:/search-active:) so search never collides with user highlights */
+  key?: string;
   value: string;
   color?: string;
   style?: "highlight" | "underline" | "squiggly";
@@ -30,14 +32,56 @@ export interface FoliateTocItem {
   subitems?: FoliateTocItem[] | null;
 }
 
+export interface FoliateBookSection {
+  id?: string;
+  cfi?: string;
+  linear?: string;
+  size?: number;
+  load?: () => Promise<string>;
+  unload?: () => void;
+  createDocument?: () => Promise<Document>;
+  resolveHref?: (href: string) => string;
+}
+
 export interface FoliateBook {
   toc?: FoliateTocItem[] | null;
+  pageList?: FoliateTocItem[] | null;
+  dir?: string;
   metadata?: {
     title?: string | Record<string, string>;
     author?: unknown;
     language?: string | string[];
   };
-  sections?: unknown[];
+  sections?: FoliateBookSection[];
+  isExternal?: (href: string) => boolean;
+  resolveHref?: (href: string) => {
+    index: number;
+    anchor?: (doc: Document) => Range | Element;
+  } | null;
+  splitTOCHref?: (href: string) => [string, string | null];
+  getTOCFragment?: (doc: Document, id: string) => Element | null;
+  resolveCFI?: (cfi: string) => {
+    index: number;
+    anchor: (doc: Document) => Range | Element;
+  };
+}
+
+export interface FoliateRendererContent {
+  index: number;
+  doc: Document;
+  overlayer?: {
+    add(
+      key: string,
+      range: Range,
+      draw: (
+        rects: DOMRectList | DOMRect[],
+        options?: { color?: string; width?: number; writingMode?: string },
+      ) => SVGElement,
+      options?: { color?: string; width?: number },
+    ): void;
+    remove(key: string): void;
+    redraw(): void;
+  };
 }
 
 export interface FoliateRenderer extends HTMLElement {
@@ -45,6 +89,7 @@ export interface FoliateRenderer extends HTMLElement {
   goTo?(target: unknown): Promise<void>;
   next?(distance?: number): Promise<void>;
   prev?(distance?: number): Promise<void>;
+  getContents?(): FoliateRendererContent[];
 }
 
 export interface FoliateRelocateDetail {
