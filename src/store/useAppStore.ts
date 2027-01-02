@@ -19,6 +19,7 @@ import {
   type UpdateHighlightInput,
   type UpdateNoteInput,
 } from "@/lib/api";
+import { markAppBootstrapDone, measureStartupIpc } from "@/lib/startupProfile";
 
 import {
   DEFAULT_READER_SETTINGS,
@@ -156,14 +157,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const [appInfo, settings, colorLabels, books, categories, highlights, notes, tags] =
         await Promise.all([
-          api.getAppInfo(),
-          api.getSettings(),
-          api.getColorLabels(),
-          api.listBooks(),
-          api.listCategories(),
-          api.listHighlights(),
-          api.listNotes(),
-          api.listTags(),
+          measureStartupIpc("get_app_info", () => api.getAppInfo()),
+          measureStartupIpc("get_settings", () => api.getSettings()),
+          measureStartupIpc("get_color_labels", () => api.getColorLabels()),
+          measureStartupIpc("list_books", () => api.listBooks()),
+          measureStartupIpc("list_categories", () => api.listCategories()),
+          measureStartupIpc("list_highlights", () => api.listHighlights()),
+          measureStartupIpc("list_notes", () => api.listNotes()),
+          measureStartupIpc("list_tags", () => api.listTags()),
         ]);
 
       const savedTheme = settings.find((s) => s.key === "theme")?.value;
@@ -189,8 +190,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         readerSettings,
         loading: false,
       });
+      markAppBootstrapDone();
     } catch (err) {
       set({ loading: false, error: String(err) });
+      markAppBootstrapDone();
     }
   },
 

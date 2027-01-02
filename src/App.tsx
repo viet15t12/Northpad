@@ -30,6 +30,7 @@ import {
   flushActiveMarkdownEditor,
 } from "@/features/markdown/editor/appCloseGuard";
 import { isTauriRuntime } from "@/lib/api";
+import { measureStartupIpc } from "@/lib/startupProfile";
 import {
   applyThemeClass,
   useAppStore,
@@ -93,7 +94,7 @@ export default function App() {
 
   useEffect(() => {
     void bootstrap();
-    void checklistApi.takeLaunchIntent().then((intent) => {
+    void measureStartupIpc("take_launch_intent", () => checklistApi.takeLaunchIntent()).then((intent) => {
       if (intent?.open_checklist) {
         setActiveSection("checklist");
       } else if ((intent as { open_calendar?: boolean } | null)?.open_calendar) {

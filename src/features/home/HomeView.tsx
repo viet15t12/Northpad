@@ -32,6 +32,7 @@ import {
   getGreeting,
 } from "@/features/home/utils/homeFormat";
 import { isTauriRuntime, resolveCoverUrl } from "@/lib/api";
+import { markFirstHomeFrame, markHomeDataDone, measureStartupIpc } from "@/lib/startupProfile";
 import { markdownApi, type MdRepoSearchHit } from "@/lib/markdownApi";
 import { pdfThumbUrl } from "@/lib/pdfApi";
 import { useAppStore } from "@/store/useAppStore";
@@ -78,17 +79,25 @@ export function HomeView() {
 
   // Nạp dữ liệu tổng quan từ các phân hệ độc lập khi vào Trang chủ
   useEffect(() => {
+    markFirstHomeFrame();
+    const tasks: Promise<unknown>[] = [];
     if (pdfDocs.length === 0) {
-      void refreshPdf();
+      tasks.push(measureStartupIpc("pdf_refresh", () => refreshPdf()));
     }
     if (!mdInitialized) {
-      void bootstrapMd();
+      tasks.push(measureStartupIpc("md_bootstrap", () => bootstrapMd()));
     }
-    void checklistApi.getSummary().then(setClSummary).catch(() => { });
-    void checklistApi
-      .getTab("today", { limit: 8 })
-      .then((res) => setTodayTasks([...res.overdue, ...res.tasks].slice(0, 8)))
-      .catch(() => { });
+    tasks.push(
+      measureStartupIpc("checklist_get_summary", () => checklistApi.getSummary())
+        .then(setClSummary)
+        .catch(() => {}),
+    );
+    tasks.push(
+      measureStartupIpc("checklist_get_tab_today", () => checklistApi.getTab("today", { limit: 8 }))
+        .then((res) => setTodayTasks([...res.overdue, ...res.tasks].slice(0, 8)))
+        .catch(() => {}),
+    );
+    void Promise.allSettled(tasks).then(() => markHomeDataDone());
   }, [pdfDocs.length, refreshPdf, mdInitialized, bootstrapMd]);
 
   // Phím tắt `Ctrl+K` để focus nhanh ô tìm kiếm trên Trang chủ
