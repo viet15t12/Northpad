@@ -23,7 +23,7 @@ export interface ReaderSectionLoadEvent {
 
 export interface ReaderEngineCallbacks {
   onRelocate: (detail: FoliateRelocateDetail) => void;
-  onSectionLoad: (event: ReaderSectionLoadEvent) => void;
+  onSectionLoad: (event: ReaderSectionLoadEvent) => (() => void) | void;
 }
 
 export interface ReaderEngineHandle {

@@ -32,6 +32,16 @@ declare module "foliate-js/overlayer.js" {
   ) => SVGElement;
 
   export class Overlayer {
+    element: SVGElement;
+    add(
+      key: string,
+      range: Range,
+      draw: OverlayerDrawFn,
+      options?: { color?: string; width?: number; writingMode?: string },
+    ): void;
+    remove(key: string): void;
+    redraw(): void;
+    hitTest(event: { x: number; y: number }): [string, Range] | [];
     static highlight: OverlayerDrawFn;
     static underline: OverlayerDrawFn;
     static squiggly: OverlayerDrawFn;

@@ -5,7 +5,7 @@ import {
   estimateSectionHeight,
   MAX_ESTIMATED_SECTION_HEIGHT,
   MIN_ESTIMATED_SECTION_HEIGHT,
-} from "@/features/reader/engine/continuousScrollSpike/windowing";
+} from "@/features/reader/engine/continuousWindowing";
 
 describe("continuousScrollSpike/windowing", () => {
   it("estimates section height scaled by byte size, font size, and width", () => {

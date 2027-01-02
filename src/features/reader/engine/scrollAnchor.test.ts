@@ -4,7 +4,7 @@ import {
   computeAnchorScrollDelta,
   findFirstVisibleCharRange,
   type MountedSectionRef,
-} from "@/features/reader/engine/continuousScrollSpike/scrollAnchor";
+} from "@/features/reader/engine/scrollAnchor";
 
 describe("continuousScrollSpike/scrollAnchor (character-level Range)", () => {
   function makeFakeTextDoc(text: string, lineHeightPx: () => number, charsPerLine: () => number) {

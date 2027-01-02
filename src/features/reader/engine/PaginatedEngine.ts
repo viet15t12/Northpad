@@ -158,7 +158,10 @@ export function createPaginatedEngine(
       doc.removeEventListener("wheel", handleDocWheel, { capture: true });
     });
 
-    callbacks.onSectionLoad({ doc, index });
+    const extCleanup = callbacks.onSectionLoad({ doc, index });
+    if (typeof extCleanup === "function") {
+      docWheelCleanups.push(extCleanup);
+    }
   };
 
   view.addEventListener("relocate", handleRelocate);
