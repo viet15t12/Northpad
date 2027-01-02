@@ -5,6 +5,7 @@ import type { ReaderSettings } from "@/store/useAppStore";
 import {
   captureContentAnchor,
   computeAnchorScrollDelta,
+  getAnchorTopInDoc,
   type ContentAnchor,
   type MountedSectionRef,
 } from "@/features/reader/engine/continuousScrollSpike/scrollAnchor";
@@ -384,7 +385,7 @@ export function createContinuousScrollSpike(options: {
                 imageLoadsBelowAnchor++;
               } else {
                 const imgTop = target.getBoundingClientRect().top;
-                const anchorTop = currentAnchor.element.getBoundingClientRect().top;
+                const anchorTop = getAnchorTopInDoc(currentAnchor);
                 if (imgTop < anchorTop) imageLoadsAboveAnchor++;
                 else imageLoadsBelowAnchor++;
               }
